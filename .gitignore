@@ -12,6 +12,13 @@ yarn-error.log*
 pnpm-debug.log*
 .pnpm-store/
 
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
 # Build output
 dist/
 build/
@@ -31,3 +38,6 @@ secrets/
 !.vscode/extensions.json
 .idea/
 *.swp
+
+# Script output
+scripts/out/
