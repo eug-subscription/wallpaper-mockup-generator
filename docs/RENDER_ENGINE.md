@@ -18,8 +18,8 @@ Numbers marked *(start value)* are starting points to calibrate on the test set 
 |---|---|
 | `original.png` | The file from Drive, untouched |
 | `plate.png` | The room image actually used (original, clean plate or upscaled) |
-| `template.npz` | `alpha` (H×W float16, soft wall mask), `core` (uint8 hard mask), `B` (H×W×3 float16, local wall colour, sRGB 0–255), `S` (H×W×3 float16, linear light map), `protect` (uint8: mirrors, windows, frames) |
-| `meta.json` | `template_version`, image size, `corners_px` (4×2: TL, TR, BR, BL of the wall plane), `wall_w_in`, `wall_h_in`, `px_per_in` (at wall centre), `ceiling_ft`, `plate_kind`, `confidence`, `issues[]`, `safe_zone` (wall centroid and bounding box for export crops), `descriptor` |
+| `template.npz` | `alpha` (H×W uint8, soft wall mask × 255), `protect` (uint8: mirrors, windows, doors, frames, curtains), `B` (half-size H×W×3 float16, local wall colour, sRGB 0–255), `S` (half-size H×W×3 float16, linear light map). B and S are smooth, so half size loses nothing; they're restored to full size on load. This keeps a 4K template to a few MB |
+| `meta.json` | `template_version` (2), plate size, `corners_px` (4×2: TL, TR, BR, BL of the wall plane), `wall_w_in`, `wall_h_in`, `px_per_in` (at wall centre), `px_per_in_max` (nearest point), `area_in` (wallpaper area on the wall plane: x0, y0, x1, y1), `plate_kind`, `state`, `confidence`, `issues[]`, `descriptor`, `metrics`. To add in Phase 4: `safe_zone` for export crops |
 | `preview_checker.jpg` | Checkerboard (12 in squares) rendered on the wall, for the admin gate |
 
 ## 3. Preparation pipeline (once per mockup)
@@ -30,46 +30,51 @@ One call returns the descriptor (HANDOVER §6.1) plus preparation hints:
 - whether that wall already has wallpaper, art, text or logos
 - whether the wall is frontal or angled
 - whether the wallpaper area is inside an arch, niche, panel or headboard frame
-- visible reference objects with typical sizes (door about 80 in tall, bed heights, sofa seat height)
+- estimates of the ceiling height and of the visible wall's real width, judged from furniture (for scale, 3.5)
+- whether it's a room photo at all (product shots of wallpaper rolls are excluded)
+
+It runs on Gemini 3.6 Flash, with 3.8 Flash as a fallback (3.8 is often paused on kie.ai). The photo goes inline as base64, at most 1024 px on the long side. Prompt and schema: `engine/prep/describe.py`.
 
 ### 3.2 Plate
-- **Clean plate**, if the target wall has wallpaper, art, posters, text or logos: ask the image model (Nano Banana, via the AI provider interface; kie.ai by default) to repaint *only that wall* as plain matte paint in a neutral light colour, keeping everything else. Download the result immediately (kie.ai deletes generated files after 14 days), then verify: SSIM between original and plate outside a rough wall mask ≥ 0.92 *(start value)*; otherwise retry once, then mark `needs_fix` with the issue `plate_changed_room`.
-- **Upscale**, if the plate is too small for the export crops (HANDOVER §8): upscale the plate once to 4K (HANDOVER §2.2), so every export crop (Etsy 4:3, 3:4 or square; Shopify square) needs no further enlargement. Test Nano Banana 4K output (via the AI provider interface; kie.ai by default, downloaded immediately) against a dedicated upscaler; reject results that alter content (same SSIM check on a downscaled copy).
-- Record `plate_kind`.
+One image-model call per mockup (Nano Banana 2.1 at 4K via the AI provider interface; kie.ai by default) does both jobs. The result is downloaded immediately (kie.ai deletes generated files after 14 days) and resized to the original's shape with a 4096 px long side.
+- **Clean plate**, if the target wall has wallpaper, a mural, art, text or logos: the model repaints *only that wall* as plain matte paint in a light warm neutral, keeping everything else (prompt: `engine/prep/plate.py`).
+- **Upscale only**, otherwise: the model reproduces the photo at 4K (HANDOVER §2.2), so every export crop (Etsy 4:3, 3:4 or square; Shopify square) needs no further enlargement.
+- **Verify** against the original at 384 px on the long side, where the model's invented fine texture disappears but an added, moved or removed object doesn't. Compared outside the target wall (dilated by 3%) for clean plates, everywhere for upscales. Pass: mean SSIM ≥ 0.85, worst 24 px tile ≥ 0.45, shift ≤ 2 px *(start values)*. On a fail, retry once, then mark `plate_changed_room` (needs a fix).
+- **Restore colours:** the model shifts colours slightly (about 7 levels in tests). Outside the target wall, the plate keeps the model's fine detail but takes the original's low frequencies (below about two original pixels), so colours and shapes are the original's.
+- Record `plate_kind` (`clean`, `upscaled` or `original`).
+- Not done: a dedicated-upscaler comparison (HANDOVER §14 item 5). Nano Banana 2.1's 4K output kept the room aligned to under 1 px and passed verification, so a second upscaler wasn't needed for Phase 1.
 
 ### 3.3 Segment (SAM 3 via fal.ai)
-- Text prompts: `wall` (choose the instance matching the target wall from 3.1), plus objects to protect: `mirror`, `window`, `picture frame`, `door`, `curtain`, and foreground objects if useful.
-- Core mask = target wall instance minus protected instances.
+- Runs on the plate, downscaled to 2048 px. Text prompts: `wall`, `floor`, `ceiling`, plus objects to protect: `mirror`, `window`, `door`, `picture frame`, `curtain` (8 calls, about $0.04). Objects in front of the wall (furniture, plants, people) are already left out of SAM's wall mask.
+- Target = the largest `wall` instance (score ≥ 0.4) after removing protected objects (score ≥ 0.4, dilated 0.4%). SAM separates a moulded panel from the wall around it, and a mirror's reflection from the wall.
 - For arch, niche, panel or headboard walls, the core mask is the framed area only. Mouldings and frames stay outside it.
 - fal.ai takes one text prompt per request, so this is one call per prompt (about six per mockup).
 - Verify the endpoint (`fal-ai/sam-3/image`), prompt format and limits against fal.ai's current docs before coding. Send the photo as a data URI with `sync_mode` on and the header `X-Fal-Store-IO: 0`, so neither the photo nor the masks are kept on fal's servers or public CDN.
 
 ### 3.4 Geometry
-- **Frontal wall** (demo case): ceiling and floor lines are horizontal; the wall plane spans the image width. See `detect_lines`.
-- **Angled wall:** fit lines to the wall mask's top and bottom boundaries (ceiling and skirting/floor edges) and its vertical edges (wall corners, or image borders if the wall runs out of frame). Intersect them to get four corners. Where the wall runs out of frame, extend along the vanishing direction.
-- Use skirting-board top as the bottom of the wallpaper area and the floor line for scale.
+Implemented in `engine/prep/geometry.py`. Assumes verticals stay vertical (no camera tilt or roll), as in architectural photography.
+- **Ceiling line:** in each column of the target's span, where the ceiling mask meets the walls' top edge, across a gap of up to 6% of the image height (crown moulding). **Floor line:** likewise where the floor mask meets the walls' bottom edge (skirting). Both fitted with RANSAC (tolerance 0.6% of height), so columns hidden by furniture, lamps or a mirror's arch drop out.
+- **Vertical edges:** the target's left and right extent (image borders when it runs out of frame).
+- **Angled walls:** the two lines converge, so the wall's height in pixels changes along it. Its real width follows from depth ∝ 1/height and an assumed focal length (0.8 × the long side, about 28 mm full-frame).
+- The wallpaper area (`area_in`) is the target mask mapped onto the wall plane: for a moulded panel, a headboard surround or above wainscoting it's that framed part; the skirting stays outside it.
 - Homography `P`: wall inches → image pixels, from `(0,0),(w,0),(w,h),(0,h)` to `corners_px`.
-- Issues: `low_line_support`, `corner_out_of_frame`, `two_walls` (v1: exclude or pick the larger wall).
+- Issues: `low_line_support`, `two_walls` (from the vision model; v1 picks the larger wall and needs a fix), `geometry_implausible`.
 
 ### 3.5 Scale
 - Default: floor-to-ceiling = `ceiling_ft` (8 ft = 96 in). `px_per_in` follows from the wall height in pixels at the wall centre.
-- Cross-check with reference objects from 3.1. If they disagree by more than 15% *(start value)*, adopt the object-based scale when two or more objects agree, and raise `scale_uncertain` otherwise.
-- If the ceiling or floor is not visible (detail shots), scale comes from reference objects only; with none, raise `scale_unknown` (needs a fix: the admin sets it).
-- Aspect of the wall plane: `wall_w_in` from the homography with the known height, assuming square pixels and a vertical wall.
+- The vision model's ceiling estimate replaces 8 ft only when it differs by more than 15% *(start value)*: issue `ceiling_estimated`.
+- Cross-check: the vision model's estimate of the visible wall width gives a second scale. If it disagrees with the ceiling-based one by more than 25%, raise `scale_uncertain`.
+- If the ceiling or floor line is out of frame (common: photos crop the ceiling, furniture hides the floor), scale comes from the visible-width estimate, and the missing line is placed parallel to the other one: issues `ceiling_not_visible`, `floor_not_visible`. With no estimate, `scale_unknown` (needs a fix: the admin sets it).
+- `wall_w_in` from the angled-wall width above; square pixels and a vertical wall assumed.
 
 ### 3.6 Soft mask, wall colour, light map
-These carry over from the demo (`wall_mask`, `prepare`):
-- `B` = masked blur of the plate over the core mask (σ about 3 px at 2K; scale with resolution): what the bare wall looks like at each pixel.
-- `alpha` = 1 inside the eroded core. In a narrow band around the core it falls off with the shadow-tolerant colour distance to `B` (`wall_dist`: darker pixels are forgiven, brighter or differently coloured ones aren't). This gives clean edges around leaves, hair and fabric.
+These carry over from the demo, now on SAM's mask (`engine/prep/mask.py`, `light.py`):
+- `B` = masked blur of the plate over the eroded core (σ 3 px at 2K, scaled with resolution): what the bare wall looks like at each pixel.
+- `alpha` = 1 inside the core eroded by 2 px (at 2K). In a band of ±2–4 px around SAM's edge it falls off with the shadow-tolerant colour distance to `B` (`wall_dist`: darker pixels are forgiven, brighter or differently coloured ones aren't). This gives clean edges around leaves, hair and fabric.
 - `S` = `lin(B) / mean_wall_colour_linear`, normalised so the 98th percentile of luminance on the wall is 1.0. Dividing by the mean wall colour removes the paint's tint and keeps the light's gradient and colour cast.
 
 ### 3.7 Confidence and issues
-Score 0–1 from *(start values)*:
-- wall mask area share and compactness
-- line support for each of the four wall edges
-- agreement between scale estimates
-- plate verification result
-- checkerboard sanity: warped squares stay within the mask and their size varies smoothly
+Start at 1 and subtract per issue *(start values, `engine/prep/pipeline.py`)*: `two_walls` and `plate_changed_room` 0.35, `scale_unknown` 0.3, `small_wall` (under 12% of the image) 0.2, `weak_wall_mask` (score under 0.5) and `scale_uncertain` 0.15, `ceiling_not_visible`, `floor_not_visible`, `low_line_support` (under 30%), `framed_area` and `plate_failed` 0.1, `ceiling_estimated` 0.05. Blocking issues (needs a fix whatever the score): `plate_changed_room`, `scale_unknown`, `geometry_implausible`. `not_a_room` and `no_wall` exclude.
 
 States: ≥ 0.8 and no blocking issue → proposed **Ready** (the admin still clicks approve); 0.5–0.8 → **Needs a fix**; < 0.5 or unsupported geometry → **Excluded**.
 
@@ -84,18 +89,19 @@ Re-run from the affected stage and store `fixed_by` and `fixed_at`.
 Inputs: template, design file, kind, size in inches, optional overrides (`offset_in`, `repeat_in`).
 
 1. **Design in wall inches.** Pre-scale the design so one design pixel is about one output pixel at the wall's nearest point (downscale with area interpolation; never upscale beyond the source).
-2. **Mural.** Height = wall height and width from the design's aspect, unless a size is given. Choose the horizontal offset that maximises visible salient artwork: warp a saliency map at ¼ resolution for about 80 candidate offsets and score `Σ saliency × alpha` (demo: `render`). To add: a penalty when the most salient region falls behind a protected object, and a vertical offset when the mural is taller than the wall. Outside the mural's extent, replicate the edge (flag it if the mural is narrower than the visible wall).
-3. **Pattern.** Tile at `repeat_in` wide (default 28), height from the tile's aspect. Tiles start at the wall's top-left corner. Later: half-drop repeats.
+2. **Mural.** Height = the wallpaper area's height (ceiling to skirting, or the framed area) and width from the design's aspect, unless a size is given; its top sits at the area's top. Choose the horizontal offset that maximises visible salient artwork: warp a saliency map at ¼ resolution for about 80 candidate offsets and score `Σ saliency × (alpha − 0.5 × protect)`, so artwork behind a mirror, window or door counts against an offset. To add: a vertical offset when the mural is taller than the wall. Outside the mural's extent, replicate the edge (flag it if the mural is narrower than the visible wall).
+3. **Pattern.** Tile at `repeat_in` wide (default 28), height from the tile's aspect. One design file is one repeat: it spans the panel width and repeats down the wall and across into the neighbouring panels. Tiles start at the wallpaper area's top-left corner. Later: half-drop repeats.
 4. **Warp** with `P · scale/offset matrix`, bicubic. For strong minification (far end of an angled wall), supersample 2× and downscale to avoid moiré.
 5. **Light:** `DS = srgb(lin(D) × S)`.
 6. **Composite:** `out = I + alpha × (DS − B)`. This replaces the wall's contribution and keeps photo grain, contact shadows and soft edges.
 7. **Preview and full:** write a 1600 px preview for the grid and keep the full-resolution render for exports.
 
 ## 5. Render QA (automatic)
-- **Design fidelity:** inverse-warp the wall region, divide by `S`, and compare with the placed design on pixels where `alpha > 0.95`: SSIM ≥ 0.95 *(start value)*.
+Implemented in `engine/qa.py`, at 1600 px.
+- **Design fidelity:** recover the lit design from the render by undoing the composite (`out − I + B`) and dividing out `S`, then compare with the placed design layer on pixels where `alpha > 0.95` and the light isn't near black: SSIM ≥ 0.95 *(start value)*. Comparing in image space with the placed layer is equivalent to inverse-warping and comparing with the source, and catches clipping and lighting extremes.
 - **Coverage:** at least 15% of the image is wallpaper *(start value; lower for some slots is fine, record it)*.
-- **Scale sanity:** pattern repeat in pixels matches `repeat_in × px_per_in` within 2%.
-- **Clipping:** no large blown-out or crushed areas introduced on the wall.
+- **Scale sanity:** the pattern's vertical repeat, measured by autocorrelation down a strip of the rendered design layer at the area's centre, matches `repeat_h_in` × the local pixels per inch within 2%. Skipped when the pattern has no clear vertical repeat there (vertical stripes, for example).
+- **Clipping:** under 2% of wall pixels blown out or crushed where the design itself isn't *(start value)*.
 A failure sets `qa_failed` with the reason; the UI shows it in review rather than as a finished image.
 
 ## 6. Exports

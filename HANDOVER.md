@@ -85,6 +85,8 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **Room photos are upscaled once to 4K at preparation**, so every export shape fits without further enlargement and the export sizes can change later as a setting. Nano Banana 2.1 at 4K costs $0.045 against $0.03 at 2K.
 - **Server:** the Elestio CI/CD target is an existing VM dedicated to this app: Hetzner, Helsinki, 2 vCPU / 4 GB (MEDIUM-2C-4G), IPv4 65.109.227.153. The kie.ai key is restricted to this address and the owner's Mac. Phase 2 measures memory with 4K templates; resize to 4 vCPU / 8 GB if it's tight.
 - **Wall segmentation: fal.ai instead of Roboflow** (owner, 7 Dec 2026). SAM 3 runs on fal.ai (`fal-ai/sam-3/image`, $0.005 per request). fal.ai takes one text prompt per request, so a mockup needs about six calls: the wall, then each object to protect. Key: `FAL_KEY`.
+- **Vision model: Gemini 3.6 Flash first, 3.8 Flash as fallback** (Phase 1, 7 Dec 2026). On kie.ai, 3.8 Flash answered code 503 "Antigravity KIE channel unavailable (channel_paused)" on 5 of 6 tries: a pause on kie.ai's supply for that model, not our key or request. 3.6 Flash costs the same and handled photos and JSON schemas every time. `AI_VISION_MODEL` lists models in order, so switching back is a setting.
+- **One image call per mockup** (Phase 1): Nano Banana 2.1 at 4K does the clean plate and the upscale together (about $0.045), then the original's colours are restored outside the target wall (RENDER_ENGINE §3.2).
 
 ### 2.3 Architecture decisions (Nov 2026)
 - **Deterministic rendering.** Code places the design: warp, tile or crop, lit by the room's own light map. Generative AI never touches design pixels.
@@ -131,7 +133,7 @@ ONCE PER MOCKUP (background, seconds)
 | PostgreSQL | All records | Elestio managed service, daily backups |
 | Files | Originals, plates, templates, renders, exports | VM disk volume `/data` (`DATA_DIR`) |
 | Wall segmentation | SAM 3, text prompts ("wall", plus objects to protect) | fal.ai (`fal-ai/sam-3/image`), one text prompt per request |
-| Vision model | Mockup and design descriptions, selection reasoning, clean-plate checks | kie.ai: a Gemini Flash chat model with image input (default Gemini 3.8 Flash, `gemini-3-8-flash`), through the AI provider interface (§4.8) |
+| Vision model | Mockup and design descriptions, selection reasoning, clean-plate checks | kie.ai: a Gemini Flash chat model with image input (default Gemini 3.6 Flash, `gemini-3-6-flash`, with 3.8 Flash as fallback; §2.2), through the AI provider interface (§4.8) |
 | Image model | Clean plates (remove wallpaper, art, text, logos from the target wall), optional upscaling, optional gap-filling rooms | kie.ai: Nano Banana 2.1 (`nano-banana-2-1`), or Nano Banana 2 (`nano-banana-2`) at 4K for upscaling, through the AI provider interface (§4.8). Nano Banana 2.1 also offers 4K at half the price; compare in Phase 1 |
 | Google Cloud project | Drive API, OAuth clients (sign-in and Drive connection), Picker API key | No hosting |
 | Code and deploys | Source, CI, auto-deploy from `main` | Private GitHub repo → Elestio CI/CD pipeline |
@@ -246,7 +248,7 @@ All vision- and image-model calls go through one interface in `engine/ai/`. No o
 - `generate_image(prompt, size) -> image`: gap-filling rooms (§6.5).
 
 Every implementation retries with backoff, sets timeouts, logs requests without secrets, and caches results by content hash. `AI_PROVIDER` selects one:
-- **`kie`** (default): kie.ai. Image models run as asynchronous tasks: create the task, then poll it with a deadline. A missing or expired result URL counts as a failure and is retried once. Results are downloaded at once into `DATA_DIR`, because kie.ai deletes them after 14 days. Chat models are synchronous. The open details are in §14 item 13.
+- **`kie`** (default): kie.ai. Image models run as asynchronous tasks: create the task, then poll it with a deadline. A missing or expired result URL counts as a failure and is retried once. Results are downloaded at once into `DATA_DIR`, because kie.ai deletes them after 14 days. Chat models are synchronous; photos go inline as base64, so only image-model inputs are uploaded. Verified in Phase 1 (§14 item 13).
 - **`google`**: the Gemini API directly. Not set up: it would need its own API key variable and the Generative Language API enabled in the Google Cloud project.
 
 The image model never receives the design file. The chat model may receive a downscaled copy of the design (at most 1024 px on the long side), for description only.
@@ -558,7 +560,7 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 | Single VM goes down | Elestio monitors and restarts it; Postgres has daily backups; files can be regenerated from Drive. |
 | The 2 CPU / 4 GB server is tight for 4K templates (a 4K render can need about 0.5–1 GB) | Two RQ workers; templates stored as float16 and memory-mapped; measure in Phase 2 and resize to 4 CPU / 8 GB if needed. |
 | AI picks feel repetitive across products | Slot plan, diversity penalties, swap; tune in Phase 3. |
-| Room photos and a downscaled copy of each design pass through a third-party reseller (kie.ai, and Google behind it). Input images are uploaded to kie.ai's file host and reachable by URL for 24 hours; task records are kept for 2 months; kie.ai's docs don't say whether inputs are used for training | The image model only ever gets room photos. The chat model gets the design at most 1024 px on the long side, for description only. `AI_PROVIDER=google` is the fallback. |
+| Room photos and a downscaled copy of each design pass through a third-party reseller (kie.ai, and Google behind it). Image-model inputs (room photos only) are uploaded to kie.ai's file host and reachable by URL for 24 hours; chat inputs go inline; task records are kept for 2 months; kie.ai's docs don't say whether inputs are used for training | The image model only ever gets room photos. The chat model gets the design at most 1024 px on the long side, for description only. `AI_PROVIDER=google` is the fallback. |
 | Room photos also go to fal.ai for wall segmentation. By default fal keeps request inputs and outputs for 90 days, and files on its CDN are public to anyone with the link | Send each photo as a data URI (no upload), ask for masks inline (`sync_mode`), and send `X-Fal-Store-IO: 0` so the request isn't stored. Verify in Phase 1 (§14 item 2). |
 | kie.ai deletes generated files after 14 days | Download every result as soon as its task succeeds and store it under `DATA_DIR`. A missing or expired result URL counts as a failure and is retried once. |
 | Model IDs, availability and prices depend on kie.ai's catalogue (for example, `gemini-3-7-flash` now redirects to 3.8 Flash, and 3.8 Flash's listed price is a 50% offer until 31 Dec 2026) | Model IDs live in settings (`AI_VISION_MODEL`, `AI_IMAGE_MODEL`). One provider interface with a direct-Google implementation. Clean plates and upscales are verified before use, whichever model made them. |
@@ -567,10 +569,10 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 
 ## 14. Open items to confirm during the build
 1. ~~Decision 6: owner OK (§2.1).~~ Approved 7 Dec 2026.
-2. **fal.ai SAM 3 details, to verify in Phase 1** (what fal's pages said on 7 Dec 2026 is in brackets): endpoint [`fal-ai/sam-3/image`; `fal-ai/sam-3/image-rle` returns masks as RLE]; prompts [one text `prompt` per request, plus optional point and box prompts]; image input [URL or base64 data URI]; output [PNG mask URLs, or data URIs with `sync_mode`; optional scores and boxes; `max_masks` up to 32; no confidence-threshold parameter]; storage [request inputs and outputs kept 90 days unless `X-Fal-Store-IO: 0`]; limits [new accounts run 2 requests at once, extra ones queue]; billing [$0.005 per request; 5xx failures not billed]; auth [`Authorization: Key <FAL_KEY>`].
+2. ~~fal.ai SAM 3 details~~ **Verified in Phase 1 (7 Dec 2026):** `fal-ai/sam-3/image`, one text `prompt` per request; the photo as a JPEG data URI; with `sync_mode` the masks come back inline as black-and-white PNGs at the input size, best first with scores; an absent object returns no masks; `X-Fal-Store-IO: 0` accepted; about 2 s per call, $0.005 each. Masks are good: SAM separates a moulded panel from the wall around it, a mirror's reflection from the wall, and leaves out furniture, plants and people in front.
 3. Elestio pipeline type for a multi-service repo (Phase 2).
 4. `drive.file` + Picker: creating files inside the picked existing folder (Phase 4).
-5. Upscaler choice for small plates (Nano Banana 2.1 or 2 at 4K via kie.ai vs a dedicated upscaler); test for artefacts in Phase 1.
+5. Upscaler choice: **Phase 1 uses Nano Banana 2.1 at 4K** ($0.045). It kept rooms aligned to under 1 px but shifts colours slightly and invents fine texture, so the original's colours are restored afterwards (RENDER_ENGINE §3.2). A dedicated upscaler wasn't compared; revisit only if the owner sees texture artefacts.
 6. Export JPG quality versus file size (Phase 4).
 7. Mural default size when the user gives none (currently wall height × the artwork's aspect); confirm with the owner after Phase 1 results.
 8. ~~**Etsy shape versus portrait mockups** (§8).~~ Decided 7 Dec 2026: mixed 4:3, 3:4 and square, first photo 4:3; room photos upscaled to 4K.
@@ -578,15 +580,13 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 10. **Décor recolouring:** the manual prompt allows adjusting furniture and bedding colours to suit the design. It is not in v1 (§15); confirm the owner accepts that.
 11. **Costs are estimates.** SAM 3 on fal.ai is $0.005 per request (fal's model page, 7 Dec 2026). Elestio prices are not checked against its pricing page. kie.ai prices were read from kie.ai/pricing on 7 Dec 2026.
 12. **Starting thresholds** in `docs/RENDER_ENGINE.md` (SSIM, confidence bands, scale tolerance) are untested starting values.
-13. **kie.ai details, to verify in Phase 1 against docs.kie.ai.** What the docs said on 7 Dec 2026 is in brackets.
-    - Exact model IDs [chat: `gemini-3-8-flash`, called at `https://api.kie.ai/gemini-3-8-flash-openai/v1/chat/completions`; image: `nano-banana-2-1` and `nano-banana-2` in the request's `model` field. Image models differ in field names: `image_input` for Nano Banana 2 and 2.1, `image_urls` for the Edit and Lite models].
-    - Which chat models accept image input [the Gemini chat pages accept `image_url` parts, up to 10 per request].
-    - Whether chat is synchronous or task-based [synchronous and OpenAI-compatible. A JSON-schema `response_format` appears in an example but not in the parameter list, so structured output needs a test].
-    - How input images are supplied [by URL only, not base64: upload first through kie.ai's free File Upload API, which deletes files after 24 hours. The quickstart and the API reference give different upload hosts].
-    - The async flow [`POST /api/v1/jobs/createTask` returns a `taskId`; poll `GET /api/v1/jobs/recordInfo` (states waiting, queuing, generating, success, fail). `resultJson` is a JSON string holding `resultUrls`. Optional `callBackUrl`: its HMAC signature covers the task ID and timestamp but not the body, so a callback still needs a recordInfo check. Plan: poll with a deadline].
-    - Rate limits [20 new generation requests per 10 seconds per account; extra requests are rejected with code 429, not queued. Errors arrive as HTTP 200 with the code in the body, so retries must read the body].
-    - Failed tasks aren't billed [pricing page: "failed tasks are never charged"; failed tasks show `creditsConsumed: 0`].
-    - Use of inputs for training [not stated; task records, including request parameters, are kept for 2 months].
+13. ~~kie.ai details~~ **Verified in Phase 1 (7 Dec 2026)** with real calls:
+    - Chat: `https://api.kie.ai/<model>-openai/v1/chat/completions`, synchronous, OpenAI format. Photos as base64 data URIs work (no upload needed), and a strict JSON-schema `response_format` is honoured. `gemini-3-6-flash` works; `gemini-3-8-flash` mostly returns code 503 "channel_paused" (§2.2); `gemini-3-5-flash` is retired (code 410).
+    - Image: `nano-banana-2-1` with `image_input: [url]`, `resolution: 4K`, `aspect_ratio: auto` keeps the input's shape (1344×896 became 5056×3372; 1968×2464 became 3680×4608). 35–60 s per task; 9 credits ($0.045) at 4K, 6 ($0.03) at 2K.
+    - Uploads: `https://kieai.redpandaai.co/api/file-base64-upload` works (the other documented host wasn't needed); files are served from `tempfile.redpandaai.co`.
+    - Tasks: `createTask` then poll `recordInfo` (waiting, queuing, generating, success, fail); `resultJson` is a JSON string with `resultUrls`, served from `tempfile.aiquickdraw.com` and downloaded at once.
+    - Errors come back as HTTP 200 with the code in the body; the client retries 429, 455 and 5xx codes and falls back to the next vision model.
+    - Not tested: rate limits (Phase 1 used at most 3 rooms at a time) and refunds for failed tasks (none failed). Use of inputs for training: still not stated.
 
 ---
 

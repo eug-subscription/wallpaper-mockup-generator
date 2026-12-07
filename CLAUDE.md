@@ -49,9 +49,10 @@ make dev            # build and start web, api, worker, redis, local postgres; w
 make down           # stop (volumes kept); make logs to follow logs
 make test           # pytest (golden + unit) + web typecheck
 make lint           # ruff check, ruff format --check, eslint (make format fixes Python)
-make testset        # Phase 1 harness (placeholder until then)
+make testset        # prepare + render the Drive test set (real AI calls, cached); ARGS="m03 m11" for some rooms
+make review         # contact sheet with Good/Bad marks on http://127.0.0.1:8765 (saves marks.json)
 make list-mockups   # Drive library listing + export-shape check
-make demo           # render the reference demo into scripts/out/
+make demo           # prepare the demo offline (stored SAM masks) and render it into scripts/out/
 ```
 `make` puts the Node version from `.nvmrc` on PATH when it's installed through nvm. Keep comments in `.env.example` on their own lines: Docker Compose reads `KEY=  # note` as the value.
 
