@@ -18,6 +18,13 @@ class Settings(BaseSettings):
     google_sa_json_b64: SecretStr = SecretStr("")
     google_application_credentials: Path = Path("secrets/drive-sa.json")
 
+    # AI provider for vision and image models (HANDOVER §4.8) and SAM 3 on fal.ai.
+    ai_provider: str = "kie"
+    ai_vision_model: str = "gemini-3-6-flash,gemini-3-8-flash"  # tried in order
+    ai_image_model: str = "nano-banana-2-1"
+    kie_api_key: SecretStr = SecretStr("")
+    fal_key: SecretStr = SecretStr("")
+
 
 @lru_cache
 def get_settings() -> Settings:

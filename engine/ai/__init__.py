@@ -1,0 +1,25 @@
+"""AI provider interface (HANDOVER §4.8). Nothing else in the codebase calls a model provider directly."""
+
+from pathlib import Path
+
+from engine.ai.base import AIError, AIProvider
+from engine.ai.kie import KieProvider
+
+__all__ = ["AIError", "AIProvider", "KieProvider", "make_provider"]
+
+
+def make_provider(
+    provider: str,
+    *,
+    kie_api_key: str = "",
+    vision_model: str = "",
+    image_model: str = "",
+    cache_dir: Path | None = None,
+) -> AIProvider:
+    """Build the provider named by AI_PROVIDER. AI_VISION_MODEL may list fallbacks, comma-separated."""
+    if provider == "kie":
+        models = [m.strip() for m in vision_model.split(",") if m.strip()]
+        return KieProvider(kie_api_key, models, image_model, cache_dir=cache_dir)
+    if provider == "google":
+        raise NotImplementedError("AI_PROVIDER=google is not set up yet: it needs its own API key (HANDOVER §4.8)")
+    raise ValueError(f"unknown AI_PROVIDER: {provider!r}")
