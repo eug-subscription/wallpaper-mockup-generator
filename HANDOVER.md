@@ -70,7 +70,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 | 2 | Where finished products go | Drive folder **"Auto-Generated Designs + Mockups"** | Inside it, one folder per product named `SKU – Design name`, with `Etsy/` and `Shopify/` subfolders. Files are numbered in listing order: `01-living-room-wide.jpg`, `02-detail.jpg`, and so on. |
 | 3 | Image size and format | **For Etsy and Shopify** | Each approved image is exported twice as an sRGB JPG. **Etsy: mixed shapes, chosen per image (owner, 7 Dec 2026): 4:3 landscape 3000 × 2250, 3:4 portrait 2250 × 3000 or square 2250 × 2250; the first photo is always 4:3. Shopify: 2048 × 2048 (1:1).** See §8. |
 | 4 | What makes a good set of 10 | Wide room, detail, with a person or pet, candid shot, room styles that suit the design (kids' design → kids' room; tropical → Miami-house wall, etc.) | Filled as **slots** in listing order. See §6.3. |
-| 5 | Default sizes | Max wallpaper width is **28 in**; a square pattern is **28 × 28 in** | The app works in **inches** (cm shown alongside). Pattern repeat defaults to 28 in wide, with height from the design's aspect. Mural height = wall height. Ceiling defaults to **8 ft**, cross-checked against furniture. |
+| 5 | Default sizes | Max wallpaper width is **28 in**; a square pattern is **28 × 28 in** | The app works in **inches** (cm shown alongside). Pattern repeat defaults to 28 in wide, with height from the design's aspect. Mural height = wall height. Ceiling defaults to **8 ft**, cross-checked against furniture. Designs have no fixed print size (owner, 7 Dec 2026), so sizes are optional: these defaults apply unless the user sets a size. |
 | 6 | Mockups the app can't prepare | Owner asked for best practice. **Recommendation approved by the owner, 7 Dec 2026.** | Quality gate at library entry with three states, **Ready / Needs a fix / Excluded**. Only Ready mockups are selectable. Every render gets an automatic QA check. **No AI-only rendering.** See §5.4. |
 | 7 | Who uses it | **Owner first, then ops** | Two roles: **admin** (owner: library, Drive connection, settings, users) and **operator** (ops: upload, review, save). |
 
@@ -478,7 +478,7 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 
 Everything here needs the owner's identity, payment details or the Funky Design account. **Keys never go into chat or git.**
 
-**Status (7 Dec 2026):** A1–A7 done (A5 is the kie.ai key, A6 the fal.ai key). A8 open (needed before Phase 1). B9: the Elestio target already exists (§4.2).
+**Status (7 Dec 2026):** A1–A7 done (A5 is the kie.ai key, A6 the fal.ai key). A8 in progress: the folder exists and is shared, and its ID is in `.env`; files to add (needed before Phase 1). B9: the Elestio target already exists (§4.2).
 
 ### A. Before Phase 1 (about 2 hours)
 1. **Confirm decision 6** (§2.1): reply OK or ask for changes.
@@ -499,10 +499,11 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 6. **fal.ai key (10 min):** sign up at fal.ai → **Billing** → add credits (a few dollars covers Phase 1) → **Keys** (fal.ai/dashboard/keys) → **Create key** with the **API** scope. If offered, limit it to the model `fal-ai/sam-3/image` and set an expiry (e.g. 90 days). Paste it into `.env` after `FAL_KEY=`. Never paste it into chat or commit it.
 7. **Drive sharing (10 min), as Funky Design:** share "Mockups for Banana" with the service-account email as **Viewer**, with "Notify people" unticked. *Nothing to do for the output folder now; it's connected in Phase 4.*
 8. **Test set (30 min):**
-   - Create the Drive folder "Mockup app – test set", share it with the service account (Viewer), and put its ID in `.env` as `TESTSET_FOLDER_ID`.
-   - Add **25 mockups**: 15 typical and 10 hard (angled wall, corner, arch, panelling or headboard frame, existing wallpaper, strong shadows). Include several with a **person**, a **pet** and a **candid** moment, plus themed rooms (**kids'**, **tropical**).
-   - Add **6 designs**: 3 patterns and 3 murals, including one kids' and one tropical. Put the size in inches in the file name, e.g. `daisy-pattern_28x28in.png`, `peach-floral-mural_140x100in.jpg`.
-   - For 5 of the mockups, add the ChatGPT result you'd accept today, as a benchmark.
+   - Create the Drive folder "Mockup app – test set", share it with the service account (Viewer), and put its ID in `.env` as `TESTSET_FOLDER_ID` (the part of the folder's web address after `/folders/`).
+   - Inside it, make four subfolders: **Mockups**, **Patterns**, **Murals** and **Benchmarks**.
+   - Add **25 mockups** to Mockups: 15 typical and 10 hard (angled wall, corner, arch, panelling or headboard frame, existing wallpaper, strong shadows). Include several with a **person**, a **pet** and a **candid** moment, plus themed rooms (**kids'**, **tropical**).
+   - Add **6 designs**: 3 to Patterns and 3 to Murals, including one kids' and one tropical. No sizes needed: patterns are shown at a 28 in repeat and murals at full wall height (decision 5).
+   - Add to Benchmarks, for 5 of the mockups, the ChatGPT result you'd accept today, named after the mockup it was made from.
 
 ### B. Before Phase 2 (about 30 min)
 9. **Elestio:**
