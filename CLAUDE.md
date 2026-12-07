@@ -41,14 +41,18 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
 - **Test-set harness (`make testset`):** pulls the Drive test set, prepares and renders everything, and writes `scripts/out/contact-sheet.html` (with good/bad buttons that save to JSON) plus `results.json`.
 
 ## Commands
-Fill these in during Phase 0 and keep them current.
+Keep these current.
 ```
-make dev        # docker compose up (web, api, worker, redis, local postgres)
-make test       # pytest + web typecheck
-make lint
-make testset    # Phase 1 harness
-make list-mockups
+make setup          # uv sync + pnpm install; creates .env from .env.example
+make dev            # build and start web, api, worker, redis, local postgres; waits until healthy
+make down           # stop (volumes kept); make logs to follow logs
+make test           # pytest (golden + unit) + web typecheck
+make lint           # ruff check, ruff format --check, eslint (make format fixes Python)
+make testset        # Phase 1 harness (placeholder until then)
+make list-mockups   # Drive library listing + export-shape check
+make demo           # render the reference demo into scripts/out/
 ```
+`make` puts the Node version from `.nvmrc` on PATH when it's installed through nvm. Keep comments in `.env.example` on their own lines: Docker Compose reads `KEY=  # note` as the value.
 
 ## Definition of done (every task)
 Tests pass, lint is clean, docs are updated where behaviour changed (HANDOVER or RENDER_ENGINE), no secrets in the diff, and it's noted in the phase report.

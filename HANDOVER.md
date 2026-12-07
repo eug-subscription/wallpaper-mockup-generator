@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (7 Dec 2026)** | All decisions made (§2). Phase 0 in progress. |
+| **Status (7 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). Waiting for the owner: the Etsy shape (§14 item 8), setup A5, A6 and A8, and the go-ahead for Phase 1. |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -371,6 +371,7 @@ Product: `selecting → rendering → review → saving → saved` (or `failed`)
 - **Why these sizes.** Etsy recommends at least 2000 px on both sides and sRGB. Its first photo should be landscape or square, and the same shape should be used throughout a listing. Etsy also shows square, portrait and landscape thumbnails, so the subject needs to be centred with a border. Shopify's commonly recommended product-image size is 2048 × 2048 (maximum 4472 × 4472, 20 MB).
 - **Crop selection:** maximise visible wallpaper and keep the wall's centroid inside a central safe zone (about the middle 70%) so Etsy's thumbnail crops don't cut it. The user can adjust each crop in review.
 - **Portrait mockups (important):** the demo mockup is portrait, 1856 × 2464 (58:77), and the library may be mostly portrait. A 4:3 Etsy crop of it keeps only 1856 × 1392, about 56% of the height, and needs 1.6× enlargement to reach 3000 px. A square Shopify crop keeps 75% and needs 1.1×. Check the library's shapes in Phase 0. If most mockups are portrait, ask the owner whether to keep Etsy landscape (heavy crops), switch the Etsy shape, or add landscape mockups. Export specs live in settings, so this is a configuration change.
+  - **Phase 0 result (7 Dec 2026):** 356 mockups; 227 portrait (64%), 82 landscape, 47 square; mostly about 2K. All 356 are smaller than 3000 × 2250: the 4:3 crop keeps a median 60% and needs a median 1.52× enlargement (219 need more than 1.5×). A square 2250 × 2250 Etsy export keeps 75%, needs 1.18× (34 need more than 1.5×), and matches Shopify's shape. Recommendation: square 2250 × 2250. Details in `docs/reports/phase-0.md`.
 - **Resolution:** if a crop would need upscaling, the room plate is upscaled once at preparation (see `RENDER_ENGINE.md` §3). The design is always resampled from its original file, never upscaled from a render.
 - **Encoding:** JPG with the sRGB ICC profile embedded, other metadata stripped. Start at quality 88; Etsy notes that files over 1 MB can fail to upload on slow connections, so check typical sizes in Phase 4 and tune.
 - **Drive layout:** `Auto-Generated Designs + Mockups/<SKU> – <Design name>/Etsy/01-…jpg` and `/Shopify/01-…jpg`. Numbers follow listing order (slot order after review).
@@ -533,7 +534,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 5. Upscaler choice for small plates (Nano Banana 4K output vs a dedicated upscaler); test for artefacts in Phase 1.
 6. Export JPG quality versus file size (Phase 4).
 7. Mural default size when the user gives none (currently wall height × the artwork's aspect); confirm with the owner after Phase 1 results.
-8. **Etsy shape versus portrait mockups** (§8): owner to decide after the Phase 0 library check.
+8. **Etsy shape versus portrait mockups** (§8): the library is 64% portrait and all of it is smaller than 3000 × 2250. Recommendation: square 2250 × 2250. Owner to decide; Phase 1 sets the upscaling target from it.
 9. **"With human/pet" slot:** the owner wrote it as one item. The plan splits it into one slot with a person and one with a pet (§6.3); confirm, or merge into a single slot and free one for another themed room.
 10. **Décor recolouring:** the manual prompt allows adjusting furniture and bedding colours to suit the design. It is not in v1 (§15); confirm the owner accepts that.
 11. **Costs are estimates.** The SAM 3 price came from another host's listing (about $0.005 per image), not Roboflow's; check Roboflow's pricing in Phase 1. Elestio prices are not checked against its pricing page.
