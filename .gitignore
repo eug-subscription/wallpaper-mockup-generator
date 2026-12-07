@@ -22,6 +22,10 @@ build/
 .env.*
 !.env.example
 
+# Secrets and app data (never commit)
+secrets/
+/data/
+
 # Editors
 .vscode/*
 !.vscode/extensions.json
