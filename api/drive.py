@@ -88,6 +88,10 @@ class DriveReader:
             time.sleep(2 ** (attempt - 1))
         raise AssertionError("unreachable")
 
+    def download(self, file_id: str) -> bytes:
+        """A file's bytes (read-only scope: this can't change anything in Drive)."""
+        return self._request("GET", f"{API}/files/{file_id}", params={"alt": "media"}).content
+
     def list_files(self, folder_id: str, recursive: bool = True) -> list[dict]:
         """All files under a folder (not folders themselves). Each gets a 'path' relative to the folder."""
         files: list[dict] = []

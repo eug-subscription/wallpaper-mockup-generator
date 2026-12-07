@@ -5,7 +5,7 @@ COMPOSE := docker compose -f docker-compose.yml -f docker-compose.local.yml
 NODE_BIN := $(shell ls -d $(HOME)/.nvm/versions/node/v$$(cat .nvmrc).*/bin 2>/dev/null | sort -V | tail -1)
 export PATH := $(if $(NODE_BIN),$(NODE_BIN):)$(PATH)
 
-.PHONY: setup dev down logs test lint format testset list-mockups demo
+.PHONY: setup dev down logs test lint format testset review list-mockups demo
 
 .env:
 	cp .env.example .env
@@ -37,8 +37,11 @@ format:
 	uv run ruff format .
 	uv run ruff check --fix .
 
-testset:
-	@echo "make testset arrives in Phase 1 (HANDOVER §10)."; exit 1
+testset: .env ## prepare and render the Drive test set (real AI calls, cached); writes scripts/out/testset/
+	uv run python -m scripts.testset $(ARGS)
+
+review: ## serve the test-set contact sheet with Good/Bad marks on http://127.0.0.1:8765
+	uv run python -m scripts.review
 
 list-mockups: .env ## list the Drive mockup library and check shapes against the export sizes
 	uv run python -m scripts.list_mockups

@@ -12,7 +12,9 @@ What kie.ai's API does, as tested on 7 Dec 2026:
 
 import json
 import logging
+import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 import httpx
@@ -53,6 +55,12 @@ class KieProvider:
         self._poll = poll_interval
         self._deadline = task_deadline
         self._sleep = sleep
+        self.stats: Counter = Counter()  # calls actually made (not cached), for cost reports
+        self._lock = threading.Lock()
+
+    def _count(self, what: str) -> None:
+        with self._lock:
+            self.stats[what] += 1
 
     # ---------- HTTP with retries ----------
     def _call(self, method: str, url: str, **kwargs) -> dict:
@@ -122,6 +130,7 @@ class KieProvider:
         errors = []
         for model in self.vision_models:
             try:
+                self._count("chat")
                 out = self._call("POST", f"{API}/{model}-openai/v1/chat/completions", json=body)
                 text = out["choices"][0]["message"]["content"]
                 result = json.loads(_strip_fences(text))
@@ -168,6 +177,7 @@ class KieProvider:
             raise AIError(f"upload response without downloadUrl: {e}") from e
 
     def _run_task(self, inp: dict) -> dict:
+        self._count(f"task_{inp.get('resolution', '')}")
         out = self._call("POST", f"{API}/api/v1/jobs/createTask", json={"model": self.image_model, "input": inp})
         task_id = out["data"]["taskId"]
         t0 = time.monotonic()

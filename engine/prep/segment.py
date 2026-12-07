@@ -9,7 +9,9 @@ are stored on fal's servers or public CDN.
 import base64
 import json
 import logging
+import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +56,8 @@ class FalSam3:
         self._attempts = attempts
         self.max_side = max_side
         self._sleep = sleep
+        self.stats: Counter = Counter()  # requests actually made (not cached)
+        self._lock = threading.Lock()
 
     def segment(self, image: np.ndarray, prompt: str, max_masks: int = 5) -> list[Mask]:
         """Masks for one text prompt, best first, at the size of `image` resized to max_side."""
@@ -73,6 +77,8 @@ class FalSam3:
             "include_scores": True,
             "output_format": "png",
         }
+        with self._lock:
+            self.stats["sam3"] += 1
         out = self._call(body)
         masks = []
         scores = out.get("scores") or []
