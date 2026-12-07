@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (7 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). Waiting for the owner: setup A8 (test set) and the go-ahead for Phase 1. |
+| **Status (7 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). Setup A done. Waiting for the owner's go-ahead for Phase 1. |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -478,7 +478,7 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 
 Everything here needs the owner's identity, payment details or the Funky Design account. **Keys never go into chat or git.**
 
-**Status (7 Dec 2026):** A1–A7 done (A5 is the kie.ai key, A6 the fal.ai key). A8 in progress: the folder exists and is shared, and its ID is in `.env`; files to add (needed before Phase 1). B9: the Elestio target already exists (§4.2).
+**Status (7 Dec 2026):** A1–A8 done (A5 is the kie.ai key, A6 the fal.ai key). B9: the Elestio target already exists (§4.2).
 
 ### A. Before Phase 1 (about 2 hours)
 1. **Confirm decision 6** (§2.1): reply OK or ask for changes.
@@ -500,8 +500,8 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 7. **Drive sharing (10 min), as Funky Design:** share "Mockups for Banana" with the service-account email as **Viewer**, with "Notify people" unticked. *Nothing to do for the output folder now; it's connected in Phase 4.*
 8. **Test set (30 min):**
    - Create the Drive folder "Mockup app – test set", share it with the service account (Viewer), and put its ID in `.env` as `TESTSET_FOLDER_ID` (the part of the folder's web address after `/folders/`).
-   - Inside it, make four subfolders: **Mockups**, **Patterns**, **Murals** and **Benchmarks**.
-   - Add **25 mockups** to Mockups: 15 typical and 10 hard (angled wall, corner, arch, panelling or headboard frame, existing wallpaper, strong shadows). Include several with a **person**, a **pet** and a **candid** moment, plus themed rooms (**kids'**, **tropical**).
+   - Inside it, make three subfolders: **Patterns**, **Murals** and **Benchmarks**.
+   - **Mockups:** 25 chosen from "Mockups for Banana" (15 typical, 10 hard: angled wall, corner, arch, panelling or headboard frame, existing wallpaper, strong shadows, text on the wall, a non-room photo; with a person, pets, a candid shot, kids' and tropical rooms). They're listed by Drive file ID in `scripts/testset_mockups.json`; nothing is copied, because the service account only reads. The benchmark photos also serve as rooms: the clean-plate step removes their wallpaper first.
    - Add **6 designs**: 3 to Patterns and 3 to Murals, including one kids' and one tropical. No sizes needed: patterns are shown at a 28 in repeat and murals at full wall height (decision 5).
    - Add to Benchmarks, for 5 of the mockups, the ChatGPT result you'd accept today, named after the mockup it was made from.
 

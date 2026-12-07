@@ -1,0 +1,280 @@
+{
+  "about": "Phase 1 test set: mockups read directly from 'Mockups for Banana' by Drive file ID (nothing is copied). Designs and benchmarks live in the Drive folder TESTSET_FOLDER_ID (Patterns/, Murals/, Benchmarks/). The 5 benchmark photos also serve as rooms: the clean-plate step removes their wallpaper first.",
+  "mockups": [
+    {
+      "n": 1,
+      "group": "typical",
+      "notes": "bedroom, plain wall",
+      "drive_file_id": "1eZqRw04MKZ18WxjtErxNy9fQdf5NDmjD",
+      "name": "FunkyDesigns_an_interior_photograph_of_a_bedroom_centered_aro_fc9b46dd-954d-4e3f-a1c4-189adff16e4c_2 — копия.png",
+      "size": [
+        2048,
+        2048
+      ]
+    },
+    {
+      "n": 2,
+      "group": "typical",
+      "notes": "bedroom, leaning arched mirror",
+      "drive_file_id": "157T4PCuxY7Hd37mBqEGnV6UcjOtzU56s",
+      "name": "FunkyDesigns_a_bright_serene_bedroom_styled_in_a_bohemian_min_f246262e-ba60-469d-84f1-aee35569b945_1.png",
+      "size": [
+        1904,
+        2544
+      ]
+    },
+    {
+      "n": 3,
+      "group": "typical",
+      "notes": "bedroom, art above bed",
+      "drive_file_id": "1kTDOWhptPBmumYISL8xwCoaK33YuHD78",
+      "name": "FunkyDesigns_sparse_basic_but_slightly_eccentric_bedroom_for__02bb2703-c7cb-4c17-96bf-76d587c08fdf_1 — копия.png",
+      "size": [
+        2048,
+        2048
+      ]
+    },
+    {
+      "n": 4,
+      "group": "typical",
+      "notes": "wide bedroom, existing wallpaper",
+      "drive_file_id": "1lylsd41AfH4nGhwW3moSNBlh0-0x1urG",
+      "name": "hf_20260923_220933_96ec2594-367f-4c58-bf98-622520ef5d77.png",
+      "size": [
+        2048,
+        1536
+      ]
+    },
+    {
+      "n": 5,
+      "group": "typical",
+      "notes": "wide living room, art",
+      "drive_file_id": "1RogQAlCucxGKsez9OBHC6jfQa-rWQBhj",
+      "name": "hf_20260923_203839_d41599ae-6096-472a-9059-27076c378f04 — копия.png",
+      "size": [
+        2048,
+        1536
+      ]
+    },
+    {
+      "n": 6,
+      "group": "typical",
+      "notes": "living room, plain wall",
+      "drive_file_id": "1ewbl_BZDQTrFiNL_xneZIkPPkXdbBWBf",
+      "name": "FunkyDesigns_a_large_cream_corduroy_sectional_sofa_occupies_t_692cc978-aa9f-4a13-a135-4ff1ff2773d9_0.png",
+      "size": [
+        1904,
+        2544
+      ]
+    },
+    {
+      "n": 7,
+      "group": "typical",
+      "notes": "dining room, plain wall",
+      "drive_file_id": "1yj0lX1wY2mSU7N8BBMo0DPX9I7DnR3Ih",
+      "name": "FunkyDesigns__--ar_32_--raw_--profile_a2schyv_--edit_httpss.m_ff0f5d96-ee4c-4b64-8240-90b73b9fa64b_3.png",
+      "size": [
+        1344,
+        896
+      ]
+    },
+    {
+      "n": 8,
+      "group": "typical",
+      "notes": "dining room, existing mural",
+      "drive_file_id": "1dIlF3F1SfPYFRMsUArSrweyVQPGh5qLv",
+      "name": "hf_20260923_212346_39738b92-a10e-4ec6-a9b6-b52ce1d23aad — копия.png",
+      "size": [
+        2400,
+        1792
+      ]
+    },
+    {
+      "n": 9,
+      "group": "typical",
+      "notes": "detail: headboard and sconces",
+      "drive_file_id": "1b7NNGzoQQuA7JbCgxQ68ME5QWq-_Nw6v",
+      "name": "hf_20260923_214452_e9fa7ca0-2661-47f2-a360-f5412e6dc098 — копия.png",
+      "size": [
+        2048,
+        1536
+      ]
+    },
+    {
+      "n": 10,
+      "group": "typical",
+      "notes": "pet: dog on bed",
+      "drive_file_id": "12Gzp4Uo_UGJs4JoI1HNBc8dd5QoisdAz",
+      "name": "FunkyDesigns_a_styled_bedroom_with_a_color_palette_of_dusty_r_ed5721d6-d63f-4cec-b3d8-53af3dc9d6c4_2.png",
+      "size": [
+        1952,
+        2496
+      ]
+    },
+    {
+      "n": 11,
+      "group": "typical",
+      "notes": "pet: cat on rug",
+      "drive_file_id": "1VqXQUM9ZPfrmAHoFBlNx78NsY-Jm4uAY",
+      "name": "FunkyDesigns__--ar_45_--raw_--profile_a2schyv_--stylize_550_-_21726ae1-5b68-40a1-9997-297398829c5e_1.png",
+      "size": [
+        1968,
+        2464
+      ]
+    },
+    {
+      "n": 12,
+      "group": "typical",
+      "notes": "person on bed, existing mural",
+      "drive_file_id": "1mqEsavezR-mwiDAC8VhXQoQvdMVcPu8m",
+      "name": "FunkyDesigns__--ar_11_--raw_--edit_httpss.mj.runBnQXyDaLVNY_-_56f72064-5934-4aea-8f87-65c44ea855da_3.png",
+      "size": [
+        2048,
+        2048
+      ]
+    },
+    {
+      "n": 13,
+      "group": "typical",
+      "notes": "candid: sunlit bed",
+      "drive_file_id": "1kx_oTYxwdxoJN8IkfP91kl19flYOB6v0",
+      "name": "FunkyDesigns_a_cozy_bedroom_corner_featuring_a_double_bed_pos_2c2dc134-0563-4a28-8c29-61ca8f2b7587_3.png",
+      "size": [
+        2544,
+        1904
+      ]
+    },
+    {
+      "n": 14,
+      "group": "typical",
+      "notes": "kids' room",
+      "drive_file_id": "1RyUkA6aEauMCH4tk00oHedj8Jkdy0oX4",
+      "name": "FunkyDesigns______--ar_65_--raw_--profile_a2schyv_--weird_4_-_b7d57bba-756a-4315-8926-112b2b923656_0.png",
+      "size": [
+        2416,
+        2016
+      ]
+    },
+    {
+      "n": 15,
+      "group": "typical",
+      "notes": "tropical living room, existing mural",
+      "drive_file_id": "14UAj7VMAoa2AonNGmLNxG6sW7yTfjCti",
+      "name": "FunkyDesigns_the_room_features_vibrant_yellow_painted_walls_w_dfde9c3d-e05f-40ce-9ebc-8b8ee8e1e4de_3 — копия.png",
+      "size": [
+        2048,
+        2048
+      ]
+    },
+    {
+      "n": 16,
+      "group": "hard",
+      "notes": "person, angled hallway wall",
+      "drive_file_id": "1IyvRX8NaTFuVeOEAlmhW2UdAEal8__MF",
+      "name": "FunkyDesigns_a_woman_touches_a_wall_panel_inside_a_sleek_cont_7a0f5a23-10f1-45f3-80d3-370e1d3dd03c_2.png",
+      "size": [
+        2416,
+        2016
+      ]
+    },
+    {
+      "n": 17,
+      "group": "hard",
+      "notes": "corner, two walls",
+      "drive_file_id": "1TzfOe2leS5DE9sImyg5ACbLqrj8lhj65",
+      "name": "FunkyDesigns_a_corner_hallway_eye_level_chrome_wired_shelves__2cb1ec19-2f57-432a-9b45-f326cc859e34_1.png",
+      "size": [
+        2416,
+        2016
+      ]
+    },
+    {
+      "n": 18,
+      "group": "hard",
+      "notes": "corner, tropical mural on two walls",
+      "drive_file_id": "1h_xCtHfrRqMam6UKSzpzjbrmRNxDfCPc",
+      "name": "FunkyDesigns_this_room_displays_a_distinctive_yellow_wall_pai_843f67e1-1d1b-47c4-89c3-e4eb863294f5_0 — копия.png",
+      "size": [
+        1792,
+        2688
+      ]
+    },
+    {
+      "n": 19,
+      "group": "hard",
+      "notes": "arch niche, cat",
+      "drive_file_id": "16TR1clp0soTNZsO1tx91KLKjNh7eOOAR",
+      "name": "FunkyDesigns_an_elegant_hallway_featuring_light_gray_cabinetr_79b2048f-9f04-4c10-ab7a-336ac3afd890_0.png",
+      "size": [
+        1968,
+        2464
+      ]
+    },
+    {
+      "n": 20,
+      "group": "hard",
+      "notes": "headboard frame",
+      "drive_file_id": "1rdqJYwnviirSJKRgHIhzlXxZ4HTE_TOl",
+      "name": "FunkyDesigns_a_bed_with_a_large_decorative_headboard_framed_i_a3698299-e6c4-4c5a-b6c2-3848311f90e8_2.png",
+      "size": [
+        2048,
+        2048
+      ]
+    },
+    {
+      "n": 21,
+      "group": "hard",
+      "notes": "panelling, wallpaper above",
+      "drive_file_id": "124Hl9kFqLp0-6dgSflqS_OdZn0g0Tn9D",
+      "name": "FunkyDesigns_a_bathroom_interior_showcasing_a_traditional_des_d928b85c-6263-4720-b760-55c2e15d39cf_1.png",
+      "size": [
+        1904,
+        2544
+      ]
+    },
+    {
+      "n": 22,
+      "group": "hard",
+      "notes": "strong shadows on stairs",
+      "drive_file_id": "1VbhwBJCwcCuCCeOoGeZaFusQZSUfWmPf",
+      "name": "FunkyDesigns_an_interior_view_of_wooden_stairs_set_against_a__066ec7d5-0a71-469e-a617-e3c40bd8d988_0 — копия.png",
+      "size": [
+        2048,
+        2048
+      ]
+    },
+    {
+      "n": 23,
+      "group": "hard",
+      "notes": "strong sunlight patches",
+      "drive_file_id": "1nthykEQ30NYJCb363KHTHFM6ZkNI963Z",
+      "name": "FunkyDesigns_a_cozy_bedroom_scene_focused_on_a_blue_lime_wash_31a9ac5c-60eb-45c2-b26a-7f34a022eacb_3.png",
+      "size": [
+        2464,
+        1968
+      ]
+    },
+    {
+      "n": 24,
+      "group": "hard",
+      "notes": "text on the wall",
+      "drive_file_id": "1-j8Wl1H_NUO5oAIWzEUZ60ptc0MCb06g",
+      "name": "hf_20260923_221712_69cf656f-65e8-460b-8c3a-347e79ec57fe.png",
+      "size": [
+        1344,
+        2016
+      ]
+    },
+    {
+      "n": 25,
+      "group": "hard",
+      "notes": "not a room: wallpaper roll (should be excluded)",
+      "drive_file_id": "1-lyLpwZYLaeOFGs4OD2h_Ycai32EBgKU",
+      "name": "FunkyDesigns_a_roll_of_wallpaper_partially_unrolled_across_a__e27b140a-4e9a-462d-b800-0066d74513e6_1.png",
+      "size": [
+        2048,
+        2048
+      ]
+    }
+  ]
+}
