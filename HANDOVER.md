@@ -1,0 +1,551 @@
+# Mockup Generator: Handover
+
+| | |
+|---|---|
+| **Owner** | Eugene (admin, product decisions, approvals) |
+| **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
+| **Status (7 Dec 2026)** | Decisions made (one awaiting OK, see §2). Owner setup A next, then Phase 0. |
+| **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
+
+This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
+
+---
+
+## 0. What's in this pack
+
+| File | What it is | Put it at |
+|---|---|---|
+| `HANDOVER.md` | This file: full context and plan | repo root |
+| `CLAUDE.md` | Working rules for the coding agent | repo root |
+| `docs/RENDER_ENGINE.md` | Technical spec for mockup preparation and rendering, with lessons from the demo | `docs/` |
+| `docs/MANUAL_PROCESS.md` | Today's ChatGPT process and prompt, mapped rule by rule to app requirements | `docs/` |
+| `reference/wall_mockup_demo.py` | Working demo from Nov 2026 (one frontal wall, classical computer vision) | `reference/` |
+| `reference/demo_mockup.png`, `demo_design.jpg`, `demo_result.jpg` | Demo inputs and output; the first golden test case | `reference/` |
+
+**To start:** create the repo (setup step A2), copy this pack into it, open Claude Code in the repo and say:
+*"Read CLAUDE.md and HANDOVER.md, then do Phase 0."*
+
+---
+
+## 1. Context
+
+### 1.1 The business
+Funky Designs sells wallpaper designs (repeating patterns and murals) on **Etsy and Shopify**. Panels are at most **28 in wide**. Every product listing needs a set of room mockups showing the design on a wall.
+
+### 1.2 How it's done today
+Full detail and the exact prompt are in `docs/MANUAL_PROCESS.md`. In short:
+- Someone opens ChatGPT (Funky Design Google account) and uploads the design. They pick mockups by eye from the Drive folder **"Mockups for Banana"**, upload them, and paste a long prompt. Then they review the results, download them and upload them to the product folder.
+- It takes **5–10 minutes per product**. The team guide itself warns that batches of about 8 go wrong, and recommends one mockup at a time.
+- **What goes wrong:** the AI redraws or reinterprets the design, gets the pattern repeat or mural scale wrong, and changes the room.
+
+### 1.3 Goal
+Upload one design and get **10 matching mockups in about 20 seconds**. Review them in the app, then save the approved ones to Drive, **sized for Etsy and Shopify**. Nobody opens Photoshop and nobody pastes prompts.
+
+### 1.4 Success criteria
+1. The design is pixel-exact in every mockup: never redrawn by generative AI.
+2. Real-world scale is right: pattern repeat and mural size match the product.
+3. The owner keeps at least 8 of the 10 picks without swapping.
+4. A full product takes under 2 minutes of human time, mostly review.
+5. Ops can run it alone after a 30-minute walkthrough.
+
+### 1.5 Fixed IDs and links
+| Thing | Value |
+|---|---|
+| Mockup library folder, "Mockups for Banana" (owned by the Funky Design account) | `1FJRUwDHGhvdWez5-w_alauHxK2So2RIQ` |
+| Output folder, "Auto-Generated Designs + Mockups" | `1mLa9uywfucy4FDdBKz27Et7X_DeHpXBX` |
+| Test-set folder, "Mockup app – test set" | TBD: the owner creates it (setup A8) |
+| Current team guide (ClickUp) | https://doc.clickup.com/9013001639/d/h/8ckezd7-133/2cfc6a45e4aba1e/8ckezd7-1953 |
+| Etsy image guidance | https://help.etsy.com/hc/en-us/articles/115015663347 |
+
+---
+
+## 2. Decisions
+
+### 2.1 Product decisions (owner, 7 Dec 2026)
+
+| # | Topic | Decision | What it means for the build |
+|---|---|---|---|
+| 1 | Google account type | **Personal Gmail** (no Workspace) | No Shared Drives, and a service account can't own files in a normal My Drive. So the **service account only reads** the mockups. **Saving uses a one-off OAuth connection as the Funky Design account** with the `drive.file` scope, picking the output folder in Google Picker. The OAuth app uses the **External** audience and is **published to production**: non-sensitive scopes need no Google review, and production avoids the 7-day refresh-token expiry of Testing mode. See §9. |
+| 2 | Where finished products go | Drive folder **"Auto-Generated Designs + Mockups"** | Inside it, one folder per product named `SKU – Design name`, with `Etsy/` and `Shopify/` subfolders. Files are numbered in listing order: `01-living-room-wide.jpg`, `02-detail.jpg`, and so on. |
+| 3 | Image size and format | **For Etsy and Shopify** | Each approved image is exported twice as an sRGB JPG. **Etsy: 3000 × 2250 (4:3 landscape). Shopify: 2048 × 2048 (1:1).** See §8. |
+| 4 | What makes a good set of 10 | Wide room, detail, with a person or pet, candid shot, room styles that suit the design (kids' design → kids' room; tropical → Miami-house wall, etc.) | Filled as **slots** in listing order. See §6.3. |
+| 5 | Default sizes | Max wallpaper width is **28 in**; a square pattern is **28 × 28 in** | The app works in **inches** (cm shown alongside). Pattern repeat defaults to 28 in wide, with height from the design's aspect. Mural height = wall height. Ceiling defaults to **8 ft**, cross-checked against furniture. |
+| 6 | Mockups the app can't prepare | Owner asked for best practice. **Recommendation given; awaiting owner OK.** | Quality gate at library entry with three states, **Ready / Needs a fix / Excluded**. Only Ready mockups are selectable. Every render gets an automatic QA check. **No AI-only rendering.** See §5.4. |
+| 7 | Who uses it | **Owner first, then ops** | Two roles: **admin** (owner: library, Drive connection, settings, users) and **operator** (ops: upload, review, save). |
+
+### 2.2 Architecture decisions (Nov 2026)
+- **Deterministic rendering.** Code places the design: warp, tile or crop, lit by the room's own light map. Generative AI never touches design pixels.
+- **AI is used for:** choosing mockups (vision model); preparing room photos once per mockup (SAM 3 wall masks, removing wall art, plain-wall plates, upscaling); and optionally generating empty rooms to fill library gaps. Every AI-prepared room is checked before it's used.
+- **Hosting on Elestio:** one VM (CI/CD target) deployed from GitHub, plus managed PostgreSQL.
+- **Google Cloud** is used only for Drive access, Google sign-in and Gemini billing. Nothing is hosted there.
+- **SAM 3 via the Roboflow hosted API** for wall segmentation. **Gemini API** for vision, plus Nano Banana for room-photo edits.
+- **Web:** Next.js + HeroUI v3 (the owner's stack). **API and engine:** Python, FastAPI and OpenCV.
+- **Built** by Claude Code in the owner's Antigravity IDE, because the owner's machine can reach all the external services.
+
+---
+
+## 3. How it works
+
+```
+EVERY PRODUCT (about 20 s)
+  Upload design ──► AI picks 10 ──► Render 10 (code) ──► Review in app ──► Save to Drive
+  (pattern/mural,    (slots, style,   (exact pixels,       (approve, swap,    (Etsy + Shopify
+   size in inches,    theme, colour)   true scale, room     nudge, crop)       versions)
+   SKU, name)                          lighting)
+
+ONCE PER MOCKUP (background, seconds)
+  New file in "Mockups for Banana" ──► Auto-prepare ──► Quality gate ──► In library (Ready)
+                                       (plate, SAM 3,    (Ready / Needs a
+                                        geometry, scale,  fix / Excluded,
+                                        light map,        checkerboard
+                                        description)      preview)
+```
+
+**Principle:** AI decides *which* mockups to use and prepares *the room* once. Code places *the design*.
+
+---
+
+## 4. Architecture
+
+### 4.1 Components
+
+| Part | Job | Runs on |
+|---|---|---|
+| `web` | UI: sign-in, upload, review, history, admin (library, fixer, settings, users), Drive connection | Next.js + HeroUI container on the Elestio VM |
+| `api` | REST API; owns the database; Drive I/O; orchestrates jobs | Python 3.12 FastAPI container, same VM |
+| `worker` | Background jobs: mockup preparation, selection, renders, exports, Drive sync and save | Python RQ workers (one per CPU), same VM |
+| `redis` | Job queue | Container, same VM |
+| PostgreSQL | All records | Elestio managed service, daily backups |
+| Files | Originals, plates, templates, renders, exports | VM disk volume `/data` (`DATA_DIR`) |
+| Wall segmentation | SAM 3, text prompts ("wall", plus objects to protect) | Roboflow hosted API |
+| Vision model | Mockup and design descriptions, selection reasoning, clean-plate checks | Gemini API (key from AI Studio, billed to the Google Cloud project) |
+| Image model | Clean plates (remove wallpaper, art, text, logos from the target wall), optional upscaling, optional gap-filling rooms | Nano Banana 2.1 (`gemini-nano-banana-2.1`) via the same key |
+| Google Cloud project | Drive API, OAuth clients (sign-in and Drive connection), Picker API key, Gemini billing | No hosting |
+| Code and deploys | Source, CI, auto-deploy from `main` | Private GitHub repo → Elestio CI/CD pipeline |
+
+### 4.2 Deployment on Elestio
+- A **CI/CD target** is a dedicated VM. Start with Hetzner in Germany or Finland, **4 vCPU / 8 GB**; it can be resized later (Elestio supports 1 CPU/2 GB up to 48 CPU/256 GB).
+- A **pipeline** links the GitHub repo to that VM. Each push to `main` builds and deploys. Environment variables are set on the pipeline.
+- Elestio's docs say to **bind services to `172.17.0.1:PORT`** (its internal Docker network) rather than `0.0.0.0`; its reverse proxy publishes the web port. Custom domains get SSL automatically once the DNS A record points at the VM.
+- PostgreSQL is a separate Elestio service in the same region, with daily backups.
+- The exact pipeline type (Git with Dockerfile, or Docker Compose) is to be confirmed in Phase 2 against Elestio's current docs. The owner's part is the same either way: authorise GitHub, pick the repo and the target, paste the environment variables.
+
+### 4.3 Repo layout (proposed)
+```
+mockup-generator/
+  CLAUDE.md  HANDOVER.md  README.md
+  docs/            RENDER_ENGINE.md  MANUAL_PROCESS.md  reports/phase-N.md  decisions.md
+  reference/       wall_mockup_demo.py  demo_mockup.png  demo_design.jpg  demo_result.jpg
+  api/             FastAPI app, SQLAlchemy models, Alembic migrations, Drive client, auth checks
+  engine/          Python package: prep/ (plate, segment, geometry, scale, light, alpha, confidence,
+                   describe), render/ (mural, pattern, light, composite), exports/, qa/
+  worker/          RQ job definitions (import engine + api services)
+  web/             Next.js app (App Router, TypeScript strict, HeroUI v3, Auth.js)
+  tests/           unit tests, golden tests, fixtures
+  scripts/         testset runner, contact-sheet builder, one-off tools
+  docker-compose.yml  docker-compose.override.yml (local: postgres)  .env.example  Makefile
+  secrets/         (git-ignored) drive-sa.json
+```
+The API owns the database; the web app never talks to Postgres directly. The web app calls the API server-side with an internal service token and passes the signed-in user's email. The API checks the user's role.
+
+### 4.4 Data model (first cut)
+```
+users            id, email (unique), name, role [admin|operator], active, created_at
+settings         key, value_json        -- defaults: pattern_repeat_in=28, ceiling_ft=8, export specs, slot plan
+drive_connection id, google_email, refresh_token_enc, output_folder_id, connected_by, connected_at
+mockups          id, drive_file_id, drive_md5, name, width, height,
+                 state [new|preparing|ready|needs_fix|excluded], confidence, issues_json,
+                 descriptor_json, template_dir, thumb_path, plate_kind [original|clean|upscaled|generated],
+                 prepared_at, approved_by, approved_at, template_version
+designs          id, original_path, width, height, kind [pattern|mural], width_in, height_in,
+                 descriptor_json, resolution_warning, created_by, created_at
+products         id, design_id, sku, name, status [selecting|rendering|review|saving|saved|failed],
+                 drive_folder_id, created_by, created_at, saved_at
+renders          id, product_id, mockup_id, slot, position, reason, params_json (offset_in, repeat_in, crops),
+                 status [queued|done|failed|qa_failed], qa_json, preview_path, full_path,
+                 decision [pending|approved|rejected]
+exports          id, render_id, platform [etsy|shopify], path, width, height, bytes, drive_file_id
+audit_log        id, user_email, action, entity, entity_id, data_json, at
+```
+
+### 4.5 API sketch
+```
+GET  /health
+POST /designs                    multipart: file, kind, width_in, height_in -> design + descriptor + warnings
+POST /products                   {design_id, sku, name} -> product; enqueues select + render
+GET  /products?status=&q=        history
+GET  /products/{id}              product + renders + exports
+GET  /renders/{id}/alternatives  next 5 mockups for this slot
+POST /renders/{id}/approve | /reject
+POST /renders/{id}/swap          {mockup_id}
+POST /renders/{id}/adjust        {offset_in:{x,y}} | {repeat_in} | {crop:{platform,x,y,w,h}}
+POST /products/{id}/approve-all
+POST /products/{id}/save         creates Drive folders, uploads exports (only now does anything reach Drive)
+GET  /mockups?state=             admin library
+GET  /mockups/{id}               preview (checkerboard), issues, descriptor
+POST /mockups/{id}/state         {ready|excluded}
+POST /mockups/{id}/fix           {corners:[[x,y]x4]?, brush:{add:[...], remove:[...]}?, ceiling_ft?}
+POST /mockups/sync               pull from Drive now (also runs every 15 min)
+GET  /library/gaps               slots or themes the library can't fill well
+GET|PUT /settings                admin
+GET|POST|DELETE /users           admin
+POST /drive/connection           {refresh_token, folder_id, google_email}   (from the web OAuth flow)
+```
+
+### 4.6 Jobs
+`sync_drive` (every 15 min) → `prepare_mockup(mockup_id)` → admin gate.
+`create_product` → `select_mockups(product_id)` → 10 × `render(render_id)` in parallel → `qa(render_id)` → status `review`.
+`save_product(product_id)` → `export(render_id)` for each approved render → Drive upload.
+
+### 4.7 Environment variables (`.env.example`)
+```
+DATA_DIR=/data
+DATABASE_URL=postgresql://...
+REDIS_URL=redis://redis:6379/0
+APP_ENCRYPTION_KEY=            # encrypts the stored Drive refresh token
+INTERNAL_API_TOKEN=            # web -> api
+ADMIN_EMAILS=                  # bootstrap admins, comma-separated
+GEMINI_API_KEY=
+ROBOFLOW_API_KEY=
+GOOGLE_SA_JSON_B64=            # service-account key, base64 (prod); locally use secrets/drive-sa.json
+GOOGLE_APPLICATION_CREDENTIALS=secrets/drive-sa.json
+MOCKUPS_FOLDER_ID=1FJRUwDHGhvdWez5-w_alauHxK2So2RIQ
+TESTSET_FOLDER_ID=
+OUTPUT_FOLDER_ID=1mLa9uywfucy4FDdBKz27Et7X_DeHpXBX
+AUTH_URL=https://mockups.example.com
+AUTH_SECRET=
+AUTH_GOOGLE_ID=
+AUTH_GOOGLE_SECRET=
+GOOGLE_PICKER_API_KEY=         # browser API key restricted to the Picker API and the app's domain
+GOOGLE_CLOUD_PROJECT_NUMBER=   # Picker appId
+```
+
+---
+
+## 5. Mockup preparation and rendering (summary)
+The full spec is in `docs/RENDER_ENGINE.md`. Read it before Phase 1.
+
+### 5.1 Template (per mockup, made once)
+The template holds:
+- the room **plate** (original, clean or upscaled)
+- the **target wall**: four corners and a homography to wall inches
+- **scale**: px per inch and ceiling height
+- a **soft wall mask** (alpha), with objects in front excluded
+- the **local wall colour B**
+- the **light map S** (linear, paint tint removed)
+- protected regions (mirrors, windows)
+- crop safe zones
+- confidence and issues
+- the **descriptor** for selection
+
+### 5.2 Render (per design and mockup, about 1 s on CPU)
+- **Mural:** height = wall height and width from the artwork's aspect, unless a size is given. The horizontal offset is chosen to show the most artwork on visible, unblocked wall; the user can nudge it.
+- **Pattern:** tiled at the true repeat in inches (default 28 in wide).
+- The design is warped onto the wall plane, then lit: `DS = srgb(lin(D) × S)`.
+- Composite: `out = I + α·(DS − B)`. This keeps the photo's grain, soft shadows and clean edges.
+- Then the automatic QA check runs.
+
+### 5.3 What the demo proved (Nov 2026)
+On one real mockup (1856 × 2464, frontal wall with a bed, plant, nightstand and leaning mirror):
+- The ceiling, skirting and floor lines were found automatically.
+- Scale came out at 697 px per metre. That makes the nightstand about 50 cm and the mirror about 57 cm wide, consistent with a 2.5 m ceiling.
+- The wall mask excluded the bed, plant (including the gaps between leaves), lamp and mirror reflection.
+- The mural's light gradient matched the room: 0.4–0.6 near the ceiling and on the left, 1.0 in the centre.
+- Rendering took about 1.2 s on CPU.
+- It took several rounds of hand-tuned colour rules to get the wall mask right. That's why production uses SAM 3 for this step.
+
+### 5.4 Quality gate (decision 6, recommendation awaiting OK)
+- **Ready:** high confidence; the admin approves with one click after a checkerboard preview. Only Ready mockups are selectable.
+- **Needs a fix:** medium confidence. The admin page shows the issue, and a 30-second in-app fixer resolves it: drag the four wall corners, brush wall in or out, or set the ceiling height. No Photoshop.
+- **Excluded:** low confidence or unsupported geometry (curved walls, and multi-wall rooms in v1). The reason is shown; the mockup is never picked.
+- **Every render** gets automatic QA. A failure goes back to review with the reason, not to the user as a finished image.
+- **No AI-only rendering** of the design, ever. A mockup that can't be prepared is fixed or excluded.
+- Thresholds are calibrated on the test set in Phase 1.
+
+---
+
+## 6. Choosing the 10
+
+### 6.1 Mockup descriptor (made once per mockup by the vision model; JSON)
+```json
+{
+  "room_type": "bedroom|living|dining|kids|nursery|office|hall|bathroom|kitchen|other",
+  "style": ["japandi","boho","coastal","tropical","scandi","mid-century","modern","traditional", "..."],
+  "theme_tags": ["kids","tropical","miami","beach","botanical","luxury","..."],
+  "palette_hex": ["#c9cfc6","#b98a5a","..."],
+  "light": "warm|neutral|cool",
+  "shot_type": "wide|medium|detail",
+  "candid": true,
+  "people": 0, "pets": ["dog"],
+  "wall_type": "full|accent|panel|arch|headboard|niche",
+  "fits": {"mural": true, "pattern": true},
+  "visible_wall_ratio": 0.42,
+  "notes": "leaning arched mirror on right; bed left"
+}
+```
+
+### 6.2 Design descriptor (per upload; JSON)
+```json
+{
+  "kind": "pattern|mural",
+  "subject": "abstract watercolour floral bouquet",
+  "style": ["watercolour","abstract","botanical"],
+  "theme_tags": ["floral","romantic"],
+  "audience": "adult|kids|any",
+  "palette_hex": ["#f4b8a4","#e0553f","#8fa79e"],
+  "mood": ["soft","calm"],
+  "scale_hint": "large-scale|small-scale"
+}
+```
+
+### 6.3 Slots (decision 4), in listing order
+| Slot | What | Notes |
+|---|---|---|
+| 1 | Wide room, best overall match | Etsy hero: landscape crop must work well |
+| 2 | Wide room, different room type | |
+| 3–4 | Detail close-ups | Texture and scale; a detail crop of a wide shot can fill one |
+| 5 | With a person | |
+| 6 | With a pet | |
+| 7 | Candid moment | |
+| 8–10 | Rooms themed to the design | Kids' design → kids' room or nursery; tropical → Miami-style or coastal wall; and so on |
+
+Constraints: no mockup twice; no more than 3 of one room type; the mural or pattern fit must be true; kids' rooms only when the design's audience is kids or any. If no Ready mockup fits a slot, use the next best, mark the slot `gap` and record it in the library-gaps report.
+
+### 6.4 Scoring
+1. Hard filters: state Ready, `fits[kind]`, audience.
+2. Score: style and theme match (vision model rates each candidate 0–1 against the design descriptor, batched over a short list), palette harmony (ΔE between palettes, preferring contrast that suits the wall colour), and light suitability.
+3. Fill the slots greedily in order, with diversity penalties.
+4. Write a one-line reason per pick for the UI.
+5. Cache descriptors; only the design-side calls run per product.
+
+### 6.5 Library gaps
+`GET /library/gaps` lists slots and themes with too few Ready mockups (e.g. "pets: 0", "tropical: 1"). Optional, Phase 3: generate empty rooms with Nano Banana from a prompt (e.g. *"bright Miami living room, plain feature wall, dog on sofa, natural light, photo"*). They join the library through the same preparation and quality gate. The design is still placed by code, so fidelity is unaffected.
+
+---
+
+## 7. The app
+
+### 7.1 Roles
+- **Admin** (owner): everything an operator can do, plus the library, fixer, settings, Drive connection and users.
+- **Operator** (ops): new product, review, save, history.
+
+### 7.2 Screens
+1. **Sign in** with Google; app allowlist by email.
+2. **New product:** drop a design; choose pattern or mural; size in inches (defaults pre-filled); SKU; name. Shows a resolution warning if the file is too small for the size (target about 100 px per inch at the largest display scale; calibrate in Phase 4).
+3. **Progress:** live status per slot (selecting → rendering → QA).
+4. **Review grid:** the 10 renders in slot order, each with its slot label and reason. Per image:
+   - **Approve** or **Reject**
+   - **Swap mockup** (next 5 for that slot; renders in about 1 s)
+   - **Move mural** (drag or arrows, in inches)
+   - **Pattern scale** (exact repeat in inches, or ±10%)
+   - **Crops** (Etsy and Shopify side by side; drag to reposition)
+   - **Full size** at 100%
+
+   Per product: **Approve all** and **Save to Drive**.
+5. **History:** past products with a link to each Drive folder.
+6. **Admin, library:** mockups grouped by state, with filters; checkerboard preview; issues; descriptor; **Ready / Excluded** buttons.
+7. **Admin, fixer:** drag the four wall corners; brush wall in or out; set the ceiling height; re-prepare.
+8. **Admin, settings:** defaults (repeat, ceiling, export specs, slot plan), **Connect Drive** (OAuth + Picker), users and roles, library-gaps report.
+
+### 7.3 Statuses
+Product: `selecting → rendering → review → saving → saved` (or `failed`). Render: `queued → done | failed | qa_failed`; decision `pending | approved | rejected`.
+**Nothing is written to Drive before Save.** The app never deletes or overwrites anything in Drive.
+
+---
+
+## 8. Exports (decision 3)
+
+| Platform | Size | Shape | Format |
+|---|---|---|---|
+| Etsy | 3000 × 2250 px | 4:3 landscape | sRGB JPG |
+| Shopify | 2048 × 2048 px | 1:1 | sRGB JPG |
+
+- **Why these sizes.** Etsy recommends at least 2000 px on both sides and sRGB. Its first photo should be landscape or square, and the same shape should be used throughout a listing. Etsy also shows square, portrait and landscape thumbnails, so the subject needs to be centred with a border. Shopify's commonly recommended product-image size is 2048 × 2048 (maximum 4472 × 4472, 20 MB).
+- **Crop selection:** maximise visible wallpaper and keep the wall's centroid inside a central safe zone (about the middle 70%) so Etsy's thumbnail crops don't cut it. The user can adjust each crop in review.
+- **Portrait mockups (important):** the demo mockup is portrait, 1856 × 2464 (58:77), and the library may be mostly portrait. A 4:3 Etsy crop of it keeps only 1856 × 1392, about 56% of the height, and needs 1.6× enlargement to reach 3000 px. A square Shopify crop keeps 75% and needs 1.1×. Check the library's shapes in Phase 0. If most mockups are portrait, ask the owner whether to keep Etsy landscape (heavy crops), switch the Etsy shape, or add landscape mockups. Export specs live in settings, so this is a configuration change.
+- **Resolution:** if a crop would need upscaling, the room plate is upscaled once at preparation (see `RENDER_ENGINE.md` §3). The design is always resampled from its original file, never upscaled from a render.
+- **Encoding:** JPG with the sRGB ICC profile embedded, other metadata stripped. Start at quality 88; Etsy notes that files over 1 MB can fail to upload on slow connections, so check typical sizes in Phase 4 and tune.
+- **Drive layout:** `Auto-Generated Designs + Mockups/<SKU> – <Design name>/Etsy/01-…jpg` and `/Shopify/01-…jpg`. Numbers follow listing order (slot order after review).
+
+---
+
+## 9. Google integration (personal Gmail)
+
+**Reading the mockups:** the service account `mockup-app@<project>.iam.gserviceaccount.com` is shared as **Viewer** on "Mockups for Banana" and on the test-set folder. Reading needs no storage quota. Sync lists the folder, compares md5 and modified time, and prepares new or changed files.
+
+**Saving the outputs:** service accounts have no storage quota and can't own files in a normal My Drive, and personal accounts have no Shared Drives. So:
+1. The admin clicks **Connect Drive** while signed in as the **Funky Design** account. This runs a separate OAuth consent with the **`drive.file`** scope and offline access.
+2. The admin picks **"Auto-Generated Designs + Mockups"** in **Google Picker**. Picker needs a browser API key and the project number as appId.
+3. The web app sends the refresh token, folder ID and account email to the API, which stores the token encrypted (`APP_ENCRYPTION_KEY`).
+4. Saves create subfolders and files in that folder as the Funky Design account.
+
+`drive.file` is a non-sensitive scope, and apps using only non-sensitive scopes don't need Google's verification. So the OAuth app can be **published to production**. That matters: **in Testing, refresh tokens for External apps expire after 7 days.**
+
+**To confirm in Phase 4:** that a Picker-selected folder grants enough access under `drive.file` to create children. **Fallback:** the app creates its own top-level folder "Auto-Generated Designs + Mockups (app)", which `drive.file` can always write to, and tells the owner.
+
+**Sign-in:** Auth.js Google provider (openid, email, profile), with the app allowlist on top. The same Google Cloud project and audience (External, In production) serve both flows.
+
+---
+
+## 10. Phases
+
+Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test results, decisions needed, risks) and **stops for the owner's go-ahead**. Estimates are build time, not calendar time.
+
+### Phase 0: Scaffold (½ day)
+- Repo layout (§4.3); `.gitignore` (including `.env`, `secrets/`, `/data`); `.env.example`; Makefile (`dev`, `test`, `lint`, `testset`).
+- `docker-compose.yml` with web, api, worker and redis, plus Postgres in a local override; health checks.
+- Python package skeletons (api, engine, worker); Next.js + HeroUI skeleton with a placeholder page.
+- Port `reference/wall_mockup_demo.py` into `engine/` behind clean interfaces (prep, render), unchanged in behaviour. Add a golden test on the demo files.
+- Drive read client using the service account; command `make list-mockups`.
+- **Done when:** `make dev` runs everything locally, `make test` passes (the golden test renders the demo), and `make list-mockups` lists the Drive folder.
+
+### Phase 1: The engine on real mockups (2–3 days)
+- SAM 3 via Roboflow (text prompts: wall, and protected objects); refine mask edges with the demo's colour-distance alpha in a narrow band.
+- Geometry for angled walls (four-corner homography from wall-mask edges and lines); scale in inches with the ceiling default of 8 ft plus a furniture cross-check from the vision model.
+- Clean-plate step: remove existing wallpaper, art, text and logos from the target wall with Nano Banana, then verify the rest of the room is unchanged.
+- Upscaling for plates too small for the export crops.
+- Pattern tiling at the true repeat in inches; mural placement; light map; compositing.
+- Confidence score and issue list; automatic render QA.
+- `make testset`: pull the test-set folder, prepare and render everything, and write an HTML contact sheet with a one-click good/bad review page plus JSON results.
+- **Owner:** marks the results; compares them against the 5 ChatGPT benchmarks.
+- **Done when:** at least 80% of the test mockups come out right with no manual fixes, and every failure is flagged by confidence or QA rather than slipping through.
+
+### Phase 2: The mockup library (2 days)
+- Database (Alembic migrations), Drive sync job, template storage in `/data`, admin library page, the three states, and the fixer (corners, brush, ceiling).
+- First deploy to Elestio (pipeline, environment variables, `/data` volume, Postgres).
+- **Owner:** setup B (Elestio, GitHub connection), then goes through the library once.
+- **Done when:** every mockup in "Mockups for Banana" is Ready or Excluded, and the app runs on Elestio.
+
+### Phase 3: Choosing the 10 (1–2 days)
+- Mockup descriptors (cached) and design analysis on upload; slot filling (§6.3); scoring; reasons; library-gaps report.
+- Optional: gap-filling room generation feeding the normal preparation pipeline.
+- **Owner:** confirms the slot plan; judges the picks for 5 designs.
+- **Done when:** the owner keeps at least 8 of 10 picks without swapping.
+
+### Phase 4: The app and review flow (3–4 days)
+- Google sign-in with the allowlist and two roles; New product, Progress, Review grid (all actions), History.
+- Exports (§8); Drive connection (OAuth `drive.file` + Picker, §9); Save to Drive; audit log.
+- **Owner:** runs real products through it and sends feedback.
+- **Done when:** a complete product (upload → review → Save) works end to end without leaving the app, and the files appear correctly in Drive.
+
+### Phase 5: Launch (1 day)
+- Production settings, custom domain, error alerts, a tested database-backup restore, and cleanup of old renders (delete renders and exports 30 days after save; templates kept).
+- `docs/OPS_GUIDE.md`: a one-page guide for ops replacing the ClickUp doc, plus a 30-minute walkthrough script.
+- **Owner:** setup C (domain, sign-in, users); runs 10 real products through both the app and the old process, and compares.
+- **Done when:** the team stops using the ChatGPT process.
+
+---
+
+## 11. Owner setup checklist
+
+Everything here needs the owner's identity, payment details or the Funky Design account. **Keys never go into chat or git.**
+
+### A. Before Phase 1 (about 2 hours)
+1. **Confirm decision 6** (§2.1): reply OK or ask for changes.
+2. **Repo and computer (20 min)**
+   - Install the current LTS of Node.js, Python 3.12+ and Docker Desktop.
+   - On GitHub, create a **private** repo `mockup-generator`, clone it and open it in Antigravity.
+   - Copy this pack into it (paths as in §0).
+   - Start Claude Code: *"Read CLAUDE.md and HANDOVER.md, then do Phase 0."* Phase 0 sets up `.gitignore` first.
+3. **Google Cloud project (15 min)**
+   - console.cloud.google.com → New project `mockup-generator`.
+   - **Billing** → link a billing account. **Budgets & alerts** → $30 a month, alerts at 50%, 90% and 100%.
+   - **APIs & Services → Library** → enable the **Google Drive API**, **Generative Language API** and **Google Picker API**.
+4. **Service account (10 min)**
+   - **IAM & Admin → Service accounts → Create** `mockup-app` (no roles) → Done.
+   - Copy its email.
+   - **Keys → Add key → JSON**. Save the file as `secrets/drive-sa.json` in the repo (it's git-ignored).
+5. **Gemini key (5 min):** aistudio.google.com → **Get API key** → create it in the `mockup-generator` project → add `GEMINI_API_KEY=…` to `.env`.
+6. **Roboflow (10 min):** sign up at roboflow.com and add billing; copy the **private API key** → `ROBOFLOW_API_KEY=…` in `.env`.
+7. **Drive sharing (10 min), as Funky Design:** share "Mockups for Banana" with the service-account email as **Viewer**, with "Notify people" unticked. *Nothing to do for the output folder now; it's connected in Phase 4.*
+8. **Test set (30 min):**
+   - Create the Drive folder "Mockup app – test set", share it with the service account (Viewer), and put its ID in `.env` as `TESTSET_FOLDER_ID`.
+   - Add **25 mockups**: 15 typical and 10 hard (angled wall, corner, arch, panelling or headboard frame, existing wallpaper, strong shadows). Include several with a **person**, a **pet** and a **candid** moment, plus themed rooms (**kids'**, **tropical**).
+   - Add **6 designs**: 3 patterns and 3 murals, including one kids' and one tropical. Put the size in inches in the file name, e.g. `daisy-pattern_28x28in.png`, `peach-floral-mural_140x100in.jpg`.
+   - For 5 of the mockups, add the ChatGPT result you'd accept today, as a benchmark.
+
+### B. Before Phase 2 (about 30 min)
+9. **Elestio:**
+   - Sign in at elest.io and add a payment method.
+   - **CI/CD → create a CI/CD target**: Hetzner, Germany or Finland, 4 CPU / 8 GB.
+   - **Services → PostgreSQL**, smallest plan, same provider and region.
+   - Add the connection string to `.env` as `DATABASE_URL`. Don't paste it into chat.
+10. **GitHub → Elestio (with Claude):** **CI/CD → GitHub** → authorise → pick `mockup-generator` → pick the target. Paste the environment variables (Claude supplies the exact list, including `GOOGLE_SA_JSON_B64`) → **Create CI/CD pipeline**.
+
+### C. Before launch (about 30 min)
+11. **Address:** pick a subdomain (e.g. `mockups.<domain>`). Add a DNS **A record** pointing to the VM's IPv4, then add the custom domain on the Elestio pipeline; SSL is automatic.
+12. **Google sign-in and the Drive connection:**
+    - In the Google Cloud console → **Google Auth Platform**: app name *Mockup Generator*, plus a support email.
+    - Audience: **External**, then **Publish app** (In production).
+    - **Clients → Create client → Web application**, with redirect URIs `https://mockups.<domain>/api/auth/callback/google` and the Drive-connect callback Claude specifies → put the ID and secret in `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`.
+    - **Credentials → API key**, restricted to the Picker API and the app's domain → `GOOGLE_PICKER_API_KEY`. Put the project number in `GOOGLE_CLOUD_PROJECT_NUMBER`.
+    - Then, in the app, signed in as Funky Design: **Settings → Connect Drive** → pick "Auto-Generated Designs + Mockups".
+13. **Users:** the owner's email first (admin); ops emails at handover (operators).
+
+---
+
+## 12. Costs (rough, small-shop volume)
+| Item | When | Estimate |
+|---|---|---|
+| Elestio VM, 4 CPU / 8 GB | Monthly | ≈ $30–45 (check Elestio's pricing) |
+| Elestio PostgreSQL, smallest plan | Monthly | ≈ $11–15 |
+| Selection (vision model) + storage | Per product | a few cents |
+| Rendering | Per product | ≈ $0 (runs on the VM) |
+| SAM 3 + descriptor | Once per mockup | ≈ $0.01 |
+| Clean plate or upscaling with Nano Banana | Once per affected mockup | ≈ $0.07 |
+| AI-generated gap-filling room | Once per room | ≈ $0.07 |
+| Claude Code | During the build | owner's existing plan |
+
+---
+
+## 13. Risks and mitigations
+| Risk | Mitigation |
+|---|---|
+| Some mockups won't prepare automatically (corners, arches, several walls) | Confidence score and the three states; the in-app fixer; Excluded with a reason. Multi-wall support comes later. |
+| Scale is off for unusual rooms | 8 ft default plus a furniture cross-check; ceiling override per mockup. |
+| Design file too small for the size | Resolution warning at upload. |
+| Drive folder access under `drive.file` | Picker-selected folder; fallback to an app-created folder (§9). |
+| Drive connection expiring weekly | Publish the OAuth app to production (non-sensitive scopes, no review needed). |
+| Library has nothing for a slot | Next best plus the gaps report; add mockups or generate rooms (Phase 3). |
+| Mockups too small, or portrait, for the export sizes | Upscale the plate once at preparation; the design is always placed at full resolution. |
+| Clean-plate AI changes the room | Verify that SSIM outside the target wall stays above a threshold; otherwise Needs a fix. |
+| Deep shadows or reflections confuse masks | SAM 3 semantics plus the demo's safeguards (shadow-tolerant distance, protection for reflections and frames). |
+| Single VM goes down | Elestio monitors and restarts it; Postgres has daily backups; files can be regenerated from Drive. |
+| AI picks feel repetitive across products | Slot plan, diversity penalties, swap; tune in Phase 3. |
+
+---
+
+## 14. Open items to confirm during the build
+1. Decision 6: owner OK (§2.1).
+2. Roboflow SAM 3 endpoint details (URL, prompt format, limits, pricing). Their docs describe text prompts (up to 16 per request) with an image URL or base64 and an output probability threshold. Verify in Phase 1.
+3. Elestio pipeline type for a multi-service repo (Phase 2).
+4. `drive.file` + Picker: creating files inside the picked existing folder (Phase 4).
+5. Upscaler choice for small plates (Nano Banana 4K output vs a dedicated upscaler); test for artefacts in Phase 1.
+6. Export JPG quality versus file size (Phase 4).
+7. Mural default size when the user gives none (currently wall height × the artwork's aspect); confirm with the owner after Phase 1 results.
+8. **Etsy shape versus portrait mockups** (§8): owner to decide after the Phase 0 library check.
+9. **"With human/pet" slot:** the owner wrote it as one item. The plan splits it into one slot with a person and one with a pet (§6.3); confirm, or merge into a single slot and free one for another themed room.
+10. **Décor recolouring:** the manual prompt allows adjusting furniture and bedding colours to suit the design. It is not in v1 (§15); confirm the owner accepts that.
+11. **Costs are estimates.** The SAM 3 price came from another host's listing (about $0.005 per image), not Roboflow's; check Roboflow's pricing in Phase 1. Elestio prices are not checked against its pricing page.
+12. **Starting thresholds** in `docs/RENDER_ENGINE.md` (SSIM, confidence bands, scale tolerance) are untested starting values.
+
+---
+
+## 15. Later (not in v1)
+- **Matching décor:** AI recolours cushions and bedding to suit the design, then the exact wallpaper is pasted back on top so the design can't drift (the manual prompt allows décor recolouring).
+- **Listing copy in the same app:** Etsy title, description, 11 alt texts and 13 tags, using the existing ListingGen rules from the owner's "Wallpaper Listings v2" Claude project.
+- Rooms with several walls; corners.
+- Video pans and zoom variants; automatic detail crops as extra images.
+- Direct publishing to Etsy and Shopify via their APIs.
+
+---
+
+## 16. References
+- Etsy image requirements: https://help.etsy.com/hc/en-us/articles/115015663347
+- Google OAuth refresh-token expiry (Testing mode): https://developers.google.com/identity/protocols/oauth2
+- Drive API scopes (`drive.file` is non-sensitive): https://developers.google.com/workspace/drive/api/guides/api-specific-auth
+- OAuth verification (not required for non-sensitive scopes only): https://support.google.com/cloud/answer/13463073
+- Google Picker: https://developers.google.com/workspace/drive/picker/guides/overview
+- Gemini image models (Nano Banana): https://ai.google.dev/gemini-api/docs/image-generation
+- SAM 3 paper: https://arxiv.org/abs/2511.16719
+- Elestio CI/CD docs: https://docs.elest.io/books/cicd-pipelines
