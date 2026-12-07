@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (7 Dec 2026)** | Decisions made (one awaiting OK, see §2). Owner setup A next, then Phase 0. |
+| **Status (7 Dec 2026)** | All decisions made (§2). Phase 0 in progress. |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -15,6 +15,7 @@ This file is the single source of truth: context, decisions, architecture, phase
 
 | File | What it is | Put it at |
 |---|---|---|
+| `PLAN.md` | One-screen summary and reading order | repo root |
 | `HANDOVER.md` | This file: full context and plan | repo root |
 | `CLAUDE.md` | Working rules for the coding agent | repo root |
 | `docs/RENDER_ENGINE.md` | Technical spec for mockup preparation and rendering, with lessons from the demo | `docs/` |
@@ -70,10 +71,17 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 | 3 | Image size and format | **For Etsy and Shopify** | Each approved image is exported twice as an sRGB JPG. **Etsy: 3000 × 2250 (4:3 landscape). Shopify: 2048 × 2048 (1:1).** See §8. |
 | 4 | What makes a good set of 10 | Wide room, detail, with a person or pet, candid shot, room styles that suit the design (kids' design → kids' room; tropical → Miami-house wall, etc.) | Filled as **slots** in listing order. See §6.3. |
 | 5 | Default sizes | Max wallpaper width is **28 in**; a square pattern is **28 × 28 in** | The app works in **inches** (cm shown alongside). Pattern repeat defaults to 28 in wide, with height from the design's aspect. Mural height = wall height. Ceiling defaults to **8 ft**, cross-checked against furniture. |
-| 6 | Mockups the app can't prepare | Owner asked for best practice. **Recommendation given; awaiting owner OK.** | Quality gate at library entry with three states, **Ready / Needs a fix / Excluded**. Only Ready mockups are selectable. Every render gets an automatic QA check. **No AI-only rendering.** See §5.4. |
+| 6 | Mockups the app can't prepare | Owner asked for best practice. **Recommendation approved by the owner, 7 Dec 2026.** | Quality gate at library entry with three states, **Ready / Needs a fix / Excluded**. Only Ready mockups are selectable. Every render gets an automatic QA check. **No AI-only rendering.** See §5.4. |
 | 7 | Who uses it | **Owner first, then ops** | Two roles: **admin** (owner: library, Drive connection, settings, users) and **operator** (ops: upload, review, save). |
 
-### 2.2 Architecture decisions (Nov 2026)
+### 2.2 Build decisions (7 Dec 2026)
+- **Python 3.15** (was 3.12): the owner asked for the latest stable release. Every engine and API dependency publishes 3.15 packages except scikit-image, so SSIM checks are written with OpenCV. Going back to 3.14 is a one-line change (`.python-version` and `Dockerfile`).
+- **Node.js 26**, the current LTS, pinned in `.nvmrc`. The owner's machine keeps Node 24 as its default for other projects.
+- **Names:** GitHub repo `eug-subscription/wallpaper-mockup-generator` (private); Google Cloud project ID `wallpaper-mock-ups-generator`.
+- **Local Postgres is in `docker-compose.local.yml`, not `docker-compose.override.yml`.** Docker Compose loads an override file automatically, so a deploy running `docker compose up` would also start a local database. `make dev` loads the local file explicitly.
+- **Published ports bind to `${BIND_IP:-127.0.0.1}`.** On Elestio, set `BIND_IP=172.17.0.1` (§4.2).
+
+### 2.3 Architecture decisions (Nov 2026)
 - **Deterministic rendering.** Code places the design: warp, tile or crop, lit by the room's own light map. Generative AI never touches design pixels.
 - **AI is used for:** choosing mockups (vision model); preparing room photos once per mockup (SAM 3 wall masks, removing wall art, plain-wall plates, upscaling); and optionally generating empty rooms to fill library gaps. Every AI-prepared room is checked before it's used.
 - **Hosting on Elestio:** one VM (CI/CD target) deployed from GitHub, plus managed PostgreSQL.
@@ -112,7 +120,7 @@ ONCE PER MOCKUP (background, seconds)
 | Part | Job | Runs on |
 |---|---|---|
 | `web` | UI: sign-in, upload, review, history, admin (library, fixer, settings, users), Drive connection | Next.js + HeroUI container on the Elestio VM |
-| `api` | REST API; owns the database; Drive I/O; orchestrates jobs | Python 3.12 FastAPI container, same VM |
+| `api` | REST API; owns the database; Drive I/O; orchestrates jobs | Python 3.15 FastAPI container, same VM |
 | `worker` | Background jobs: mockup preparation, selection, renders, exports, Drive sync and save | Python RQ workers (one per CPU), same VM |
 | `redis` | Job queue | Container, same VM |
 | PostgreSQL | All records | Elestio managed service, daily backups |
@@ -132,8 +140,8 @@ ONCE PER MOCKUP (background, seconds)
 
 ### 4.3 Repo layout (proposed)
 ```
-mockup-generator/
-  CLAUDE.md  HANDOVER.md  README.md
+wallpaper-mockup-generator/
+  PLAN.md  CLAUDE.md  HANDOVER.md  README.md
   docs/            RENDER_ENGINE.md  MANUAL_PROCESS.md  reports/phase-N.md  decisions.md
   reference/       wall_mockup_demo.py  demo_mockup.png  demo_design.jpg  demo_result.jpg
   api/             FastAPI app, SQLAlchemy models, Alembic migrations, Drive client, auth checks
@@ -143,7 +151,7 @@ mockup-generator/
   web/             Next.js app (App Router, TypeScript strict, HeroUI v3, Auth.js)
   tests/           unit tests, golden tests, fixtures
   scripts/         testset runner, contact-sheet builder, one-off tools
-  docker-compose.yml  docker-compose.override.yml (local: postgres)  .env.example  Makefile
+  docker-compose.yml  docker-compose.local.yml (local: postgres)  .env.example  Makefile
   secrets/         (git-ignored) drive-sa.json
 ```
 The API owns the database; the web app never talks to Postgres directly. The web app calls the API server-side with an internal service token and passes the signed-in user's email. The API checks the user's role.
@@ -254,7 +262,7 @@ On one real mockup (1856 × 2464, frontal wall with a bed, plant, nightstand and
 - Rendering took about 1.2 s on CPU.
 - It took several rounds of hand-tuned colour rules to get the wall mask right. That's why production uses SAM 3 for this step.
 
-### 5.4 Quality gate (decision 6, recommendation awaiting OK)
+### 5.4 Quality gate (decision 6, approved 7 Dec 2026)
 - **Ready:** high confidence; the admin approves with one click after a checkerboard preview. Only Ready mockups are selectable.
 - **Needs a fix:** medium confidence. The admin page shows the issue, and a 30-second in-app fixer resolves it: drag the four wall corners, brush wall in or out, or set the ceiling height. No Photoshop.
 - **Excluded:** low confidence or unsupported geometry (curved walls, and multi-wall rooms in v1). The reason is shown; the mockup is never picked.
@@ -393,7 +401,7 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 
 ### Phase 0: Scaffold (½ day)
 - Repo layout (§4.3); `.gitignore` (including `.env`, `secrets/`, `/data`); `.env.example`; Makefile (`dev`, `test`, `lint`, `testset`).
-- `docker-compose.yml` with web, api, worker and redis, plus Postgres in a local override; health checks.
+- `docker-compose.yml` with web, api, worker and redis, plus Postgres in `docker-compose.local.yml`; health checks.
 - Python package skeletons (api, engine, worker); Next.js + HeroUI skeleton with a placeholder page.
 - Port `reference/wall_mockup_demo.py` into `engine/` behind clean interfaces (prep, render), unchanged in behaviour. Add a golden test on the demo files.
 - Drive read client using the service account; command `make list-mockups`.
@@ -440,22 +448,24 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 
 Everything here needs the owner's identity, payment details or the Funky Design account. **Keys never go into chat or git.**
 
+**Status (7 Dec 2026):** A1–A4 and A7 done. A5, A6 and A8 open (needed before Phase 1).
+
 ### A. Before Phase 1 (about 2 hours)
 1. **Confirm decision 6** (§2.1): reply OK or ask for changes.
 2. **Repo and computer (20 min)**
    - Install the current LTS of Node.js, Python 3.12+ and Docker Desktop.
-   - On GitHub, create a **private** repo `mockup-generator`, clone it and open it in Antigravity.
+   - On GitHub, create a **private** repo `wallpaper-mockup-generator`, clone it and open it in Antigravity.
    - Copy this pack into it (paths as in §0).
    - Start Claude Code: *"Read CLAUDE.md and HANDOVER.md, then do Phase 0."* Phase 0 sets up `.gitignore` first.
 3. **Google Cloud project (15 min)**
-   - console.cloud.google.com → New project `mockup-generator`.
+   - console.cloud.google.com → New project `mockup-generator` (created as `wallpaper-mock-ups-generator`).
    - **Billing** → link a billing account. **Budgets & alerts** → $30 a month, alerts at 50%, 90% and 100%.
    - **APIs & Services → Library** → enable the **Google Drive API**, **Generative Language API** and **Google Picker API**.
 4. **Service account (10 min)**
    - **IAM & Admin → Service accounts → Create** `mockup-app` (no roles) → Done.
    - Copy its email.
    - **Keys → Add key → JSON**. Save the file as `secrets/drive-sa.json` in the repo (it's git-ignored).
-5. **Gemini key (5 min):** aistudio.google.com → **Get API key** → create it in the `mockup-generator` project → add `GEMINI_API_KEY=…` to `.env`.
+5. **Gemini key (5 min):** aistudio.google.com → **Get API key** → create it in the `wallpaper-mock-ups-generator` project → add `GEMINI_API_KEY=…` to `.env`.
 6. **Roboflow (10 min):** sign up at roboflow.com and add billing; copy the **private API key** → `ROBOFLOW_API_KEY=…` in `.env`.
 7. **Drive sharing (10 min), as Funky Design:** share "Mockups for Banana" with the service-account email as **Viewer**, with "Notify people" unticked. *Nothing to do for the output folder now; it's connected in Phase 4.*
 8. **Test set (30 min):**
@@ -470,7 +480,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
    - **CI/CD → create a CI/CD target**: Hetzner, Germany or Finland, 4 CPU / 8 GB.
    - **Services → PostgreSQL**, smallest plan, same provider and region.
    - Add the connection string to `.env` as `DATABASE_URL`. Don't paste it into chat.
-10. **GitHub → Elestio (with Claude):** **CI/CD → GitHub** → authorise → pick `mockup-generator` → pick the target. Paste the environment variables (Claude supplies the exact list, including `GOOGLE_SA_JSON_B64`) → **Create CI/CD pipeline**.
+10. **GitHub → Elestio (with Claude):** **CI/CD → GitHub** → authorise → pick `wallpaper-mockup-generator` → pick the target. Paste the environment variables (Claude supplies the exact list, including `GOOGLE_SA_JSON_B64`) → **Create CI/CD pipeline**.
 
 ### C. Before launch (about 30 min)
 11. **Address:** pick a subdomain (e.g. `mockups.<domain>`). Add a DNS **A record** pointing to the VM's IPv4, then add the custom domain on the Elestio pipeline; SSL is automatic.
@@ -516,7 +526,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 ---
 
 ## 14. Open items to confirm during the build
-1. Decision 6: owner OK (§2.1).
+1. ~~Decision 6: owner OK (§2.1).~~ Approved 7 Dec 2026.
 2. Roboflow SAM 3 endpoint details (URL, prompt format, limits, pricing). Their docs describe text prompts (up to 16 per request) with an image URL or base64 and an output probability threshold. Verify in Phase 1.
 3. Elestio pipeline type for a multi-service repo (Phase 2).
 4. `drive.file` + Picker: creating files inside the picked existing folder (Phase 4).

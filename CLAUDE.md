@@ -26,9 +26,9 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
 6. Real-world sizes are in **inches** internally (float). The UI shows inches, with cm alongside.
 
 ## Stack and conventions
-- `engine/`, `api/`, `worker/`: Python 3.12, FastAPI, OpenCV, NumPy, SQLAlchemy 2 + Alembic, RQ, httpx, pydantic v2. Use ruff for linting and formatting, and pytest.
+- `engine/`, `api/`, `worker/`: Python 3.15, FastAPI, OpenCV, NumPy, SQLAlchemy 2 + Alembic, RQ, httpx, pydantic v2. Use ruff for linting and formatting, and pytest.
 - `web/`: Next.js App Router, TypeScript strict, HeroUI v3, Auth.js (Google). Server-side calls to the API with `INTERNAL_API_TOKEN`; **no direct database access from web**. Use pnpm.
-- `docker-compose.yml`: web, api, worker, redis (plus Postgres in a local override). On Elestio, Postgres is the managed service, and services bind to `172.17.0.1:PORT` per Elestio's docs.
+- `docker-compose.yml`: web, api, worker, redis (plus Postgres in `docker-compose.local.yml`, loaded explicitly by `make dev`). On Elestio, Postgres is the managed service, and services bind to `172.17.0.1:PORT` per Elestio's docs.
 - Files live under `DATA_DIR` (`/data`): `mockups/<id>/`, `designs/<id>/`, `renders/<id>/`, `exports/<id>/`.
 - Images are stored in sRGB. Process in float32; do lighting maths in **linear light**. Use float16 for large template arrays on disk.
 - Store templates as `template.npz` + `meta.json`, with a `template_version` so old ones can be re-prepared after engine changes.
