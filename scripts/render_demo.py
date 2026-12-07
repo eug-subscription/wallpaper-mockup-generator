@@ -1,6 +1,6 @@
 """Render the reference demo as a mural and as a 28 in pattern into scripts/out/.
 
-    uv run python -m scripts.render_demo
+uv run python -m scripts.render_demo
 """
 
 import time
