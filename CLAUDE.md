@@ -18,7 +18,7 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
 - The owner is Eugene. He prefers British English, concise answers, no fluff, and copy-paste-ready instructions.
 
 ## Non-negotiables
-1. **Never let generative AI touch design pixels.** The design may only be resized, warped, tiled, cropped and multiplied by the light map.
+1. **Never let generative AI touch design pixels.** The design may only be resized, warped, tiled, cropped and multiplied by the light map. The image model never receives the design file. The chat model may receive a downscaled copy of the design (at most 1024 px on the long side), for description only.
 2. Generative AI is allowed **only on room photos**: clean plates (removing existing wallpaper, art, text or logos from the target wall), upscaling, and gap-filling rooms. Later, décor recolouring is allowed, with the exact wallpaper pasted back. Every AI-edited room is verified (the room outside the wall must be unchanged) before use.
 3. **Nothing is written to Drive until the user clicks Save.** Never delete, move or overwrite anything in Drive. The service account is read-only.
 4. Only mockups in state **Ready** can be selected. Never use AI-only rendering as a fallback.
@@ -32,7 +32,8 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
 - Files live under `DATA_DIR` (`/data`): `mockups/<id>/`, `designs/<id>/`, `renders/<id>/`, `exports/<id>/`.
 - Images are stored in sRGB. Process in float32; do lighting maths in **linear light**. Use float16 for large template arrays on disk.
 - Store templates as `template.npz` + `meta.json`, with a `template_version` so old ones can be re-prepared after engine changes.
-- External calls (Roboflow, Gemini, Drive) go through thin client modules with retries, timeouts and request logging (no secrets). Cache vision-model results by content hash.
+- **AI provider:** all vision- and image-model calls go through one provider interface in `engine/ai/` with two implementations: `kie` (kie.ai, the default) and `google` (the Gemini API directly), selected by `AI_PROVIDER`. No other module may call a model provider directly. See HANDOVER §4.8.
+- External calls (Roboflow, the AI provider, Drive) go through thin client modules with retries, timeouts and request logging (no secrets). Cache vision-model results by content hash.
 
 ## Testing
 - **Unit tests:** geometry (homography round-trip under 1 px), tiling (repeat length in px = inches × px_per_in), light-map normalisation, compositing formula, export crop sizes.

@@ -44,7 +44,7 @@ https://doc.clickup.com/9013001639/d/h/8ckezd7-133/2cfc6a45e4aba1e/8ckezd7-1953
 
 | Rule in the prompt | How the app meets it | Where |
 |---|---|---|
-| Apply the design exactly; don't redraw, recolour or reinterpret | Code places the design; no generative model sees it. A fidelity check runs on every render. | RENDER_ENGINE §1, §5 |
+| Apply the design exactly; don't redraw, recolour or reinterpret | Code places the design; no image model sees it. A fidelity check runs on every render. | RENDER_ENGINE §1, §5 |
 | Pattern: realistic repeat size | Tiled at the true repeat in inches (default 28 in) using the mockup's measured scale. | RENDER_ENGINE §3.5, §4.3 |
 | Mural: one large composition covering the wall | Mural height = wall height by default; width from the artwork. | RENDER_ENGINE §4.2 |
 | Close-ups show a cropped section of the mural, not a shrunken copy | Same scale logic applies to detail mockups: the wall's real size decides how much of the mural is visible. Needs scale from reference objects when ceiling and floor are out of frame. | RENDER_ENGINE §3.5 |

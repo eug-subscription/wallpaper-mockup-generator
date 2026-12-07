@@ -7,7 +7,7 @@ Numbers marked *(start value)* are starting points to calibrate on the test set 
 ---
 
 ## 1. Principles
-1. The design is only resized, warped, tiled, cropped and multiplied by a light map. No generative model sees it.
+1. The design is only resized, warped, tiled, cropped and multiplied by a light map. No image model sees it; the chat model may see a downscaled copy (at most 1024 px on the long side) only to describe it.
 2. All per-mockup work happens once, at preparation. Rendering is pure arithmetic (about 1 s on CPU).
 3. Real-world units are inches. The wall plane has its origin at the top-left wall corner, x to the right, y down.
 4. Lighting maths is done in linear light; files are sRGB.
@@ -24,7 +24,7 @@ Numbers marked *(start value)* are starting points to calibrate on the test set 
 
 ## 3. Preparation pipeline (once per mockup)
 
-### 3.1 Describe (vision model)
+### 3.1 Describe (vision model, via the AI provider interface; kie.ai by default)
 One call returns the descriptor (HANDOVER §6.1) plus preparation hints:
 - which wall is the target (largest visible wall, or the accent wall)
 - whether that wall already has wallpaper, art, text or logos
@@ -33,8 +33,8 @@ One call returns the descriptor (HANDOVER §6.1) plus preparation hints:
 - visible reference objects with typical sizes (door about 80 in tall, bed heights, sofa seat height)
 
 ### 3.2 Plate
-- **Clean plate**, if the target wall has wallpaper, art, posters, text or logos: ask Nano Banana to repaint *only that wall* as plain matte paint in a neutral light colour, keeping everything else. Then verify: SSIM between original and plate outside a rough wall mask ≥ 0.92 *(start value)*; otherwise retry once, then mark `needs_fix` with the issue `plate_changed_room`.
-- **Upscale**, if the plate is too small for the export crops (HANDOVER §8): upscale the plate once so the Etsy crop needs no further enlargement. Test Nano Banana 4K output against a dedicated upscaler; reject results that alter content (same SSIM check on a downscaled copy).
+- **Clean plate**, if the target wall has wallpaper, art, posters, text or logos: ask the image model (Nano Banana, via the AI provider interface; kie.ai by default) to repaint *only that wall* as plain matte paint in a neutral light colour, keeping everything else. Download the result immediately (kie.ai deletes generated files after 14 days), then verify: SSIM between original and plate outside a rough wall mask ≥ 0.92 *(start value)*; otherwise retry once, then mark `needs_fix` with the issue `plate_changed_room`.
+- **Upscale**, if the plate is too small for the export crops (HANDOVER §8): upscale the plate once so the Etsy crop needs no further enlargement. Test Nano Banana 4K output (via the AI provider interface; kie.ai by default, downloaded immediately) against a dedicated upscaler; reject results that alter content (same SSIM check on a downscaled copy).
 - Record `plate_kind`.
 
 ### 3.3 Segment (SAM 3 via Roboflow)

@@ -80,13 +80,14 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **Names:** GitHub repo `eug-subscription/wallpaper-mockup-generator` (private); Google Cloud project ID `wallpaper-mock-ups-generator`.
 - **Local Postgres is in `docker-compose.local.yml`, not `docker-compose.override.yml`.** Docker Compose loads an override file automatically, so a deploy running `docker compose up` would also start a local database. `make dev` loads the local file explicitly.
 - **Published ports bind to `${BIND_IP:-127.0.0.1}`.** On Elestio, set `BIND_IP=172.17.0.1` (§4.2).
+- **AI provider: kie.ai** (owner, 7 Dec 2026). All Gemini chat and vision calls and all Nano Banana image calls go through kie.ai (https://kie.ai) instead of a direct Gemini API key. Roboflow stays for SAM 3 wall segmentation, because kie.ai has no segmentation model. The Google Cloud project stays, but only for the Drive API, Google sign-in and the Picker API. All model calls go through one provider interface (§4.8), so going direct to Google again is a setting (`AI_PROVIDER=google`).
 
 ### 2.3 Architecture decisions (Nov 2026)
 - **Deterministic rendering.** Code places the design: warp, tile or crop, lit by the room's own light map. Generative AI never touches design pixels.
 - **AI is used for:** choosing mockups (vision model); preparing room photos once per mockup (SAM 3 wall masks, removing wall art, plain-wall plates, upscaling); and optionally generating empty rooms to fill library gaps. Every AI-prepared room is checked before it's used.
 - **Hosting on Elestio:** one VM (CI/CD target) deployed from GitHub, plus managed PostgreSQL.
-- **Google Cloud** is used only for Drive access, Google sign-in and Gemini billing. Nothing is hosted there.
-- **SAM 3 via the Roboflow hosted API** for wall segmentation. **Gemini API** for vision, plus Nano Banana for room-photo edits.
+- **Google Cloud** is used only for Drive access, Google sign-in and the Picker API (since 7 Dec 2026, §2.2). Nothing is hosted there.
+- **SAM 3 via the Roboflow hosted API** for wall segmentation. **kie.ai** for vision (a Gemini Flash chat model) and for room-photo edits (Nano Banana); it replaced the direct Gemini API on 7 Dec 2026 (§2.2).
 - **Web:** Next.js + HeroUI v3 (the owner's stack). **API and engine:** Python, FastAPI and OpenCV.
 - **Built** by Claude Code in the owner's Antigravity IDE, because the owner's machine can reach all the external services.
 
@@ -126,9 +127,9 @@ ONCE PER MOCKUP (background, seconds)
 | PostgreSQL | All records | Elestio managed service, daily backups |
 | Files | Originals, plates, templates, renders, exports | VM disk volume `/data` (`DATA_DIR`) |
 | Wall segmentation | SAM 3, text prompts ("wall", plus objects to protect) | Roboflow hosted API |
-| Vision model | Mockup and design descriptions, selection reasoning, clean-plate checks | Gemini API (key from AI Studio, billed to the Google Cloud project) |
-| Image model | Clean plates (remove wallpaper, art, text, logos from the target wall), optional upscaling, optional gap-filling rooms | Nano Banana 2.1 (`gemini-nano-banana-2.1`) via the same key |
-| Google Cloud project | Drive API, OAuth clients (sign-in and Drive connection), Picker API key, Gemini billing | No hosting |
+| Vision model | Mockup and design descriptions, selection reasoning, clean-plate checks | kie.ai: a Gemini Flash chat model with image input (default Gemini 3.8 Flash, `gemini-3-8-flash`), through the AI provider interface (§4.8) |
+| Image model | Clean plates (remove wallpaper, art, text, logos from the target wall), optional upscaling, optional gap-filling rooms | kie.ai: Nano Banana 2.1 (`nano-banana-2-1`), or Nano Banana 2 (`nano-banana-2`) at 4K for upscaling, through the AI provider interface (§4.8). Nano Banana 2.1 also offers 4K at half the price; compare in Phase 1 |
+| Google Cloud project | Drive API, OAuth clients (sign-in and Drive connection), Picker API key | No hosting |
 | Code and deploys | Source, CI, auto-deploy from `main` | Private GitHub repo → Elestio CI/CD pipeline |
 
 ### 4.2 Deployment on Elestio
@@ -146,7 +147,8 @@ wallpaper-mockup-generator/
   reference/       wall_mockup_demo.py  demo_mockup.png  demo_design.jpg  demo_result.jpg
   api/             FastAPI app, SQLAlchemy models, Alembic migrations, Drive client, auth checks
   engine/          Python package: prep/ (plate, segment, geometry, scale, light, alpha, confidence,
-                   describe), render/ (mural, pattern, light, composite), exports/, qa/
+                   describe), render/ (mural, pattern, light, composite), exports/, qa/,
+                   ai/ (provider interface: kie, google; §4.8)
   worker/          RQ job definitions (import engine + api services)
   web/             Next.js app (App Router, TypeScript strict, HeroUI v3, Auth.js)
   tests/           unit tests, golden tests, fixtures
@@ -206,6 +208,7 @@ POST /drive/connection           {refresh_token, folder_id, google_email}   (fro
 `save_product(product_id)` → `export(render_id)` for each approved render → Drive upload.
 
 ### 4.7 Environment variables (`.env.example`)
+In the real file, comments sit on their own lines: Docker Compose reads `KEY=  # note` as the value.
 ```
 DATA_DIR=/data
 DATABASE_URL=postgresql://...
@@ -213,7 +216,10 @@ REDIS_URL=redis://redis:6379/0
 APP_ENCRYPTION_KEY=            # encrypts the stored Drive refresh token
 INTERNAL_API_TOKEN=            # web -> api
 ADMIN_EMAILS=                  # bootstrap admins, comma-separated
-GEMINI_API_KEY=
+AI_PROVIDER=kie                # kie | google (§4.8)
+KIE_API_KEY=
+AI_VISION_MODEL=gemini-3-8-flash
+AI_IMAGE_MODEL=nano-banana-2-1
 ROBOFLOW_API_KEY=
 GOOGLE_SA_JSON_B64=            # service-account key, base64 (prod); locally use secrets/drive-sa.json
 GOOGLE_APPLICATION_CREDENTIALS=secrets/drive-sa.json
@@ -227,6 +233,19 @@ AUTH_GOOGLE_SECRET=
 GOOGLE_PICKER_API_KEY=         # browser API key restricted to the Picker API and the app's domain
 GOOGLE_CLOUD_PROJECT_NUMBER=   # Picker appId
 ```
+
+### 4.8 AI provider interface
+All vision- and image-model calls go through one interface in `engine/ai/`. No other module calls a model provider directly.
+- `describe(image, schema) -> JSON`: mockup and design descriptors, preparation hints, clean-plate checks.
+- `rate(design_descriptor, mockup_descriptors) -> scores`: style and theme scores for selection (§6.4).
+- `edit_image(image, instruction, size) -> image`: clean plates and upscaling. Room photos only, never the design.
+- `generate_image(prompt, size) -> image`: gap-filling rooms (§6.5).
+
+Every implementation retries with backoff, sets timeouts, logs requests without secrets, and caches results by content hash. `AI_PROVIDER` selects one:
+- **`kie`** (default): kie.ai. Image models run as asynchronous tasks: create the task, then poll it with a deadline. A missing or expired result URL counts as a failure and is retried once. Results are downloaded at once into `DATA_DIR`, because kie.ai deletes them after 14 days. Chat models are synchronous. The open details are in §14 item 13.
+- **`google`**: the Gemini API directly. Not set up: it would need its own API key variable and the Generative Language API enabled in the Google Cloud project.
+
+The image model never receives the design file. The chat model may receive a downscaled copy of the design (at most 1024 px on the long side), for description only.
 
 ---
 
@@ -327,7 +346,7 @@ Constraints: no mockup twice; no more than 3 of one room type; the mural or patt
 5. Cache descriptors; only the design-side calls run per product.
 
 ### 6.5 Library gaps
-`GET /library/gaps` lists slots and themes with too few Ready mockups (e.g. "pets: 0", "tropical: 1"). Optional, Phase 3: generate empty rooms with Nano Banana from a prompt (e.g. *"bright Miami living room, plain feature wall, dog on sofa, natural light, photo"*). They join the library through the same preparation and quality gate. The design is still placed by code, so fidelity is unaffected.
+`GET /library/gaps` lists slots and themes with too few Ready mockups (e.g. "pets: 0", "tropical: 1"). Optional, Phase 3: generate empty rooms with Nano Banana (through the AI provider interface, §4.8) from a prompt (e.g. *"bright Miami living room, plain feature wall, dog on sofa, natural light, photo"*). They join the library through the same preparation and quality gate. The design is still placed by code, so fidelity is unaffected.
 
 ---
 
@@ -409,9 +428,10 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 - **Done when:** `make dev` runs everything locally, `make test` passes (the golden test renders the demo), and `make list-mockups` lists the Drive folder.
 
 ### Phase 1: The engine on real mockups (2–3 days)
+- AI provider interface (`engine/ai/`, §4.8) with the kie.ai implementation, after checking the kie.ai items in §14.
 - SAM 3 via Roboflow (text prompts: wall, and protected objects); refine mask edges with the demo's colour-distance alpha in a narrow band.
 - Geometry for angled walls (four-corner homography from wall-mask edges and lines); scale in inches with the ceiling default of 8 ft plus a furniture cross-check from the vision model.
-- Clean-plate step: remove existing wallpaper, art, text and logos from the target wall with Nano Banana, then verify the rest of the room is unchanged.
+- Clean-plate step: remove existing wallpaper, art, text and logos from the target wall with Nano Banana through the AI provider interface (kie.ai by default), then verify the rest of the room is unchanged.
 - Upscaling for plates too small for the export crops.
 - Pattern tiling at the true repeat in inches; mural placement; light map; compositing.
 - Confidence score and issue list; automatic render QA.
@@ -461,12 +481,12 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 3. **Google Cloud project (15 min)**
    - console.cloud.google.com → New project `mockup-generator` (created as `wallpaper-mock-ups-generator`).
    - **Billing** → link a billing account. **Budgets & alerts** → $30 a month, alerts at 50%, 90% and 100%.
-   - **APIs & Services → Library** → enable the **Google Drive API**, **Generative Language API** and **Google Picker API**.
+   - **APIs & Services → Library** → enable the **Google Drive API** and **Google Picker API**.
 4. **Service account (10 min)**
    - **IAM & Admin → Service accounts → Create** `mockup-app` (no roles) → Done.
    - Copy its email.
    - **Keys → Add key → JSON**. Save the file as `secrets/drive-sa.json` in the repo (it's git-ignored).
-5. **Gemini key (5 min):** aistudio.google.com → **Get API key** → create it in the `wallpaper-mock-ups-generator` project → add `GEMINI_API_KEY=…` to `.env`.
+5. **kie.ai key (5 min):** sign up at kie.ai → top up credits (a small top-up covers Phase 1; see §12) → **API keys** (kie.ai/api-key) → create a key → add `KIE_API_KEY=…` to `.env`. Never paste it into chat or commit it.
 6. **Roboflow (10 min):** sign up at roboflow.com and add billing; copy the **private API key** → `ROBOFLOW_API_KEY=…` in `.env`.
 7. **Drive sharing (10 min), as Funky Design:** share "Mockups for Banana" with the service-account email as **Viewer**, with "Notify people" unticked. *Nothing to do for the output folder now; it's connected in Phase 4.*
 8. **Test set (30 min):**
@@ -500,12 +520,16 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 |---|---|---|
 | Elestio VM, 4 CPU / 8 GB | Monthly | ≈ $30–45 (check Elestio's pricing) |
 | Elestio PostgreSQL, smallest plan | Monthly | ≈ $11–15 |
-| Selection (vision model) + storage | Per product | a few cents |
+| Selection (Gemini 3.8 Flash via kie.ai) + storage | Per product | about 1–2 cents |
 | Rendering | Per product | ≈ $0 (runs on the VM) |
 | SAM 3 + descriptor | Once per mockup | ≈ $0.01 |
-| Clean plate or upscaling with Nano Banana | Once per affected mockup | ≈ $0.07 |
-| AI-generated gap-filling room | Once per room | ≈ $0.07 |
+| Clean plate via kie.ai, 2K | Once per affected mockup | ≈ $0.03 (Nano Banana 2.1) or $0.06 (Nano Banana 2) |
+| Upscaling to 4K via kie.ai | Once per mockup that needs it (most of the library, §8) | ≈ $0.045 (Nano Banana 2.1) or $0.09 (Nano Banana 2) |
+| AI-generated gap-filling room via kie.ai, 2K | Once per room | ≈ $0.03–0.06 |
+| Preparing the current library once (356 mockups: upscaling, clean plates where needed, SAM 3) | Once | ≈ $20–45 |
 | Claude Code | During the build | owner's existing plan |
+
+kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.005; failed tasks aren't charged), and kie.ai can change them. Per image at 1K / 2K / 4K: Nano Banana 2 $0.04 / $0.06 / $0.09; Nano Banana 2.1 $0.02 / $0.03 / $0.045. Gemini 3.8 Flash: $0.225 / $1.125 per million input / output tokens, a 50% offer until 31 Dec 2026.
 
 ---
 
@@ -523,6 +547,9 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 | Deep shadows or reflections confuse masks | SAM 3 semantics plus the demo's safeguards (shadow-tolerant distance, protection for reflections and frames). |
 | Single VM goes down | Elestio monitors and restarts it; Postgres has daily backups; files can be regenerated from Drive. |
 | AI picks feel repetitive across products | Slot plan, diversity penalties, swap; tune in Phase 3. |
+| Room photos and a downscaled copy of each design pass through a third-party reseller (kie.ai, and Google behind it). Input images are uploaded to kie.ai's file host and reachable by URL for 24 hours; task records are kept for 2 months; kie.ai's docs don't say whether inputs are used for training | The image model only ever gets room photos. The chat model gets the design at most 1024 px on the long side, for description only. `AI_PROVIDER=google` is the fallback. |
+| kie.ai deletes generated files after 14 days | Download every result as soon as its task succeeds and store it under `DATA_DIR`. A missing or expired result URL counts as a failure and is retried once. |
+| Model IDs, availability and prices depend on kie.ai's catalogue (for example, `gemini-3-7-flash` now redirects to 3.8 Flash, and 3.8 Flash's listed price is a 50% offer until 31 Dec 2026) | Model IDs live in settings (`AI_VISION_MODEL`, `AI_IMAGE_MODEL`). One provider interface with a direct-Google implementation. Clean plates and upscales are verified before use, whichever model made them. |
 
 ---
 
@@ -531,14 +558,23 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 2. Roboflow SAM 3 endpoint details (URL, prompt format, limits, pricing). Their docs describe text prompts (up to 16 per request) with an image URL or base64 and an output probability threshold. Verify in Phase 1.
 3. Elestio pipeline type for a multi-service repo (Phase 2).
 4. `drive.file` + Picker: creating files inside the picked existing folder (Phase 4).
-5. Upscaler choice for small plates (Nano Banana 4K output vs a dedicated upscaler); test for artefacts in Phase 1.
+5. Upscaler choice for small plates (Nano Banana 2.1 or 2 at 4K via kie.ai vs a dedicated upscaler); test for artefacts in Phase 1.
 6. Export JPG quality versus file size (Phase 4).
 7. Mural default size when the user gives none (currently wall height × the artwork's aspect); confirm with the owner after Phase 1 results.
 8. **Etsy shape versus portrait mockups** (§8): the library is 64% portrait and all of it is smaller than 3000 × 2250. Recommendation: square 2250 × 2250. Owner to decide; Phase 1 sets the upscaling target from it.
 9. **"With human/pet" slot:** the owner wrote it as one item. The plan splits it into one slot with a person and one with a pet (§6.3); confirm, or merge into a single slot and free one for another themed room.
 10. **Décor recolouring:** the manual prompt allows adjusting furniture and bedding colours to suit the design. It is not in v1 (§15); confirm the owner accepts that.
-11. **Costs are estimates.** The SAM 3 price came from another host's listing (about $0.005 per image), not Roboflow's; check Roboflow's pricing in Phase 1. Elestio prices are not checked against its pricing page.
+11. **Costs are estimates.** The SAM 3 price came from another host's listing (about $0.005 per image), not Roboflow's; check Roboflow's pricing in Phase 1. Elestio prices are not checked against its pricing page. kie.ai prices were read from kie.ai/pricing on 7 Dec 2026.
 12. **Starting thresholds** in `docs/RENDER_ENGINE.md` (SSIM, confidence bands, scale tolerance) are untested starting values.
+13. **kie.ai details, to verify in Phase 1 against docs.kie.ai.** What the docs said on 7 Dec 2026 is in brackets.
+    - Exact model IDs [chat: `gemini-3-8-flash`, called at `https://api.kie.ai/gemini-3-8-flash-openai/v1/chat/completions`; image: `nano-banana-2-1` and `nano-banana-2` in the request's `model` field. Image models differ in field names: `image_input` for Nano Banana 2 and 2.1, `image_urls` for the Edit and Lite models].
+    - Which chat models accept image input [the Gemini chat pages accept `image_url` parts, up to 10 per request].
+    - Whether chat is synchronous or task-based [synchronous and OpenAI-compatible. A JSON-schema `response_format` appears in an example but not in the parameter list, so structured output needs a test].
+    - How input images are supplied [by URL only, not base64: upload first through kie.ai's free File Upload API, which deletes files after 24 hours. The quickstart and the API reference give different upload hosts].
+    - The async flow [`POST /api/v1/jobs/createTask` returns a `taskId`; poll `GET /api/v1/jobs/recordInfo` (states waiting, queuing, generating, success, fail). `resultJson` is a JSON string holding `resultUrls`. Optional `callBackUrl`: its HMAC signature covers the task ID and timestamp but not the body, so a callback still needs a recordInfo check. Plan: poll with a deadline].
+    - Rate limits [20 new generation requests per 10 seconds per account; extra requests are rejected with code 429, not queued. Errors arrive as HTTP 200 with the code in the body, so retries must read the body].
+    - Failed tasks aren't billed [pricing page: "failed tasks are never charged"; failed tasks show `creditsConsumed: 0`].
+    - Use of inputs for training [not stated; task records, including request parameters, are kept for 2 months].
 
 ---
 
@@ -557,6 +593,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 - Drive API scopes (`drive.file` is non-sensitive): https://developers.google.com/workspace/drive/api/guides/api-specific-auth
 - OAuth verification (not required for non-sensitive scopes only): https://support.google.com/cloud/answer/13463073
 - Google Picker: https://developers.google.com/workspace/drive/picker/guides/overview
-- Gemini image models (Nano Banana): https://ai.google.dev/gemini-api/docs/image-generation
+- kie.ai API docs: https://docs.kie.ai (pricing: https://kie.ai/pricing)
+- Gemini image models (Nano Banana), for `AI_PROVIDER=google`: https://ai.google.dev/gemini-api/docs/image-generation
 - SAM 3 paper: https://arxiv.org/abs/2511.16719
 - Elestio CI/CD docs: https://docs.elest.io/books/cicd-pipelines
