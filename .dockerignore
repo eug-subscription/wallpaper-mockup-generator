@@ -1,0 +1,9 @@
+# Allow-list: only what the Python image needs. Keeps .env, secrets/, data and web/ out of the build.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!engine/
+!api/
+!worker/
+**/__pycache__

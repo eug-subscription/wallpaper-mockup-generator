@@ -1,0 +1,29 @@
+# Local-only additions, loaded explicitly by `make dev` (never picked up automatically):
+# a Postgres container (Elestio's managed Postgres replaces it in production) and the
+# service-account key file (production passes GOOGLE_SA_JSON_B64 instead).
+services:
+  api:
+    volumes:
+      - ./secrets:/app/secrets:ro
+
+  worker:
+    volumes:
+      - ./secrets:/app/secrets:ro
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: mockups
+      POSTGRES_PASSWORD: mockups # local only
+      POSTGRES_DB: mockups
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mockups", "-d", "mockups"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:
