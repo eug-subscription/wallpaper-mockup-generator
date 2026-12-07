@@ -12,7 +12,7 @@ This repo builds the **Mockup Generator** for the Funky Designs wallpaper shop: 
 ## The plan in one screen
 - **Never** let generative AI touch design pixels. Code warps, tiles, crops and lights the design. AI only picks mockups and prepares room photos.
 - **Nothing reaches Drive until the user clicks Save.** The service account only reads; saving uses a one-off OAuth connection as the Funky Design account (`drive.file` + Google Picker).
-- **Stack:** Next.js + HeroUI (web), Python FastAPI + OpenCV (API and engine), RQ + Redis (jobs), PostgreSQL. Hosted on one Elestio VM deployed from GitHub. SAM 3 via Roboflow for wall masks; kie.ai for vision (Gemini Flash) and room-photo edits (Nano Banana).
+- **Stack:** Next.js + HeroUI (web), Python FastAPI + OpenCV (API and engine), RQ + Redis (jobs), PostgreSQL. Hosted on one Elestio VM deployed from GitHub. SAM 3 via fal.ai for wall masks; kie.ai for vision (Gemini Flash) and room-photo edits (Nano Banana).
 - **Exports:** Etsy 3000 × 2250 and Shopify 2048 × 2048, sRGB JPG. Sizes in inches; pattern repeat defaults to 28 in; ceiling defaults to 8 ft.
 - **Set of 10, in listing order:** 2 wide, 2 detail, 1 with a person, 1 with a pet, 1 candid, 3 rooms themed to the design.
 - **Library states:** Ready / Needs a fix / Excluded. Only Ready mockups are selectable.

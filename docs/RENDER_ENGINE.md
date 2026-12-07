@@ -37,11 +37,12 @@ One call returns the descriptor (HANDOVER §6.1) plus preparation hints:
 - **Upscale**, if the plate is too small for the export crops (HANDOVER §8): upscale the plate once so the Etsy crop needs no further enlargement. Test Nano Banana 4K output (via the AI provider interface; kie.ai by default, downloaded immediately) against a dedicated upscaler; reject results that alter content (same SSIM check on a downscaled copy).
 - Record `plate_kind`.
 
-### 3.3 Segment (SAM 3 via Roboflow)
+### 3.3 Segment (SAM 3 via fal.ai)
 - Text prompts: `wall` (choose the instance matching the target wall from 3.1), plus objects to protect: `mirror`, `window`, `picture frame`, `door`, `curtain`, and foreground objects if useful.
 - Core mask = target wall instance minus protected instances.
 - For arch, niche, panel or headboard walls, the core mask is the framed area only. Mouldings and frames stay outside it.
-- Verify the endpoint, prompt format and limits against Roboflow's current docs before coding.
+- fal.ai takes one text prompt per request, so this is one call per prompt (about six per mockup).
+- Verify the endpoint (`fal-ai/sam-3/image`), prompt format and limits against fal.ai's current docs before coding. Send the photo as a data URI with `sync_mode` on and the header `X-Fal-Store-IO: 0`, so neither the photo nor the masks are kept on fal's servers or public CDN.
 
 ### 3.4 Geometry
 - **Frontal wall** (demo case): ceiling and floor lines are horizontal; the wall plane spans the image width. See `detect_lines`.

@@ -33,7 +33,7 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
 - Images are stored in sRGB. Process in float32; do lighting maths in **linear light**. Use float16 for large template arrays on disk.
 - Store templates as `template.npz` + `meta.json`, with a `template_version` so old ones can be re-prepared after engine changes.
 - **AI provider:** all vision- and image-model calls go through one provider interface in `engine/ai/` with two implementations: `kie` (kie.ai, the default) and `google` (the Gemini API directly), selected by `AI_PROVIDER`. No other module may call a model provider directly. See HANDOVER §4.8.
-- External calls (Roboflow, the AI provider, Drive) go through thin client modules with retries, timeouts and request logging (no secrets). Cache vision-model results by content hash.
+- External calls (fal.ai for SAM 3, the AI provider, Drive) go through thin client modules with retries, timeouts and request logging (no secrets). Cache vision-model results by content hash.
 
 ## Testing
 - **Unit tests:** geometry (homography round-trip under 1 px), tiling (repeat length in px = inches × px_per_in), light-map normalisation, compositing formula, export crop sizes.
