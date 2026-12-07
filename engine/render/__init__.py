@@ -1,13 +1,22 @@
 """Render: design + template -> finished mockup (per design and mockup). RENDER_ENGINE §4."""
 
+from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
 
 from engine.render.composite import composite
 from engine.render.mural import place_mural
-from engine.render.pattern import DEFAULT_REPEAT_IN, tile_pattern
+from engine.render.pattern import DEFAULT_REPEAT_IN, checker_tile, tile_pattern
 from engine.template import Template
+
+
+@dataclass
+class Rendered:
+    image: np.ndarray  # BGR uint8
+    design_layer: np.ndarray  # the warped design before lighting (for QA)
+    placement: dict
+    M: np.ndarray  # design pixels -> image pixels
 
 
 def render(
@@ -16,17 +25,26 @@ def render(
     design: np.ndarray,
     kind: Literal["mural", "pattern"] = "mural",
     size_in: tuple[float, float] | None = None,
-) -> tuple[np.ndarray, dict]:
-    """Place a BGR uint8 design on the template's wall. Returns (BGR uint8 image, placement).
+    offset_in: float | None = None,
+) -> Rendered:
+    """Place a BGR uint8 design on the template's wall.
 
-    Mural: size_in is the mural's (width, height); default floor to ceiling, width from the artwork.
+    Mural: size_in is the mural's (width, height); default the area's height, width from the artwork.
     Pattern: size_in[0] is the repeat width; default 28 in.
     """
     P = tpl.homography()
     if kind == "mural":
-        D, placement = place_mural(design, tpl, P, size_in)
+        D, placement, M = place_mural(design, tpl, P, size_in, offset_in)
     elif kind == "pattern":
-        D, placement = tile_pattern(design, tpl, P, size_in[0] if size_in else DEFAULT_REPEAT_IN)
+        D, placement, M = tile_pattern(design, tpl, P, size_in[0] if size_in else DEFAULT_REPEAT_IN)
     else:
         raise ValueError(f"unknown kind: {kind!r}")
-    return composite(plate, D, tpl.alpha, tpl.B, tpl.S), placement
+    return Rendered(composite(plate, D, tpl.alpha, tpl.B, tpl.S), D, placement, M)
+
+
+def checker_preview(plate: np.ndarray, tpl: Template) -> np.ndarray:
+    """12 in checkerboard on the wall, for the admin's quality gate."""
+    return render(plate, tpl, checker_tile(), "pattern", size_in=(24.0, 24.0)).image
+
+
+__all__ = ["DEFAULT_REPEAT_IN", "Rendered", "checker_preview", "render"]

@@ -133,9 +133,9 @@ class KieProvider:
         raise AIError("describe failed on every model: " + "; ".join(errors))
 
     # ---------- edit_image ----------
-    def edit_image(self, image: np.ndarray, instruction: str, size: str = "4K") -> np.ndarray:
+    def edit_image(self, image: np.ndarray, instruction: str, size: str = "4K", variant: int = 0) -> np.ndarray:
         jpg = encode(image, ".jpg", 95)
-        key = content_hash("edit", self.image_model, size, instruction, jpg)
+        key = content_hash("edit", self.image_model, size, instruction, str(variant), jpg)
         if cached := self._cache_get(key, ".png"):
             return decode(cached)
         url = self._upload(jpg)

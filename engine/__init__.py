@@ -1,11 +1,4 @@
-"""Render engine: prepare a room photo once (template), then place designs on it.
+"""Render engine: prepare a room photo once (template), then place designs on it. See docs/RENDER_ENGINE.md.
 
-Ported from reference/wall_mockup_demo.py (Nov 2026) with unchanged behaviour; units are inches.
-See docs/RENDER_ENGINE.md.
+engine.prep.pipeline.prepare_mockup builds a template; engine.render.render places a design; engine.qa checks it.
 """
-
-from engine.prep import prepare
-from engine.render import render
-from engine.template import Template
-
-__all__ = ["Template", "prepare", "render"]

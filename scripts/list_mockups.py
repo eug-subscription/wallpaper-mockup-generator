@@ -10,7 +10,7 @@ from collections import Counter
 
 from api.drive import DriveReader, load_service_account
 from api.settings import get_settings
-from engine.exports import EXPORTS, enlargement, largest_crop
+from engine.exports import SHOPIFY, enlargement, etsy_spec, largest_crop
 
 
 def shape(w: int, h: int) -> str:
@@ -32,15 +32,15 @@ def main() -> int:
     others = [f for f in files if not f["mimeType"].startswith("image/")]
 
     print(f"Folder {folder_id} as {drive.email}")
-    print(f"{'file':52} {'size':>11} {'shape':9} {'Etsy keeps':>10} {'Etsy ×':>7} {'Shopify ×':>9}")
-    etsy, shopify = EXPORTS
+    print(f"{'file':52} {'size':>11} {'shape':9} {'Etsy':>9} {'Etsy keeps':>10} {'Etsy ×':>7} {'Shopify ×':>9}")
     for f in sized:
         w, h = f["imageMediaMetadata"]["width"], f["imageMediaMetadata"]["height"]
+        etsy = etsy_spec(w, h)
         cw, ch = largest_crop(w, h, etsy)
         keeps = cw * ch / (w * h)
         print(
-            f"{f['path'][:52]:52} {f'{w}×{h}':>11} {shape(w, h):9} {keeps:>10.0%}"
-            f" {enlargement(w, h, etsy):>7.2f} {enlargement(w, h, shopify):>9.2f}"
+            f"{f['path'][:52]:52} {f'{w}×{h}':>11} {shape(w, h):9} {f'{etsy.width}×{etsy.height}':>9} {keeps:>10.0%}"
+            f" {enlargement(w, h, etsy):>7.2f} {enlargement(w, h, SHOPIFY):>9.2f}"
         )
     for f in images:
         if f not in sized:
@@ -53,15 +53,14 @@ def main() -> int:
     dims = [(f["imageMediaMetadata"]["width"], f["imageMediaMetadata"]["height"]) for f in sized]
     shapes = Counter(shape(w, h) for w, h in dims)
     print("Shapes: " + ", ".join(f"{n} {s}" for s, n in shapes.most_common()))
-    for spec in EXPORTS:
-        ups = [enlargement(w, h, spec) for w, h in dims]
+    for name, spec_of in (("Etsy (shape per mockup)", etsy_spec), ("Shopify 2048×2048", lambda w, h: SHOPIFY)):
+        ups = [enlargement(w, h, spec_of(w, h)) for w, h in dims]
         need = sum(u > 1.0 for u in ups)
         print(
-            f"{spec.platform.capitalize()} {spec.width}×{spec.height}: {need} of {len(ups)} need enlarging;"
-            f" median ×{statistics.median(ups):.2f}, worst ×{max(ups):.2f}"
+            f"{name}: {need} of {len(ups)} need enlarging; median ×{statistics.median(ups):.2f}, worst ×{max(ups):.2f}"
         )
-    keeps = [largest_crop(w, h, etsy)[0] * largest_crop(w, h, etsy)[1] / (w * h) for w, h in dims]
-    print(f"Etsy 4:3 crop keeps a median {statistics.median(keeps):.0%} of each image")
+    keeps = [(lambda c: c[0] * c[1] / (w * h))(largest_crop(w, h, etsy_spec(w, h))) for w, h in dims]
+    print(f"Etsy crop keeps a median {statistics.median(keeps):.0%} of each image (plates are upscaled to 4K)")
     return 0
 
 

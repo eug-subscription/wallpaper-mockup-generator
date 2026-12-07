@@ -1,74 +1,186 @@
-"""Wall geometry for a frontal wall: ceiling, floor and skirting lines; wall-plane corners; scale.
+"""Wall geometry from SAM 3 masks: ceiling and floor lines, wall-plane corners, scale (RENDER_ENGINE §3.4, §3.5).
 
-Phase 1 adds angled walls (four-corner homography from wall-mask edges); see RENDER_ENGINE §3.4.
+Assumes vertical lines stay vertical in the photo (no camera tilt or roll), as in architectural photography.
+The ceiling line is where the ceiling mask meets the wall; the floor line is where the floor mask meets it,
+across a gap of up to MAX_GAP for crown moulding or skirting. Points are fitted with RANSAC.
+When a line is out of frame, scale comes from the vision model's estimate of the visible wall width.
 """
 
-import cv2
+from dataclasses import dataclass, field
+
 import numpy as np
 
-from engine.color import lab_of
+DEFAULT_CEILING_IN = 96.0
+MAX_GAP = 0.06  # crown moulding or skirting between wall and ceiling/floor, as a share of image height
+CEILING_TOLERANCE = 0.15  # the vision model's ceiling estimate overrides 8 ft only beyond ±15%
+FOCAL = 0.8  # assumed focal length as a share of the image's long side (about 28 mm full-frame)
 
 
-def detect_lines(img):
-    """Ceiling line, floor line and skirting-top line for a frontal wall."""
-    H, W = img.shape[:2]
-    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    gy = np.abs(np.diff(g, axis=0))
-    bands = [(x, x + 80) for x in range(0, W - 80, 80)]
+@dataclass
+class Line:
+    k: float
+    b: float
+    support: float  # share of the wall's columns that agree with the line
 
-    # ceiling: strongest horizontal edge in the top 30%, per column band
-    tops = []
-    for x0, x1 in bands:
-        prof = gy[: int(H * 0.3), x0:x1].mean(1)
-        y = int(np.argmax(prof))
-        if prof[y] > 15:
-            tops.append(((x0 + x1) / 2, y + 1))
-    tx, ty = np.array(tops).T
-    # robust line fit: drop bands that hit something else (e.g. the top of a mirror arch)
-    keep = np.abs(ty - np.median(ty)) < 10
-    k_top, b_top = np.polyfit(tx[keep], ty[keep], 1) if keep.sum() > 2 else (0.0, float(np.median(ty)))
-
-    # floor: lowest extent of wall-coloured paint, in columns where the wall reaches the floor
-    lab = lab_of(img.astype(np.float32))
-    ref = lab[int(b_top) + 40 : int(b_top) + 200].reshape(-1, 3)
-    a0, b0 = np.median(ref[:, 1]), np.median(ref[:, 2])
-    wallish = np.hypot(lab[..., 1] - a0, lab[..., 2] - b0) < 6
-    wallish = cv2.morphologyEx(wallish.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    # keep only paint connected to the strip just under the ceiling (drops bedding, rugs etc.)
-    n, lbl = cv2.connectedComponents(wallish, connectivity=4)
-    seeds = lbl[int(b_top) + 30, :]
-    ids = np.bincount(seeds[seeds > 0])
-    wallish = lbl == int(np.argmax(ids))
-    lowest = []
-    for x in range(0, W, 4):
-        rows = np.where(wallish[: int(H * 0.95), x])[0]
-        if len(rows):
-            lowest.append(rows.max())
-    lowest = np.array(lowest)
-    # floor = lowest row that a decent share of columns agree on (furniture tops are higher)
-    hist = np.convolve(np.bincount(lowest, minlength=H), np.ones(7), "same")
-    fy = int(np.max(np.where(hist >= 0.04 * len(lowest))[0])) - 2
-    clean = [b for b in bands if np.median(lowest[b[0] // 4 : b[1] // 4]) >= fy - 6]
-
-    # skirting top: thin highlight line 30-160 px above the floor
-    L = lab[..., 0]
-    ridge = np.zeros(130)
-    for x0, x1 in clean:
-        col = L[:, x0:x1].mean(1)
-        for i, y in enumerate(range(fy - 160, fy - 30)):
-            ridge[i] += col[y] - 0.5 * (col[y - 4] + col[y + 4])
-    sk = int(np.argmax(ridge)) + fy - 160
-    return dict(k=float(k_top), b_top=float(b_top), floor=float(fy), skirting=float(sk))
+    def y(self, x):
+        return self.k * x + self.b
 
 
-def wall_corners(lines, width):
-    """Wall plane: ceiling line -> floor line, image edges left/right (the wall runs past both)."""
-    yc0, ycW = lines["b_top"], lines["k"] * width + lines["b_top"]
-    yf = lines["floor"]
-    return np.float32([[0, yc0], [width, ycW], [width, yf], [0, yf]])
+@dataclass
+class WallGeometry:
+    corners: np.ndarray  # 4×2 float32 (TL, TR, BR, BL), in the masks' pixels
+    wall_w_in: float
+    wall_h_in: float
+    px_per_in: float  # at the wall's centre
+    px_per_in_max: float  # at its nearest point
+    top: Line | None
+    bottom: Line | None
+    scale_source: str  # "ceiling" or "estimate"
+    issues: list[str] = field(default_factory=list)
+    metrics: dict = field(default_factory=dict)
 
 
-def scale_px_per_in(lines, width, ceiling_in):
-    """Pixels per inch at the wall centre, assuming floor-to-ceiling = ceiling_in."""
-    yc0, ycW = lines["b_top"], lines["k"] * width + lines["b_top"]
-    return (lines["floor"] - (yc0 + ycW) / 2) / ceiling_in
+def fit_line(xs, ys, tol, iters=300, seed=0):
+    """RANSAC fit of y = kx + b. Returns (k, b, inlier mask) or None."""
+    if len(xs) < 2:
+        return None
+    rng = np.random.default_rng(seed)
+    best = None
+    for _ in range(iters):
+        i, j = rng.choice(len(xs), 2, replace=False)
+        if xs[i] == xs[j]:
+            continue
+        k = (ys[j] - ys[i]) / (xs[j] - xs[i])
+        if abs(k) > 1.0:  # ceiling and floor lines are never steeper than 45°
+            continue
+        inl = np.abs(ys - (k * xs + ys[i] - k * xs[i])) < tol
+        if best is None or inl.sum() > best.sum():
+            best = inl
+    if best is None or best.sum() < 2:
+        return None
+    k, b = np.polyfit(xs[best], ys[best], 1)
+    inl = np.abs(ys - (k * xs + b)) < tol
+    return float(k), float(b), inl
+
+
+def boundary_points(wall, other, cols, side, max_gap):
+    """Points where `other` (ceiling above / floor below) meets the wall, one per column."""
+    xs, ys = [], []
+    for x in cols:
+        rows = np.flatnonzero(wall[:, x])
+        if not len(rows):
+            continue
+        if side == "top":
+            t = rows[0]
+            if t <= 1:
+                continue
+            o = np.flatnonzero(other[max(0, t - max_gap) : t, x])
+            if len(o):
+                xs.append(x)
+                ys.append(max(0, t - max_gap) + o[-1] + 1)
+        else:
+            b = rows[-1]
+            o = np.flatnonzero(other[b + 1 : b + 1 + max_gap, x])
+            if len(o):
+                xs.append(x)
+                ys.append(b + 1 + o[0])
+    return np.array(xs, float), np.array(ys, float)
+
+
+def wall_geometry(
+    target: np.ndarray,
+    walls: np.ndarray,
+    ceiling: np.ndarray | None,
+    floor: np.ndarray | None,
+    ceiling_estimate_in: float | None = None,
+    visible_width_estimate_in: float | None = None,
+) -> WallGeometry:
+    """Wall plane and scale. `target` is the wallpaper area, `walls` all wall masks; all H×W bool."""
+    H, W = target.shape
+    issues: list[str] = []
+    metrics: dict = {}
+    ys_t, xs_t = np.nonzero(target)
+    xL, xR = np.percentile(xs_t, [0.5, 99.5])
+    xL = 0.0 if xL < 0.01 * W else float(xL)
+    xR = float(W) if xR > 0.99 * W else float(xR)
+    cols = np.arange(int(xL), int(min(xR, W - 1)) + 1, 2)
+    gap = int(MAX_GAP * H)
+    tol = 0.006 * H
+
+    def line(side, other):
+        if other is None or not other.any():
+            return None
+        xs, ys = boundary_points(walls, other, cols, side, gap)
+        if len(xs) < max(20, 0.12 * len(cols)):
+            return None
+        fit = fit_line(xs, ys, tol)
+        if fit is None:
+            return None
+        k, b, inl = fit
+        support = float(inl.sum() / len(cols))
+        return Line(k, b, support) if support >= 0.1 else None
+
+    top, bottom = line("top", ceiling), line("bottom", floor)
+    metrics["top_support"] = round(top.support, 2) if top else 0.0
+    metrics["bottom_support"] = round(bottom.support, 2) if bottom else 0.0
+
+    # ceiling height: 8 ft unless the vision model's estimate differs by more than the tolerance
+    ceiling_in = DEFAULT_CEILING_IN
+    if ceiling_estimate_in and abs(ceiling_estimate_in / DEFAULT_CEILING_IN - 1) > CEILING_TOLERANCE:
+        ceiling_in = float(ceiling_estimate_in)
+        issues.append("ceiling_estimated")
+    metrics["ceiling_in"] = round(ceiling_in, 1)
+
+    target_w_px = xR - xL
+    est_ppi = target_w_px / visible_width_estimate_in if visible_width_estimate_in else None
+
+    if top and bottom:
+        scale_source = "ceiling"
+        wall_h_in = ceiling_in
+    else:
+        scale_source = "estimate"
+        if not top:
+            issues.append("ceiling_not_visible")
+        if not bottom:
+            issues.append("floor_not_visible")
+        if est_ppi is None:
+            issues.append("scale_unknown")
+            est_ppi = target_w_px / 120.0  # placeholder so a preview can still be drawn
+        if top and not bottom:
+            bottom = Line(top.k, top.b + ceiling_in * est_ppi, 0.0)
+            wall_h_in = ceiling_in
+        elif bottom and not top:
+            top = Line(bottom.k, bottom.b - ceiling_in * est_ppi, 0.0)
+            wall_h_in = ceiling_in
+        else:
+            y0, y1 = np.percentile(ys_t, [0.5, 99.5])
+            top, bottom = Line(0.0, float(y0), 0.0), Line(0.0, float(y1), 0.0)
+            wall_h_in = (y1 - y0) / est_ppi
+
+    hL, hR = bottom.y(xL) - top.y(xL), bottom.y(xR) - top.y(xR)
+    if min(hL, hR) <= 0 or max(hL, hR) / min(hL, hR) > 4:
+        issues.append("geometry_implausible")
+        hL = hR = max(hL, hR, 1.0)
+    # width along the wall, with depth from the projected height (h ∝ 1/Z) and an assumed focal length
+    f, cx = FOCAL * max(H, W), W / 2
+    wall_w_in = wall_h_in * float(np.hypot((xR - cx) / hR - (xL - cx) / hL, f / hR - f / hL))
+    xc = (xL + xR) / 2
+    px_per_in = (bottom.y(xc) - top.y(xc)) / wall_h_in
+    if scale_source == "ceiling" and est_ppi:
+        metrics["estimate_vs_ceiling_scale"] = round(est_ppi / px_per_in, 2)
+        if abs(est_ppi / px_per_in - 1) > 0.25:
+            issues.append("scale_uncertain")
+
+    corners = np.float32([[xL, top.y(xL)], [xR, top.y(xR)], [xR, bottom.y(xR)], [xL, bottom.y(xL)]])
+    return WallGeometry(
+        corners=corners,
+        wall_w_in=wall_w_in,
+        wall_h_in=wall_h_in,
+        px_per_in=float(px_per_in),
+        px_per_in_max=float(max(hL, hR) / wall_h_in),
+        top=top,
+        bottom=bottom,
+        scale_source=scale_source,
+        issues=issues,
+        metrics=metrics,
+    )

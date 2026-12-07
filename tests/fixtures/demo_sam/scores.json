@@ -1,0 +1,38 @@
+{
+ "wall": [
+  {
+   "file": "wall_0.png",
+   "score": 0.9076709747314453
+  },
+  {
+   "file": "wall_1.png",
+   "score": 0.7470088601112366
+  }
+ ],
+ "floor": [
+  {
+   "file": "floor_0.png",
+   "score": 0.8784759640693665
+  },
+  {
+   "file": "floor_1.png",
+   "score": 0.8357840180397034
+  }
+ ],
+ "ceiling": [
+  {
+   "file": "ceiling_0.png",
+   "score": 0.9017385840415955
+  }
+ ],
+ "mirror": [
+  {
+   "file": "mirror_0.png",
+   "score": 0.9613041281700134
+  }
+ ],
+ "window": [],
+ "door": [],
+ "picture frame": [],
+ "curtain": []
+}

@@ -1,59 +1,74 @@
-"""Golden test: the demo mockup and design must prepare and render as in the Nov 2026 demo.
+"""Golden test: the demo mockup prepares and renders with SAM 3 masks (stored as a fixture, so it runs offline).
 
-Baseline (reference/wall_mockup_demo.py, 2.5 m ceiling): ceiling y = 175.2, floor y = 1918,
-mural 3.75 × 2.5 m at offset -0.70 m. With the 8 ft default the same wall gives about 18.2 px/in.
+With SAM 3 the mask differs from the Nov 2026 demo, so this compares structure, not pixels (CLAUDE.md): ceiling and
+floor lines within ±5 px of the demo (y = 175 and y = 1918), about 18.2 px/in with the 8 ft ceiling, and the
+design fidelity check passes.
 """
 
 from pathlib import Path
 
 import cv2
-import numpy as np
 import pytest
 
-from engine import Template, prepare, render
+from engine import qa
+from engine.prep.pipeline import prepare_mockup
+from engine.prep.segment import StoredSegmenter
+from engine.render import checker_preview, render
+from engine.template import Template
 
-REF = Path(__file__).resolve().parents[1] / "reference"
-M_TO_DEMO_IN = 96 / 2.5  # demo metres -> inches, for a 2.5 m wall that is now 96 in
+ROOT = Path(__file__).resolve().parents[1]
+REF = ROOT / "reference"
 
 
 @pytest.fixture(scope="module")
 def demo(tmp_path_factory):
     plate = cv2.imread(str(REF / "demo_mockup.png"))
-    design = cv2.imread(str(REF / "demo_design.jpg"))
-    tpl_dir = tmp_path_factory.mktemp("template")
-    prepare(plate).save(tpl_dir)  # round-trip through disk, as production will
-    tpl = Template.load(tpl_dir)
-    out, placement = render(plate, tpl, design, "mural")
-    return tpl, out, placement
+    prepared = prepare_mockup(plate, StoredSegmenter(ROOT / "tests/fixtures/demo_sam"), ai=None, upscale=False)
+    d = tmp_path_factory.mktemp("template")
+    prepared.template.save(d)  # round-trip through disk, as production will
+    return plate, prepared, Template.load(d)
 
 
 def test_lines_match_demo(demo):
-    tpl, _, _ = demo
-    assert abs(tpl.lines["b_top"] - 175) <= 5
-    assert abs(tpl.lines["floor"] - 1918) <= 5
-    assert abs((tpl.lines["floor"] - tpl.lines["b_top"]) - 1743) <= 5
+    _, _, tpl = demo
+    tl, tr, br, bl = tpl.corners_px
+    assert abs((tl[1] + tr[1]) / 2 - 175) <= 5
+    assert abs((bl[1] + br[1]) / 2 - 1918) <= 5
 
 
 def test_scale_with_8ft_ceiling(demo):
-    tpl, _, _ = demo
+    _, _, tpl = demo
     assert tpl.wall_h_in == 96
-    assert tpl.px_per_in == pytest.approx(18.16, abs=0.1)
+    assert tpl.px_per_in == pytest.approx(18.2, abs=0.2)
 
 
-def test_mural_placement_matches_demo(demo):
-    _, _, placement = demo
-    assert placement["mural_h_in"] == 96
-    assert placement["mural_w_in"] == pytest.approx(3.75 * M_TO_DEMO_IN, abs=0.5)
-    assert placement["offset_x_in"] == pytest.approx(-0.70 * M_TO_DEMO_IN, abs=0.5)
+def test_proposed_ready(demo):
+    _, prepared, _ = demo
+    assert prepared.state == "ready"
+    assert prepared.confidence >= 0.8
 
 
-def test_render_matches_demo_result(demo):
-    _, out, _ = demo
-    expected = cv2.imread(str(REF / "demo_result.jpg"))
-    assert out.shape == expected.shape
-    # the demo saved JPEG quality 95; encode the same way so only real differences remain
-    ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 95])
-    out_jpg = cv2.imdecode(buf, cv2.IMREAD_COLOR)
-    diff = np.abs(out_jpg.astype(np.float32) - expected.astype(np.float32))
-    assert diff.mean() < 0.5  # measured 0.27 (the original demo script itself gives 0.25)
-    assert np.percentile(diff, 99) <= 4
+def test_mirror_is_protected(demo):
+    _, _, tpl = demo
+    # the leaning mirror spans roughly x 1390-1730, y 690-1880 in the demo photo
+    assert tpl.protect[1200, 1560]
+    assert tpl.alpha[1200, 1560] == 0
+    assert tpl.alpha[600, 400] == 1  # open wall
+
+
+@pytest.mark.parametrize("kind", ["mural", "pattern"])
+def test_render_passes_qa(demo, kind):
+    plate, _, tpl = demo
+    design = cv2.imread(str(REF / "demo_design.jpg"))
+    r = render(plate, tpl, design, kind)
+    result = qa.check(plate, tpl, r, kind)
+    assert result["ok"], result
+    if kind == "mural":
+        assert r.placement["mural_h_in"] == pytest.approx(tpl.area_in[3] - tpl.area_in[1], abs=0.1)
+    else:
+        assert result["scale_ratio"] == pytest.approx(1.0, abs=0.02)
+
+
+def test_checker_preview(demo):
+    plate, _, tpl = demo
+    assert checker_preview(plate, tpl).shape == plate.shape
