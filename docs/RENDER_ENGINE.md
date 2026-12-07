@@ -34,7 +34,7 @@ One call returns the descriptor (HANDOVER §6.1) plus preparation hints:
 
 ### 3.2 Plate
 - **Clean plate**, if the target wall has wallpaper, art, posters, text or logos: ask the image model (Nano Banana, via the AI provider interface; kie.ai by default) to repaint *only that wall* as plain matte paint in a neutral light colour, keeping everything else. Download the result immediately (kie.ai deletes generated files after 14 days), then verify: SSIM between original and plate outside a rough wall mask ≥ 0.92 *(start value)*; otherwise retry once, then mark `needs_fix` with the issue `plate_changed_room`.
-- **Upscale**, if the plate is too small for the export crops (HANDOVER §8): upscale the plate once so the Etsy crop needs no further enlargement. Test Nano Banana 4K output (via the AI provider interface; kie.ai by default, downloaded immediately) against a dedicated upscaler; reject results that alter content (same SSIM check on a downscaled copy).
+- **Upscale**, if the plate is too small for the export crops (HANDOVER §8): upscale the plate once to 4K (HANDOVER §2.2), so every export crop (Etsy 4:3, 3:4 or square; Shopify square) needs no further enlargement. Test Nano Banana 4K output (via the AI provider interface; kie.ai by default, downloaded immediately) against a dedicated upscaler; reject results that alter content (same SSIM check on a downscaled copy).
 - Record `plate_kind`.
 
 ### 3.3 Segment (SAM 3 via fal.ai)
@@ -99,7 +99,7 @@ Inputs: template, design file, kind, size in inches, optional overrides (`offset
 A failure sets `qa_failed` with the reason; the UI shows it in review rather than as a finished image.
 
 ## 6. Exports
-See HANDOVER §8. Crops are computed from `safe_zone`; the design layer is re-rendered at export resolution from the original design file, not enlarged from the preview.
+See HANDOVER §8. The Etsy shape follows the mockup (landscape 4:3, portrait 3:4, near-square 1:1; slot 1 always 4:3). Crops are computed from `safe_zone`; the design layer is re-rendered at export resolution from the original design file, not enlarged from the preview.
 
 ## 7. Lessons from the demo
 What went wrong on the first real mockup, and the fix that worked. SAM 3 should remove most of these, but the checks are worth keeping as tests.

@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (7 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). Waiting for the owner: the Etsy shape (§14 item 8), setup A5, A6 and A8, and the go-ahead for Phase 1. |
+| **Status (7 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). Waiting for the owner: setup A8 (test set) and the go-ahead for Phase 1. |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -68,7 +68,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 |---|---|---|---|
 | 1 | Google account type | **Personal Gmail** (no Workspace) | No Shared Drives, and a service account can't own files in a normal My Drive. So the **service account only reads** the mockups. **Saving uses a one-off OAuth connection as the Funky Design account** with the `drive.file` scope, picking the output folder in Google Picker. The OAuth app uses the **External** audience and is **published to production**: non-sensitive scopes need no Google review, and production avoids the 7-day refresh-token expiry of Testing mode. See §9. |
 | 2 | Where finished products go | Drive folder **"Auto-Generated Designs + Mockups"** | Inside it, one folder per product named `SKU – Design name`, with `Etsy/` and `Shopify/` subfolders. Files are numbered in listing order: `01-living-room-wide.jpg`, `02-detail.jpg`, and so on. |
-| 3 | Image size and format | **For Etsy and Shopify** | Each approved image is exported twice as an sRGB JPG. **Etsy: 3000 × 2250 (4:3 landscape). Shopify: 2048 × 2048 (1:1).** See §8. |
+| 3 | Image size and format | **For Etsy and Shopify** | Each approved image is exported twice as an sRGB JPG. **Etsy: mixed shapes, chosen per image (owner, 7 Dec 2026): 4:3 landscape 3000 × 2250, 3:4 portrait 2250 × 3000 or square 2250 × 2250; the first photo is always 4:3. Shopify: 2048 × 2048 (1:1).** See §8. |
 | 4 | What makes a good set of 10 | Wide room, detail, with a person or pet, candid shot, room styles that suit the design (kids' design → kids' room; tropical → Miami-house wall, etc.) | Filled as **slots** in listing order. See §6.3. |
 | 5 | Default sizes | Max wallpaper width is **28 in**; a square pattern is **28 × 28 in** | The app works in **inches** (cm shown alongside). Pattern repeat defaults to 28 in wide, with height from the design's aspect. Mural height = wall height. Ceiling defaults to **8 ft**, cross-checked against furniture. |
 | 6 | Mockups the app can't prepare | Owner asked for best practice. **Recommendation approved by the owner, 7 Dec 2026.** | Quality gate at library entry with three states, **Ready / Needs a fix / Excluded**. Only Ready mockups are selectable. Every render gets an automatic QA check. **No AI-only rendering.** See §5.4. |
@@ -81,6 +81,9 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **Local Postgres is in `docker-compose.local.yml`, not `docker-compose.override.yml`.** Docker Compose loads an override file automatically, so a deploy running `docker compose up` would also start a local database. `make dev` loads the local file explicitly.
 - **Published ports bind to `${BIND_IP:-127.0.0.1}`.** On Elestio, set `BIND_IP=172.17.0.1` (§4.2).
 - **AI provider: kie.ai** (owner, 7 Dec 2026). All Gemini chat and vision calls and all Nano Banana image calls go through kie.ai (https://kie.ai) instead of a direct Gemini API key. SAM 3 wall segmentation stays with a separate service, because kie.ai has no segmentation model (fal.ai, see the next item). The Google Cloud project stays, but only for the Drive API, Google sign-in and the Picker API. All model calls go through one provider interface (§4.8), so going direct to Google again is a setting (`AI_PROVIDER=google`).
+- **Etsy shapes** (owner, 7 Dec 2026): mix 4:3, 3:4 and square instead of 4:3 only (decision 3, §8). Each image takes the shape closest to its mockup; the first photo (slot 1) is always 4:3 landscape, as Etsy advises. On the current library this keeps a median 94% of each mockup, against 60% for 4:3 only.
+- **Room photos are upscaled once to 4K at preparation**, so every export shape fits without further enlargement and the export sizes can change later as a setting. Nano Banana 2.1 at 4K costs $0.045 against $0.03 at 2K.
+- **Server:** the Elestio CI/CD target is an existing VM dedicated to this app: Hetzner, Helsinki, 2 vCPU / 4 GB (MEDIUM-2C-4G), IPv4 65.109.227.153. The kie.ai key is restricted to this address and the owner's Mac. Phase 2 measures memory with 4K templates; resize to 4 vCPU / 8 GB if it's tight.
 - **Wall segmentation: fal.ai instead of Roboflow** (owner, 7 Dec 2026). SAM 3 runs on fal.ai (`fal-ai/sam-3/image`, $0.005 per request). fal.ai takes one text prompt per request, so a mockup needs about six calls: the wall, then each object to protect. Key: `FAL_KEY`.
 
 ### 2.3 Architecture decisions (Nov 2026)
@@ -134,7 +137,7 @@ ONCE PER MOCKUP (background, seconds)
 | Code and deploys | Source, CI, auto-deploy from `main` | Private GitHub repo → Elestio CI/CD pipeline |
 
 ### 4.2 Deployment on Elestio
-- A **CI/CD target** is a dedicated VM. Start with Hetzner in Germany or Finland, **4 vCPU / 8 GB**; it can be resized later (Elestio supports 1 CPU/2 GB up to 48 CPU/256 GB).
+- A **CI/CD target** is a dedicated VM. This app uses an existing one: Hetzner, Helsinki, **2 vCPU / 4 GB** (MEDIUM-2C-4G), IPv4 65.109.227.153 (§2.2). It can be resized later (Elestio supports 1 CPU/2 GB up to 48 CPU/256 GB); 4 vCPU / 8 GB if Phase 2 shows memory is tight.
 - A **pipeline** links the GitHub repo to that VM. Each push to `main` builds and deploys. Environment variables are set on the pipeline.
 - Elestio's docs say to **bind services to `172.17.0.1:PORT`** (its internal Docker network) rather than `0.0.0.0`; its reverse proxy publishes the web port. Custom domains get SSL automatically once the DNS A record points at the VM.
 - PostgreSQL is a separate Elestio service in the same region, with daily backups.
@@ -366,7 +369,7 @@ Constraints: no mockup twice; no more than 3 of one room type; the mural or patt
    - **Swap mockup** (next 5 for that slot; renders in about 1 s)
    - **Move mural** (drag or arrows, in inches)
    - **Pattern scale** (exact repeat in inches, or ±10%)
-   - **Crops** (Etsy and Shopify side by side; drag to reposition)
+   - **Crops** (Etsy and Shopify side by side; Etsy shape 4:3, 3:4 or square, except slot 1, which is always 4:3; drag to reposition)
    - **Full size** at 100%
 
    Per product: **Approve all** and **Save to Drive**.
@@ -385,14 +388,19 @@ Product: `selecting → rendering → review → saving → saved` (or `failed`)
 
 | Platform | Size | Shape | Format |
 |---|---|---|---|
-| Etsy | 3000 × 2250 px | 4:3 landscape | sRGB JPG |
+| Etsy, landscape | 3000 × 2250 px | 4:3 | sRGB JPG |
+| Etsy, portrait | 2250 × 3000 px | 3:4 | sRGB JPG |
+| Etsy, square | 2250 × 2250 px | 1:1 | sRGB JPG |
 | Shopify | 2048 × 2048 px | 1:1 | sRGB JPG |
 
-- **Why these sizes.** Etsy recommends at least 2000 px on both sides and sRGB. Its first photo should be landscape or square, and the same shape should be used throughout a listing. Etsy also shows square, portrait and landscape thumbnails, so the subject needs to be centred with a border. Shopify's commonly recommended product-image size is 2048 × 2048 (maximum 4472 × 4472, 20 MB).
+**Etsy shape per image (owner, 7 Dec 2026):** the shape closest to the mockup (landscape → 4:3, portrait → 3:4, near-square → 1:1). Slot 1, the first photo, is always 4:3. The user can change the shape in review.
+
+- **Why these sizes.** Etsy recommends at least 2000 px on both sides and sRGB. Its first photo should be landscape or square, and the same help page also says to avoid square thumbnail crops, so slot 1 is 4:3. "Your first listing photo also dictates the shape of the photos that follow"; Etsy recommends one shape for "a more cohesive browsing experience", but doesn't require it, so 3:4 and square photos appear smaller in a 4:3 listing frame. Etsy shows square, portrait and landscape thumbnails, so the subject needs to be centred with a border. Shopify's commonly recommended product-image size is 2048 × 2048 (maximum 4472 × 4472, 20 MB).
 - **Crop selection:** maximise visible wallpaper and keep the wall's centroid inside a central safe zone (about the middle 70%) so Etsy's thumbnail crops don't cut it. The user can adjust each crop in review.
 - **Portrait mockups (important):** the demo mockup is portrait, 1856 × 2464 (58:77), and the library may be mostly portrait. A 4:3 Etsy crop of it keeps only 1856 × 1392, about 56% of the height, and needs 1.6× enlargement to reach 3000 px. A square Shopify crop keeps 75% and needs 1.1×. Check the library's shapes in Phase 0. If most mockups are portrait, ask the owner whether to keep Etsy landscape (heavy crops), switch the Etsy shape, or add landscape mockups. Export specs live in settings, so this is a configuration change.
-  - **Phase 0 result (7 Dec 2026):** 356 mockups; 227 portrait (64%), 82 landscape, 47 square; mostly about 2K. All 356 are smaller than 3000 × 2250: the 4:3 crop keeps a median 60% and needs a median 1.52× enlargement (219 need more than 1.5×). A square 2250 × 2250 Etsy export keeps 75%, needs 1.18× (34 need more than 1.5×), and matches Shopify's shape. Recommendation: square 2250 × 2250. Details in `docs/reports/phase-0.md`.
-- **Resolution:** if a crop would need upscaling, the room plate is upscaled once at preparation (see `RENDER_ENGINE.md` §3). The design is always resampled from its original file, never upscaled from a render.
+  - **Phase 0 result (7 Dec 2026):** 356 mockups; 227 portrait (64%), 82 landscape, 47 square; mostly about 2K. All 356 are smaller than 3000 × 2250: the 4:3 crop keeps a median 60% and needs a median 1.52× enlargement (219 need more than 1.5×). A square 2250 × 2250 Etsy export keeps 75%, needs 1.18× (34 need more than 1.5×), and matches Shopify's shape. Details in `docs/reports/phase-0.md`.
+  - **Decision (7 Dec 2026): mixed shapes** (table above). Each mockup keeps a median 94% (worst 67%) and needs a median 1.24× enlargement (34 of 356 need more than 1.5×). With room photos upscaled to 4K at preparation, no crop needs further enlargement.
+- **Resolution:** room plates are upscaled once at preparation to 4K (see `RENDER_ENGINE.md` §3.2), so every export shape fits and export sizes can change later as a setting. The design is always resampled from its original file, never upscaled from a render.
 - **Encoding:** JPG with the sRGB ICC profile embedded, other metadata stripped. Start at quality 88; Etsy notes that files over 1 MB can fail to upload on slow connections, so check typical sizes in Phase 4 and tune.
 - **Drive layout:** `Auto-Generated Designs + Mockups/<SKU> – <Design name>/Etsy/01-…jpg` and `/Shopify/01-…jpg`. Numbers follow listing order (slot order after review).
 
@@ -470,7 +478,7 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 
 Everything here needs the owner's identity, payment details or the Funky Design account. **Keys never go into chat or git.**
 
-**Status (7 Dec 2026):** A1–A4 and A7 done. A5, A6 and A8 open (needed before Phase 1).
+**Status (7 Dec 2026):** A1–A7 done (A5 is the kie.ai key, A6 the fal.ai key). A8 open (needed before Phase 1). B9: the Elestio target already exists (§4.2).
 
 ### A. Before Phase 1 (about 2 hours)
 1. **Confirm decision 6** (§2.1): reply OK or ask for changes.
@@ -499,7 +507,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 ### B. Before Phase 2 (about 30 min)
 9. **Elestio:**
    - Sign in at elest.io and add a payment method.
-   - **CI/CD → create a CI/CD target**: Hetzner, Germany or Finland, 4 CPU / 8 GB.
+   - **CI/CD target:** already exists (Hetzner, Helsinki, 2 CPU / 4 GB, 65.109.227.153; §4.2).
    - **Services → PostgreSQL**, smallest plan, same provider and region.
    - Add the connection string to `.env` as `DATABASE_URL`. Don't paste it into chat.
 10. **GitHub → Elestio (with Claude):** **CI/CD → GitHub** → authorise → pick `wallpaper-mockup-generator` → pick the target. Paste the environment variables (Claude supplies the exact list, including `GOOGLE_SA_JSON_B64`) → **Create CI/CD pipeline**.
@@ -519,7 +527,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 ## 12. Costs (rough, small-shop volume)
 | Item | When | Estimate |
 |---|---|---|
-| Elestio VM, 4 CPU / 8 GB | Monthly | ≈ $30–45 (check Elestio's pricing) |
+| Elestio VM, 2 CPU / 4 GB (existing) | Monthly | as billed by Elestio; more if resized to 4 CPU / 8 GB |
 | Elestio PostgreSQL, smallest plan | Monthly | ≈ $11–15 |
 | Selection (Gemini 3.8 Flash via kie.ai) + storage | Per product | about 1–2 cents |
 | Rendering | Per product | ≈ $0 (runs on the VM) |
@@ -547,6 +555,7 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 | Clean-plate AI changes the room | Verify that SSIM outside the target wall stays above a threshold; otherwise Needs a fix. |
 | Deep shadows or reflections confuse masks | SAM 3 semantics plus the demo's safeguards (shadow-tolerant distance, protection for reflections and frames). |
 | Single VM goes down | Elestio monitors and restarts it; Postgres has daily backups; files can be regenerated from Drive. |
+| The 2 CPU / 4 GB server is tight for 4K templates (a 4K render can need about 0.5–1 GB) | Two RQ workers; templates stored as float16 and memory-mapped; measure in Phase 2 and resize to 4 CPU / 8 GB if needed. |
 | AI picks feel repetitive across products | Slot plan, diversity penalties, swap; tune in Phase 3. |
 | Room photos and a downscaled copy of each design pass through a third-party reseller (kie.ai, and Google behind it). Input images are uploaded to kie.ai's file host and reachable by URL for 24 hours; task records are kept for 2 months; kie.ai's docs don't say whether inputs are used for training | The image model only ever gets room photos. The chat model gets the design at most 1024 px on the long side, for description only. `AI_PROVIDER=google` is the fallback. |
 | Room photos also go to fal.ai for wall segmentation. By default fal keeps request inputs and outputs for 90 days, and files on its CDN are public to anyone with the link | Send each photo as a data URI (no upload), ask for masks inline (`sync_mode`), and send `X-Fal-Store-IO: 0` so the request isn't stored. Verify in Phase 1 (§14 item 2). |
@@ -563,7 +572,7 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 5. Upscaler choice for small plates (Nano Banana 2.1 or 2 at 4K via kie.ai vs a dedicated upscaler); test for artefacts in Phase 1.
 6. Export JPG quality versus file size (Phase 4).
 7. Mural default size when the user gives none (currently wall height × the artwork's aspect); confirm with the owner after Phase 1 results.
-8. **Etsy shape versus portrait mockups** (§8): the library is 64% portrait and all of it is smaller than 3000 × 2250. Recommendation: square 2250 × 2250. Owner to decide; Phase 1 sets the upscaling target from it.
+8. ~~**Etsy shape versus portrait mockups** (§8).~~ Decided 7 Dec 2026: mixed 4:3, 3:4 and square, first photo 4:3; room photos upscaled to 4K.
 9. **"With human/pet" slot:** the owner wrote it as one item. The plan splits it into one slot with a person and one with a pet (§6.3); confirm, or merge into a single slot and free one for another themed room.
 10. **Décor recolouring:** the manual prompt allows adjusting furniture and bedding colours to suit the design. It is not in v1 (§15); confirm the owner accepts that.
 11. **Costs are estimates.** SAM 3 on fal.ai is $0.005 per request (fal's model page, 7 Dec 2026). Elestio prices are not checked against its pricing page. kie.ai prices were read from kie.ai/pricing on 7 Dec 2026.
