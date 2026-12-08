@@ -17,7 +17,7 @@ export type MockupSummary = {
   error: string | null;
   template_version: number | null;
   prepared_at: string | null;
-  has_thumb: boolean;
+  thumb: "thumb.jpg" | "thumb_original.jpg" | null; // checkerboard once prepared, else the photo
 };
 
 export type Stroke = { mode: "add" | "remove"; r: number; points: [number, number][] };

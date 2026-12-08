@@ -119,16 +119,28 @@ export function LibraryView({
 
       {shown.length === 0 && <p className="text-muted">Nothing here.</p>}
       {tab === "new" ? (
-        <ul className="flex flex-col divide-y divide-separator">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
           {shown.map((m) => (
-            <li key={m.id} className="flex items-center justify-between gap-4 py-2">
-              <span className="truncate text-sm">{m.name}</span>
-              <Button size="sm" variant="secondary" isPending={pending} onPress={() => run(() => prepare(m.id))}>
-                Prepare
-              </Button>
-            </li>
+            <Card key={m.id} className="gap-2 overflow-hidden p-0">
+              <Link href={`/library/${m.id}`} className="block aspect-[4/3] bg-surface-secondary">
+                {m.thumb ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized
+                  <img src={fileUrl(m, m.thumb)} alt="" className="h-full w-full object-cover" loading="lazy" />
+                ) : (
+                  <div className="flex h-full items-center justify-center text-xs text-muted">No picture yet</div>
+                )}
+              </Link>
+              <div className="flex items-center justify-between gap-2 px-3 pb-3">
+                <span className="truncate text-xs" title={m.name}>
+                  {m.name}
+                </span>
+                <Button size="sm" variant="secondary" isPending={pending} onPress={() => run(() => prepare(m.id))}>
+                  Prepare
+                </Button>
+              </div>
+            </Card>
           ))}
-        </ul>
+        </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {shown.map((m) => (
@@ -144,9 +156,9 @@ function MockupCard({ m, pending, onApprove }: { m: MockupSummary; pending: bool
   return (
     <Card className="gap-3 overflow-hidden p-0">
       <Link href={`/library/${m.id}`} className="block aspect-[4/3] bg-surface-secondary">
-        {m.has_thumb ? (
+        {m.thumb ? (
           // eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized
-          <img src={fileUrl(m, "thumb.jpg")} alt="" className="h-full w-full object-contain" loading="lazy" />
+          <img src={fileUrl(m, m.thumb)} alt="" className="h-full w-full object-contain" loading="lazy" />
         ) : (
           <div className="flex h-full items-center justify-center text-sm text-muted">
             {m.state === "preparing" ? <Spinner size="sm" /> : "No preview"}

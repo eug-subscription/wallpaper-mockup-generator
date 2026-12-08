@@ -51,6 +51,14 @@ def enqueue_prepare(mockup_ids: list[int]) -> list[int]:
     return queued
 
 
+def enqueue_thumbnails() -> bool:
+    """One job makes every missing grid thumbnail (worker.jobs.thumbnails); skipped while one is waiting or running."""
+    if job_status("thumbnails") in LIVE:
+        return False
+    Queue("default", connection=redis()).enqueue("worker.jobs.thumbnails", job_id="thumbnails", job_timeout=3 * 3600)
+    return True
+
+
 def enqueue_sync() -> str:
     job = Queue("default", connection=redis()).enqueue("worker.jobs.sync_drive", job_timeout=15 * 60)
     return job.id

@@ -81,10 +81,10 @@ export function DetailView({ m }: { m: MockupDetail }) {
               ))}
             </ToggleButtonGroup>
           )}
-          {m.files.length > 0 || m.has_thumb ? (
+          {m.files.length > 0 ? (
             // eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized
             <img
-              src={fileUrl(m, m.files.includes(view) ? view : "thumb.jpg")}
+              src={fileUrl(m, m.files.includes(view) ? view : (m.thumb ?? "preview_original.jpg"))}
               alt={m.name}
               className="w-full rounded-lg bg-surface-secondary object-contain"
             />

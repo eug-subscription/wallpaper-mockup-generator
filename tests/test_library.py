@@ -286,3 +286,21 @@ def test_preview_files_served(client, prepared):
         [d["metrics"]["wall_corners"][0][0] / 1856, d["metrics"]["wall_corners"][0][1] / 2464],
         atol=1e-3,
     )
+
+
+def test_thumbnail_before_preparation(client, env):
+    from api.library import make_thumbnail
+
+    mid = add(state="new")
+    data_dir = env / "data"
+    assert client.get("/mockups").json()["mockups"][0]["thumb"] is None
+    drive = FakeDrive()
+    assert make_thumbnail(mid, drive=drive, data_dir=data_dir)
+    assert not make_thumbnail(mid, drive=drive, data_dir=data_dir)  # once only
+    assert drive.downloads == 1
+    assert client.get("/mockups").json()["mockups"][0]["thumb"] == "thumb_original.jpg"
+    assert client.get(f"/mockups/{mid}/files/thumb_original.jpg").status_code == 200
+    assert "preview_original.jpg" in client.get(f"/mockups/{mid}").json()["files"]
+    # preparing reuses the downloaded original, and the grid then shows the checkerboard
+    assert _prepare(mid, data_dir) == "ready"
+    assert client.get("/mockups").json()["mockups"][0]["thumb"] == "thumb.jpg"

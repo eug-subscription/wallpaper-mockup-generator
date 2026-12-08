@@ -5,15 +5,15 @@ Started with: rq worker-pool -n $WORKERS default prepare   (sync every 15 min: r
 
 import logging
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from api.db import session
 from api.drive import DriveReader, load_service_account
-from api.library import get_setting, prepare_one, reap_stale, sync_listing
+from api.library import get_setting, make_thumbnail, prepare_one, reap_stale, sync_listing
 from api.models import Mockup
-from api.queue import enqueue_prepare, job_status, prepare_job_id
+from api.queue import enqueue_prepare, enqueue_thumbnails, job_status, prepare_job_id
 from api.settings import get_settings
-from api.storage import cache_dir
+from api.storage import cache_dir, mockup_dir, thumb_name
 from engine.ai import make_provider
 from engine.prep.segment import FalSam3
 
@@ -41,9 +41,31 @@ def sync_drive() -> dict:
         result = sync_listing(db, files, bool(get_setting(db, "auto_prepare")))
     queued = enqueue_prepare(result.to_prepare)
     mark_preparing(queued)
-    counts = result.counts() | {"queued": len(queued), "reaped": reaped}
+    with session() as db:
+        ids = db.scalars(select(Mockup.id).where(Mockup.in_drive))
+        missing = [i for i in ids if thumb_name(mockup_dir(s.data_dir, i)) is None]
+    if missing:
+        enqueue_thumbnails()
+    counts = result.counts() | {"queued": len(queued), "reaped": reaped, "thumbnails_missing": len(missing)}
     log.info("drive sync: %s", counts)
     return counts
+
+
+def thumbnails() -> int:
+    """Grid thumbnails of the Drive photos not prepared yet (a free Drive download each)."""
+    s = get_settings()
+    drive = DriveReader(load_service_account(s))
+    with session() as db:
+        ids = list(db.scalars(select(Mockup.id).where(Mockup.in_drive).order_by(Mockup.name)))
+    made = 0
+    for mid in ids:
+        if thumb_name(mockup_dir(s.data_dir, mid)) is None:
+            try:
+                made += make_thumbnail(mid, drive=drive, data_dir=s.data_dir)
+            except Exception:  # noqa: BLE001 - one unreadable file mustn't stop the rest
+                log.exception("thumbnail failed for mockup %s", mid)
+    log.info("thumbnails: %d made", made)
+    return made
 
 
 def prepare(mockup_id: int) -> str:

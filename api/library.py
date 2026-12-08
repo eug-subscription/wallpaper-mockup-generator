@@ -140,8 +140,11 @@ def fetch_original(drive, directory: Path, file_id: str, md5: str, name: str) ->
     if md5 and hashlib.md5(data).hexdigest() != md5:
         raise ValueError("the downloaded file doesn't match Drive's checksum")
     for old in directory.glob("original.*"):
-        old.unlink()
-    path.write_bytes(data)
+        if old != path:
+            old.unlink()
+    tmp = path.with_name(f".{path.name}.{os.getpid()}")  # the thumbnail job and a preparation may fetch it at once
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
     return path
 
 
@@ -167,11 +170,33 @@ def _write_outputs(directory: Path, original: np.ndarray, p) -> None:
     else:  # not a room, or no wall: only the photo to show
         _jpg(tmp / "thumb.jpg", original, THUMB_SIDE, 82)
     for stale in ("plate.png", "template.npz", "meta.json", *PREVIEWS):
-        if not (tmp / stale).exists():
+        if stale != "thumb_original.jpg" and not (tmp / stale).exists():
             (directory / stale).unlink(missing_ok=True)
     for f in tmp.iterdir():
         os.replace(f, directory / f.name)
     tmp.rmdir()
+
+
+def make_thumbnail(mockup_id: int, *, drive, data_dir: Path) -> bool:
+    """The Drive photo as a grid thumbnail and a preview, before any preparation (free: a Drive download).
+    The original is kept, so preparing it later needn't download it again."""
+    with session() as db:
+        m = db.get(Mockup, mockup_id)
+        if m is None or not m.in_drive:
+            return False
+        file_id, md5, name = m.drive_file_id, m.drive_md5, m.name
+    directory = mockup_dir(data_dir, mockup_id)
+    if (directory / "thumb_original.jpg").is_file():
+        return False
+    original = decode(fetch_original(drive, directory, file_id, md5, name).read_bytes())
+    if not (directory / "preview_original.jpg").is_file():
+        _jpg(directory / "preview_original.jpg", original, PREVIEW_SIDE)
+    _jpg(directory / "thumb_original.jpg", original, THUMB_SIDE, 82)
+    with session() as db:
+        m = db.get(Mockup, mockup_id)
+        if m.width is None:
+            m.width, m.height = original.shape[1], original.shape[0]
+    return True
 
 
 def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path) -> str:

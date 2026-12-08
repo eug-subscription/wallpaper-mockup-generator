@@ -21,7 +21,7 @@ from api import queue
 from api.db import session
 from api.models import DEFAULT_SETTINGS, Mockup, Setting, now
 from api.settings import get_settings
-from api.storage import PREVIEWS
+from api.storage import PREVIEWS, mockup_dir, thumb_name
 from engine.prep.fix import validate
 
 app = FastAPI(title="Mockup Generator API")
@@ -77,7 +77,7 @@ def summary(m: Mockup) -> dict[str, Any]:
         "error": m.error,
         "template_version": m.template_version,
         "prepared_at": m.prepared_at.isoformat() if m.prepared_at else None,
-        "has_thumb": m.thumb_path is not None,
+        "thumb": thumb_name(mockup_dir(get_settings().data_dir, m.id)),
     }
 
 
@@ -108,7 +108,7 @@ def list_mockups(db: Db, state: str | None = None) -> dict:
 def get_mockup(mockup_id: int, db: Db) -> dict:
     m = _mockup(db, mockup_id)
     size, corners = _plate_corners(m)
-    folder = get_settings().data_dir / (m.template_dir or "-")
+    folder = mockup_dir(get_settings().data_dir, m.id)
     metrics = m.metrics_json or {}
     return summary(m) | {
         "drive_file_id": m.drive_file_id,
@@ -126,17 +126,17 @@ def get_mockup(mockup_id: int, db: Db) -> dict:
         "plate_size": size,
         "corners": corners,
         "ceiling_in": (m.fix_json or {}).get("ceiling_in") or metrics.get("ceiling_in"),
-        "files": [f for f in PREVIEWS if m.template_dir and (folder / f).is_file()],
+        "files": [f for f in PREVIEWS if (folder / f).is_file()],
         "job": queue.job_status(queue.prepare_job_id(m.id)) if m.state == "preparing" else None,
     }
 
 
 @router.get("/mockups/{mockup_id}/files/{name}")
 def mockup_file(mockup_id: int, name: str, db: Db) -> FileResponse:
-    m = _mockup(db, mockup_id)
-    if name not in PREVIEWS or not m.template_dir:
+    _mockup(db, mockup_id)
+    if name not in PREVIEWS:
         raise HTTPException(404, "no such file")
-    path = get_settings().data_dir / m.template_dir / name
+    path = mockup_dir(get_settings().data_dir, mockup_id) / name
     if not path.is_file():
         raise HTTPException(404, "no such file")
     return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
