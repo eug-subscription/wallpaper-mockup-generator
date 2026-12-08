@@ -55,7 +55,7 @@ class Mockup(Base):
     name: Mapped[str] = mapped_column(String(500))
     width: Mapped[int | None]
     height: Mapped[int | None]
-    in_drive: Mapped[bool] = mapped_column(default=True)  # false once gone from the folder; nothing is deleted
+    in_drive: Mapped[bool] = mapped_column(default=True)  # rows gone from the folder are deleted (since 8 Dec 2026)
     state: Mapped[str] = mapped_column(String(16), default="new", index=True)  # MOCKUP_STATES
     confidence: Mapped[float | None]
     issues_json: Mapped[list[str]] = mapped_column(default=list)

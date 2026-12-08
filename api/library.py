@@ -48,14 +48,18 @@ class SyncResult:
     removed: int = 0
     restored: int = 0
     to_prepare: list[int] = field(default_factory=list)
+    removed_ids: list[int] = field(default_factory=list)  # their files go too (worker.jobs.sync_drive)
 
     def counts(self) -> dict:
-        return {k: v for k, v in self.__dict__.items() if k != "to_prepare"} | {"to_prepare": len(self.to_prepare)}
+        lists = ("to_prepare", "removed_ids")
+        return {k: v for k, v in self.__dict__.items() if k not in lists} | {"to_prepare": len(self.to_prepare)}
 
 
 def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResult:
     """Bring the mockups table in line with a Drive listing (DriveReader.list_files). Returns what to prepare:
-    new files when auto_prepare is on; changed files and templates of an older version when they'd been prepared."""
+    new files when auto_prepare is on; changed files and templates of an older version when they'd been prepared.
+    Mockups whose photo is gone from Drive are deleted (owner, 8 Dec 2026), except while one is preparing (next
+    sync), and never on an empty listing (the folder unshared by mistake)."""
     r = SyncResult()
     images = [f for f in files if f.get("mimeType", "").startswith("image/")]
     r.listed = len(images)
@@ -98,10 +102,12 @@ def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResu
             if was_prepared:
                 db.flush()
                 r.to_prepare.append(m.id)
-    for m in known.values():
-        if m.drive_file_id not in seen and m.in_drive:
-            m.in_drive = False
-            r.removed += 1
+    if images:
+        for m in known.values():
+            if m.drive_file_id not in seen and m.state != "preparing":
+                r.removed_ids.append(m.id)
+                db.delete(m)
+        r.removed = len(r.removed_ids)
     db.flush()
     if auto_prepare:
         r.to_prepare += list(db.scalars(select(Mockup.id).where(Mockup.state == "new", Mockup.in_drive)))

@@ -96,12 +96,21 @@ def test_sync_records_new_changed_removed(env):
     with dbmod.session() as s:
         a = s.query(Mockup).filter_by(drive_file_id="a").one()
         assert (a.state, a.approved_at, a.fix_json) == ("new", None, None)
-        assert not s.query(Mockup).filter_by(drive_file_id="b").one().in_drive
+        assert s.query(Mockup).filter_by(drive_file_id="b").one_or_none() is None  # gone from Drive: deleted
         c = s.query(Mockup).filter_by(drive_file_id="c").one()
         assert sorted(r.to_prepare) == sorted([a.id, c.id])  # a was prepared before; c by auto_prepare
-    with dbmod.session() as s:  # b comes back
+    assert len(r.removed_ids) == 1
+    with dbmod.session() as s:  # b comes back: a new mockup
         r = sync_listing(s, listing(("a", "A2.png", "9"), ("b", "B.png", "2"), ("c", "C.png", "3")), False)
-    assert r.restored == 1
+    assert (r.new, r.removed) == (1, 0)
+    with dbmod.session() as s:  # an empty listing (the folder unshared by mistake) deletes nothing
+        r = sync_listing(s, [], False)
+        assert r.removed == 0 and s.query(Mockup).count() == 3
+    with dbmod.session() as s:  # a mockup still preparing waits for the next sync
+        s.query(Mockup).filter_by(drive_file_id="c").one().state = "preparing"
+    with dbmod.session() as s:
+        r = sync_listing(s, listing(("a", "A2.png", "9")), False)
+    assert r.removed == 1  # b; c is preparing
 
 
 def test_sync_reprepares_older_templates(env):

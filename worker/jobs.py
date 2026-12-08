@@ -4,6 +4,7 @@ Started with: rq worker-pool -n $WORKERS default prepare   (sync every 15 min: r
 """
 
 import logging
+import shutil
 
 from sqlalchemy import select, update
 
@@ -32,13 +33,16 @@ def mark_preparing(mockup_ids: list[int]) -> None:
 
 
 def sync_drive() -> dict:
-    """List "Mockups for Banana", record new, changed and removed files, and queue what needs preparing."""
+    """List "Mockups for Banana", record new and changed files, delete mockups gone from it, and queue what needs
+    preparing."""
     s = get_settings()
     drive = DriveReader(load_service_account(s))
     files = drive.list_files(s.mockups_folder_id)
     with session() as db:
         reaped = reap_stale(db, lambda mid: job_status(prepare_job_id(mid)))
         result = sync_listing(db, files, bool(get_setting(db, "auto_prepare")))
+    for mid in result.removed_ids:  # gone from Drive: the mockup's files go too (owner, 8 Dec 2026)
+        shutil.rmtree(mockup_dir(s.data_dir, mid), ignore_errors=True)
     queued = enqueue_prepare(result.to_prepare)
     mark_preparing(queued)
     with session() as db:
