@@ -101,6 +101,9 @@ Checked on the Phase 1 test set after every change: 26 Ready, 1 Needs a fix, 3 E
 
 **Round 2:** 14 Ready, 2 Needs a fix (9, 194), 4 Excluded (124, 158, 243, 348). New AI calls about $0.40.
 
+## Round 2 of your review (8 Dec 2026)
+**17 of 19 good** (124, not a room, unmarked). Bad: **9** ("still same problem": old wall between the sconce's branches) and **158** ("completely mess"); both to be excluded. Good with a note: **141** ("a bit of original wall between the table and the bed"). Marked good though held back by checks: **243**, **348** (to accept in a fix) and **194** (to confirm its ceiling height, 120 in). Still to do: those fixes, 141's note, and the same on the server; then you approve.
+
 ## Risks
 - **Only 50% of new mockups came out Ready.** Clean-plate failures are the biggest cause (4 of the 20). Your review will show whether the plate check is too strict.
 - **After a brush fix, the edge checks are cleared**, so they won't flag anything you missed. Check the checkerboard before approving.
