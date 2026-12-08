@@ -82,6 +82,25 @@ Your "Wall colour only" brush on mockup 9's sconce, on the server, left haloes r
 - **Review sheet:** `make review-library` (with `make dev` running) serves the Phase 1 page for the 20 on http://127.0.0.1:8766/contact-sheet.html. It reads the local app, whose 20 match the server's. Marks go to `scripts/out/library/marks.json`.
 - **Your brush fix on mockup 9** stays stored on the server and is replayed on every preparation. I'll reset it when the next round goes to the server.
 
+## Round 1 of your review (8 Dec 2026)
+**13 of 20 good, 7 bad; three of the bad were Ready.** What I changed (HANDOVER §2.2, template version 6):
+
+| Mockup | Your note | Cause | Now |
+|---|---|---|---|
+| 348 | "All squeezed" | The image model returned a reframed 16:9 photo, squeezed back to fit | Reframed replies are thrown away and asked again. Room looks right; still flagged (one spot on the plate check, a second wall listed) |
+| 71 | Halo round the bear, "smoke" | The key came back as a thin haze; the fur edge was blurred | Haze filled; fuzzy edges read from colour. Ready |
+| 141 | Cover the whole wall, keep the flowers, mirror and frame | The vision model chose the decal area only | Your words as the surfaces in a fix. Ready |
+| 194 | Only the front wall | Wall detection ran on a squeezed plate; the key painted the side wall | Fixed shape check plus your words. Needs a fix only for its scale estimate |
+| 253 | Old wall in the sun patch | The key left the sunlit wall unpainted | My brush fix. Ready |
+| 9 | Old wall between the sconce's branches | Fine silver branches and their shadow can't be told from the wall by colour (three settings tried) | Please exclude |
+| 243 | Edges | The key failed; the plate blurred inside the frames | Waiting for your answer on the frames |
+
+Good, but held back by checks: **35, 175** (the strips between panels counted as old wall; fixed: Ready); **53** (the vision model took the painted wardrobe doors for the wallpaper; your words: Ready); **332** (the plate check tripped on the glass top's reflection of the old mural; accepted in a fix: Ready); **158** (a new plate is the right shape but leaves bits of the old mural: still Excluded); **124** (rightly excluded).
+
+Checked on the Phase 1 test set after every change: 26 Ready, 1 Needs a fix, 3 Excluded, as in round 4; no render fails QA. A first version of the haze fill let b-EM321 slip to Ready; fixed before going on.
+
+**Round 2:** 14 Ready, 2 Needs a fix (9, 194), 4 Excluded (124, 158, 243, 348). New AI calls about $0.40.
+
 ## Risks
 - **Only 50% of new mockups came out Ready.** Clean-plate failures are the biggest cause (4 of the 20). Your review will show whether the plate check is too strict.
 - **After a brush fix, the edge checks are cleared**, so they won't flag anything you missed. Check the checkerboard before approving.
@@ -90,6 +109,8 @@ Your "Wall colour only" brush on mockup 9's sconce, on the server, left haloes r
 - **Renders take about 2 GB each at 4K.** On 8 GB that's 2 to 3 at a time in Phase 4, so 10 renders take about 10 to 15 s. That's fine, but it rules out more parallelism without a leaner render.
 - **kie.ai queues** made fresh preparations take 3 to 14 minutes each. Preparing the 336 in Phase 5 will take about a day, 2 at a time.
 - **`edge_sliver`'s threshold** still rests on one bad room.
+- **Sunlit walls:** the key model often leaves a sun patch unpainted (253). It's flagged, and fixed by hand for now; the 336 will have more.
+- **A record can outlive its plate:** when a reframed plate is now rejected, the stored key made on it can still be replayed if the two plates look alike at thumbnail size (107: checked by eye, edges clean).
 - **Two Claude sessions share this working tree.** The other one did the Elestio setup and the deploy fix; each keeps to its own area, and HANDOVER is re-read before every edit.
 
 ## Phase 3 plan: Choosing the 10 (1–2 days, HANDOVER §6, §10)
