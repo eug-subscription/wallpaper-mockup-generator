@@ -1,0 +1,93 @@
+# Phase 2 report: The mockup library
+
+**8 Dec 2026. Result: built and live; your review of the 20 mockups closes it.**
+- **The library app runs on Elestio** behind a password: https://mockup-generator-u48865.vm.elestio.app
+- **20 mockups are prepared on the server:** 10 Ready, 5 Needs a fix, 5 Excluded.
+- **Scope (your decision, 8 Dec 2026):** we prepare and use only these 20 until everything else is done. The other 336 are a Phase 5 step (HANDOVER §2.2, §10).
+- **Done when** each of the 20 is Ready and approved, or Excluded. That's your review below.
+
+## Numbers
+
+| What | Result |
+|---|---|
+| The 20 (spread across the library, none from the test set) | 10 Ready, 5 Needs a fix, 5 Excluded. Local and server results are identical |
+| Ready share on new mockups | 50%, against 26 of 30 (87%) on the Phase 1 test set. The extra flags are explained below |
+| Preparation time | Fresh: 3 to 14 minutes per mockup (about 6 on average); kie.ai's queue is most of it. Replayed from the record (a fix, a re-run): about 30 s |
+| Memory | A 4K preparation peaks at about 2.0 to 2.3 GB, and one 4K render plus QA at 1.9 to 2.0 GB (about 3 s). The server is 4 CPU / 8 GB, running 2 jobs at a time |
+| Disk | About 71 MB per prepared mockup (photo, plate, template, previews, record). All 356 would take about 25 GB; 59 GB is free |
+| Spent on AI calls | About $3.50: $3.30 for the 20, and about $0.20 on the server before I stopped it (Risks) |
+| Tests, lint | 90 tests pass (14 new for the library, fixes and record); ruff and ESLint clean |
+
+**The 5 needing a fix:**
+
+| Mockup | Why | What to do |
+|---|---|---|
+| 253 (bathroom) | The AI mask left a sunlit patch of wall unpapered (`edge_leak`) | Brush wall in over the patch. Tested: it goes to Ready |
+| 35 (bedroom), 175 (kitchen panels) | Old wall showing at an edge (`edge_leak`) | Look at the checkerboard, then brush wall in where it shows |
+| 9 (living room, panel) | Paper looks right; ceiling and floor are out of frame, so the scale is an estimate | Drag the four corners to ceiling and floor, and set the ceiling height |
+| 348 (window wall) | The clean plate changed the tall artwork beside the window (`plate_changed_room`) | The fixer can't repair a changed room: exclude it |
+
+**The 5 excluded:**
+- **124:** a product shot of a roll, not a room.
+- **243:** the plate blurred the pictures inside the frames.
+- **158:** paper got onto a painted ceiling, and the plate changed the room.
+- **332:** the plate changed a small area of the room.
+- **53:** the AI wall mask failed its check twice, and a surface is missing.
+
+Three of the five, plus 348, are clean-plate failures. If any of those look fine to you, tell me, and I'll look at loosening that check, as we discussed for m12 in Phase 1.
+
+## How to see it
+- **Live:** https://mockup-generator-u48865.vm.elestio.app. Any user name, with the `WEB_PASSWORD` from the pipeline. **To review** lists the Ready mockups waiting for approval and the ones needing a fix; **Not prepared** shows all 356 Drive photos as thumbnails.
+- **Locally:** `make dev` → http://localhost:3000 (the same 20, plus m01 from the test run).
+- **Approving and fixing** (HANDOVER §5.4):
+  - **Approve** a good Ready mockup. Only Ready, approved mockups are ever used.
+  - **Open fixer** on a bad one:
+    - brush wall in or out;
+    - drag the four corners to the wall's ceiling and floor;
+    - set the ceiling height.
+
+    Then **Save and re-prepare**. It takes about 30 s, costs nothing, and you approve the new checkerboard.
+  - **Exclude**, with a reason, for anything not worth fixing. I read the reasons.
+
+## What was built
+- **Database:** SQLAlchemy 2 and Alembic, with users, settings and mockups (HANDOVER §4.4). Migrations run when the API starts.
+- **Drive sync job:** runs every 15 minutes on RQ's own scheduler. It records new, changed and removed files, queues what needs preparing (new files only when `auto_prepare` is on), and makes a thumbnail of every Drive photo.
+- **Preparation jobs:**
+  - each writes the template and previews to `/data/mockups/<id>/`;
+  - a job that dies (out of memory, a restart) is marked Failed;
+  - a separate `prepare` queue keeps the library from holding up renders.
+- **The fixer** (RENDER_ENGINE §3.8): corners, brush in and out, ceiling height. A fix is stored and replayed whenever the mockup is prepared, and it clears the issues it resolves, so a fixed mockup can become Ready; you still approve it.
+- **Each mockup keeps a record of its model answers**, so a fix or a re-run repeats no model call and changes only what it should. That's also how the 20 moved from your Mac to the server identically.
+- **Library page** (HeroUI): tabs by state, approve, exclude, prepare (one, or the next N), sync now, and the auto-prepare switch. There's a detail page with checkerboard, plate and original views, issues in plain English, and facts in inches and cm.
+- **Deploy:** the Docker Compose pipeline, `./data` on the VM, the managed Postgres, and the web app behind HTTP basic auth (`WEB_PASSWORD`) until Google sign-in (Phase 4). The API accepts only the web app's server.
+- **Decisions recorded** in HANDOVER §2.2: only 20 mockups until Phase 5; the admin's gate in practice; basic auth until sign-in; jobs and queues; render memory; the per-mockup record.
+
+## Deploy notes
+- **The first deploy failed:** the start-up script kept `HOME=/root`, which broke SSL connections to Postgres. Fixed by the other session in a38df05.
+- **The server is now 4 CPU / 8 GB with `WORKERS=2`** (the other session, with you).
+- **The fal.ai key now allows the server's IP.** It was blocked at first.
+
+## What I need from you
+1. **Review the 20** on the live site: approve, fix or exclude each one. When every one is approved or excluded, Phase 2 is done.
+2. **Go-ahead for Phase 3**, after the review.
+3. **Two questions Phase 3 needs answered (HANDOVER §14):**
+   - **Item 9:** is "with a person or pet" one slot, or two?
+   - **Item 10:** do you accept that décor recolouring isn't in v1?
+
+## Risks
+- **Only 50% of new mockups came out Ready.** Clean-plate failures are the biggest cause (4 of the 20). Your review will show whether the plate check is too strict.
+- **After a brush fix, the edge checks are cleared**, so they won't flag anything you missed. Check the checkerboard before approving.
+- **Shared caches don't carry across machines:** resizes differ slightly between the Mac and the server. The per-mockup record solves this for every prepared mockup. The 2.4 GB cache I copied to the server is no use there and can be deleted. The 25 test-set mockups would cost about $4 on the server, unless I prepare them on the Mac first and copy their records.
+- **The Phase 3 selection test has only about 15 mockups to choose from**, so some slots (a pet, a kids' room) may have no good match. The test is repeated on the full library in Phase 5.
+- **Renders take about 2 GB each at 4K.** On 8 GB that's 2 to 3 at a time in Phase 4, so 10 renders take about 10 to 15 s. That's fine, but it rules out more parallelism without a leaner render.
+- **kie.ai queues** made fresh preparations take 3 to 14 minutes each. Preparing the 336 in Phase 5 will take about a day, 2 at a time.
+- **`edge_sliver`'s threshold** still rests on one bad room.
+- **Two Claude sessions share this working tree.** The other one did the Elestio setup and the deploy fix; each keeps to its own area, and HANDOVER is re-read before every edit.
+
+## Phase 3 plan: Choosing the 10 (1–2 days, HANDOVER §6, §10)
+1. **Mockup descriptors** (cached) for the 20, and a design analysis on upload: kind, style, colours and themes, with the design downscaled to 1024 px for the vision model only.
+2. **Slot filling in listing order** (§6.3): wide room, detail, with a person or pet, candid shot, and rooms that suit the design. Scoring (§6.4): fit, diversity penalties, and a reason for each pick.
+3. **Library-gaps report:** slots or themes the 20 can't fill well.
+4. **A small test harness:** 5 designs, each with its 10 picks and reasons on one page, for you to judge.
+
+**Done when** you keep at least 8 of 10 picks without swapping. On only the 20 mockups, that's a weaker test, repeated in Phase 5.

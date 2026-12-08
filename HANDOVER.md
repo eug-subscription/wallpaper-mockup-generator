@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 started 8 Dec 2026** (owner's go-ahead): database, Drive sync, library page and fixer built and running locally; only 20 mockups are prepared and used until everything else is done; the other 336 in Phase 5 (§2.2). |
+| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](docs/reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded); only these 20 are used until Phase 5 (§2.2). Waiting for the owner's review of the 20, then the go-ahead for Phase 3. |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
