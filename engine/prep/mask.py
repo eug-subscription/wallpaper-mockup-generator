@@ -8,7 +8,8 @@ steps fix that:
    (snap_objects).
 2. Band matting. Within BAND of the rest of the outline, each pixel is compared with the local wall colour and the
    local colour of whatever is on the other side, and the nearer one wins, softly. Where the two are too alike to
-   tell apart (white trim on a cream wall), the straightened outline decides, or else SAM's, smoothed.
+   tell apart (white trim on a cream wall), the straightened outline decides, or else SAM's, smoothed. Next to a
+   curtain SAM's outline always decides: SAM's curtain mask is tight, and a curtain's shaded folds match the wall.
 3. Foliage. SAM masks a plant as one blob, so wall seen between the leaves, and in the gap between SAM's wall and
    plant outlines, is recovered by colour (foliage_zone), within the wallpaper area.
 """
@@ -233,11 +234,13 @@ def wall_alpha(
     override: np.ndarray | None = None,
     foliage: np.ndarray | None = None,
     edge: np.ndarray | None = None,
+    curtains: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Soft wall matte from SAM's (snapped) wall mask.
 
     `core`: the wall mask at plate size, objects and protected areas already removed. `override`: line alpha from
     snap_edges. `foliage`: from foliage_zone. `edge`: alpha along straightened object sides, from snap_objects.
+    `curtains`: SAM's curtain masks, whose outline decides next to them.
     Returns (alpha H×W float32, sure H×W bool, B H×W×3 float32): alpha 1 on wall; sure, the pixels that are wall
     for certain; B, the local wall colour (BGR 0-255) wherever alpha > 0.
     """
@@ -266,8 +269,10 @@ def wall_alpha(
     lo, hi = CONTRAST
     w = np.clip((np.linalg.norm(b_ - f_, axis=-1) - lo) / (hi - lo), 0, 1)
     w *= np.clip(wF[band] / 0.05, 0, 1) * np.clip(wB[band] / 0.05, 0, 1)
+    if curtains is not None:
+        w[cv2.dilate(curtains.astype(np.uint8), _disk(2 * r)).astype(bool)[band]] = 0
     # where colour can't tell, a straightened side decides, crisply; else SAM's outline, smoothed
-    fallback = cv2.GaussianBlur(core.astype(np.float32), (0, 0), max(1.0, r / 3))[band]
+    fallback = cv2.GaussianBlur(core.astype(np.float32), (0, 0), max(1.0, r / 8))[band]
     if edge is not None:
         e = edge[band]
         fallback = np.where(np.isnan(e), fallback, e)

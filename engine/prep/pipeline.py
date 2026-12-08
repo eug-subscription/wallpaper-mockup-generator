@@ -269,7 +269,7 @@ def prepare_mockup(
         cv2.fillConvexPoly(inside, np.round(quad).astype(np.int32), 1)
         plants = upsample(_union(seg[FOLIAGE], PROTECT_MIN_SCORE, shape), (pw, ph))
         foliage = foliage_zone(plants, core, inside.astype(bool) & ~protect_p)
-    alpha, inner, B = wall_alpha(plate, core, override, foliage, edge)
+    alpha, inner, B = wall_alpha(plate, core, override, foliage, edge, curtains)
 
     confidence, state = score(issues)
     issues = sorted(set(issues))
