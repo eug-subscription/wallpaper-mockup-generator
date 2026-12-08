@@ -87,7 +87,7 @@ Implemented in `engine/prep/geometry.py`. Assumes verticals stay vertical (no ca
 - `S` = the luminance of `lin(B) / mean_wall_colour_linear`, the same in every channel: the light changes only brightness, not colour (owner, 8 Dec 2026; with the light's colour cast kept, m13's grey mural turned blue). Normalised so the 98th percentile on the wall is 1.0, unless that leaves the wall's median below 0.7 (a bright sun patch on a dark wall): then the median is 0.7 and brightness above 1.0 rolls off smoothly towards 1.2. Evenly lit walls are unchanged.
 
 ### 3.7 Confidence and issues
-Start at 1 and subtract per issue *(start values, `engine/prep/pipeline.py`)*: `two_walls`, `plate_changed_room`, `key_failed` and `surfaces_missing` 0.35, `scale_unknown` and `edge_leak` 0.3, `small_wall` (under 12% of the image) 0.2, `weak_wall_mask` (score under 0.5) and `scale_uncertain` 0.15, `ceiling_not_visible`, `floor_not_visible`, `low_line_support` (under 30%) and `plate_failed` 0.1, `ceiling_estimated` 0.05. `framed_area` is recorded but costs nothing (since round 3: the key matte handles frames, and all three framed rooms it held back were good). Blocking issues (needs a fix whatever the score): `plate_changed_room`, `scale_unknown`, `geometry_implausible`, `key_failed`, `edge_leak`, `surfaces_missing`. `not_a_room` and `no_wall` exclude.
+Start at 1 and subtract per issue *(start values, `engine/prep/pipeline.py`)*: `two_walls`, `plate_changed_room`, `key_failed` and `surfaces_missing` 0.35, `scale_unknown`, `edge_leak` and `edge_sliver` 0.3, `small_wall` (under 12% of the image) 0.2, `weak_wall_mask` (score under 0.5) and `scale_uncertain` 0.15, `ceiling_not_visible`, `floor_not_visible`, `low_line_support` (under 30%) and `plate_failed` 0.1, `ceiling_estimated` 0.05. `framed_area` is recorded but costs nothing (since round 3: the key matte handles frames, and all three framed rooms it held back were good). Blocking issues (needs a fix whatever the score): `plate_changed_room`, `scale_unknown`, `geometry_implausible`, `key_failed`, `edge_leak`, `edge_sliver`, `surfaces_missing`. `not_a_room` and `no_wall` exclude.
 
 States: ≥ 0.8 and no blocking issue → proposed **Ready** (the admin still clicks approve); 0.5–0.8 → **Needs a fix**; < 0.5 or unsupported geometry → **Excluded**.
 
@@ -118,6 +118,8 @@ Implemented in `engine/qa.py`, at 1600 px.
 - **Clipping:** under 2% of wall pixels blown out or crushed where the design itself isn't *(start value)*. Pixels in a sun patch (light map above 1.0, §3.6) don't count: there the paper may blow out, as it would in a photo.
 
 **Edge leak** (at preparation, `mask.edge_leak`; blocking issue `edge_leak`): old wall that would still show. Unpapered pixels (alpha < 0.1) inside what SAM is sure is wall (its masks of the walls being papered, shrunk by 0.5% of the long side, away from ceiling, floor, protected objects, plants and wainscoting), within 6 ΔE of the local wall colour, in patches that touch the paper (within 1%), at least 0.01% of the image and at most 3% (bigger is a whole wall left plain on purpose). Over 0.05% of the image: needs a fix *(start values)*.
+**Edge sliver** (at preparation, `mask.edge_sliver`; blocking issue `edge_sliver` since round 4): a thin line along the paper's edge that doesn't belong to the wall next to it, such as a strip of the next wall papered at the frame's edge, or old wall left between the paper and an object. Measured as the share of the paper's edge with wall-coloured pixels just outside it (4 px at 4K) and something that isn't wall just beyond (10 px). Over 0.15 needs a fix: the one bad room in round 4 scored 0.21 (b-EM321, a strip of the next wall), every good room 0.094 or less *(calibrated on one bad room; recheck as the library grows)*.
+
 **Surfaces** (at preparation; blocking issue `surfaces_missing`): every surface the surfaces call listed has paper. Papered surfaces are counted as runs of image columns with paper in them (a column counts when 2% of its height is paper; a run is at least 1% of the width: panels side by side), or as wall planes, whichever is more; fewer than the surfaces listed, or fewer planes than walls listed, needs a fix (round 3: m16's third panel, m17's second wall).
 
 A failure sets `qa_failed` with the reason; the UI shows it in review rather than as a finished image.
@@ -176,7 +178,15 @@ Third review (owner, 8 Dec 2026): 21 of 29 good; 6 of the 8 bad rooms passed QA.
 | Three good framed rooms held back as Needs a fix (m08, m21, m22) | `framed_area` costs no confidence (§3.7) |
 | A good room excluded for `plate_changed_room` (m12) | Not a false alarm: the clean plate invented a chair rail and wainscot panelling under the paper, on both walls. The check stays as it is |
 
+Fourth review (owner, 8 Dec 2026): 27 of 29 good (93%). Both bad rooms flagged once `edge_sliver` became blocking:
+
+| Problem | Fix |
+|---|---|
+| A strip of wallpaper on the next wall at the frame's edge, marked Ready (b-EM321) | `edge_sliver` blocking over 0.15 (§5) |
+| Paper edges blurred where wall and ceiling are almost the same colour (b-EM321) | Open. On a low-contrast edge the guided filter turns into a blur about 20 px wide; there the key's own edge should be kept. The opposite on out-of-focus objects (m12's headboard, m02's salt lamp): the edge is sharper than the photo. Changes every matte, so it needs its own review round |
+| Old wall round lamp holders, paper on pillow flowers (m20) | Still Excluded: the key failed its check twice and the colour matte isn't good enough |
+
 ## 8. Performance
 Demo: preparation about 2 s and render about 1.2 s for 1856 × 2464 on one CPU core (classical mask). Ten renders run in parallel on RQ workers. Keep templates memory-mapped or cached in the worker to avoid reloading per render.
 
-Phase 1, owner's Mac, 4K plates, with every model call cached: preparation 4–9 s per room (the matte is most of it; 2–4 s before the matte of §3.6), render 2–3 s per design. The 30-room test set prepares and renders in about 150 s, 3 rooms at a time. With fresh calls, the image task adds 35–60 s and SAM about 2 s a prompt, 4 at a time.
+Phase 1, owner's Mac, 4K plates, with every model call cached: preparation 17.5 s per room (median, 3 rooms at a time; the key matte and its checks are most of it), render 2 s per design (median). The 30-room test set prepares and renders in about 270 s, 3 rooms at a time. With fresh calls, the image task adds 35–60 s and SAM about 2 s a prompt, 4 at a time.

@@ -49,6 +49,7 @@ PLANE_MIN_IMAGE = 0.02  # ... and this share of the image
 PLANE_OVERLAP = 0.5  # walls overlapping this much across the image are one plane (side by side only, in v1)
 SAM_ERROR = 0.005  # SAM's outline is this far off at most (share of the long side): its wall, shrunk by it, is sure
 LEAK_MAX = 0.0005  # old wall showing at the paper's edge over this share of the image: edge_leak (needs a fix)
+SLIVER_MAX = 0.15  # edge_sliver over this needs a fix (round 4: the one bad room 0.21, every good room 0.094 or less)
 RUN_MIN_COL = 0.02  # surface_runs: a column has paper when this share of its height is papered ...
 RUN_MIN_W = 0.01  # ... and a run of such columns is a surface when it's this share of the width
 
@@ -60,6 +61,7 @@ PENALTY = {
     "plate_changed_room": 0.35,
     "key_failed": 0.35,
     "edge_leak": 0.3,
+    "edge_sliver": 0.3,
     "two_walls": 0.35,
     "scale_unknown": 0.3,
     "small_wall": 0.2,
@@ -81,6 +83,7 @@ BLOCKING = {
     "scale_unknown",
     "key_failed",
     "edge_leak",
+    "edge_sliver",
     "surfaces_missing",
 }
 EXCLUDING = {"not_a_room", "no_wall"}
@@ -516,6 +519,8 @@ def prepare_mockup(
     metrics["edge_leak"] = round(leak, 5)
     if leak > LEAK_MAX:
         issues.append("edge_leak")
+    if metrics["edge_sliver"] > SLIVER_MAX:
+        issues.append("edge_sliver")
     # QA: every surface the surfaces call listed has paper (panels side by side, or walls, each a plane)
     papered = max(surface_runs(alpha > 0.5), len(planes))
     metrics["surfaces_papered"] = papered
