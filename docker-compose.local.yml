@@ -5,8 +5,15 @@ services:
   api:
     volumes:
       - ./secrets:/app/secrets:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   worker:
+    volumes:
+      - ./secrets:/app/secrets:ro
+
+  cron:
     volumes:
       - ./secrets:/app/secrets:ro
 

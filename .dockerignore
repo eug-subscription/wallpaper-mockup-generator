@@ -6,4 +6,5 @@
 !engine/
 !api/
 !worker/
+!docker-entrypoint.sh
 **/__pycache__

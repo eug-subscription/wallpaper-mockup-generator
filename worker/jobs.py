@@ -18,6 +18,11 @@ from engine.ai import make_provider
 from engine.prep.segment import FalSam3
 
 log = logging.getLogger(__name__)
+# our modules' INFO lines (paid requests, timings) into the container log; RQ keeps its own handler
+for name in ("api", "engine", "worker"):
+    logging.getLogger(name).setLevel(logging.INFO)
+if not logging.getLogger().handlers:
+    logging.basicConfig(format="%(asctime)s %(name)s %(message)s")
 
 
 def mark_preparing(mockup_ids: list[int]) -> None:

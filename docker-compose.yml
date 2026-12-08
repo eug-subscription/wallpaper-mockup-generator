@@ -1,5 +1,6 @@
 # Services that run both locally and on Elestio. Local-only extras are in docker-compose.local.yml.
 # Published ports bind to BIND_IP: 127.0.0.1 locally, 172.17.0.1 on Elestio (HANDOVER §4.2).
+# Files live in ./data next to this file (DATA_DIR=/data), so Elestio's backups include them.
 name: mockups
 
 x-python: &python
@@ -12,7 +13,7 @@ x-python: &python
     DATA_DIR: /data
     REDIS_URL: redis://redis:6379/0
   volumes:
-    - appdata:/data
+    - ./data:/data
   restart: unless-stopped
 
 services:
@@ -20,13 +21,18 @@ services:
     build: ./web
     environment:
       API_URL: http://api:8000
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+      # HTTP basic auth for the whole site until Google sign-in (Phase 4); empty means open (local only)
+      WEB_PASSWORD: ${WEB_PASSWORD:-}
+      # the first address is recorded as the acting admin on approvals and fixes until sign-in
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
     ports:
       - "${BIND_IP:-127.0.0.1}:3000:3000"
     depends_on:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -44,19 +50,29 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
+      start_period: 30s
 
   worker:
     <<: *python
-    command: ["sh", "-c", "exec rq worker --url \"$$REDIS_URL\" default"]
+    # WORKERS jobs at a time. Preparing a 4K mockup peaks at about 2.3 GB, so 1 on the 4 GB server (HANDOVER §2.2).
+    command: ["sh", "-c", "exec rq worker-pool --url \"$$REDIS_URL\" --num-workers \"$${WORKERS:-1}\" default prepare"]
     depends_on:
-      redis:
+      api:
         condition: service_healthy
     healthcheck:
-      # healthy once this container's worker is registered in Redis
+      # healthy once this container's workers are registered in Redis
       test: ["CMD", "python", "-c", "import os, socket, sys; from redis import Redis; from rq import Worker; ws = Worker.all(connection=Redis.from_url(os.environ['REDIS_URL'])); sys.exit(0 if any(w.hostname == socket.gethostname() for w in ws) else 1)"]
       interval: 10s
       timeout: 5s
       retries: 6
+
+  cron:
+    <<: *python
+    # Drive sync every 15 minutes (worker/cron.py)
+    command: ["sh", "-c", "exec rq cron --url \"$$REDIS_URL\" --path /app worker/cron.py"]
+    depends_on:
+      api:
+        condition: service_healthy
 
   redis:
     image: redis:8-alpine
@@ -66,6 +82,3 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
-
-volumes:
-  appdata:

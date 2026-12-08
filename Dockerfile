@@ -16,9 +16,11 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY engine engine
 COPY api api
 COPY worker worker
+COPY docker-entrypoint.sh /usr/local/bin/
 
+# The entrypoint starts as root only to hand /data to this user, then runs the command as it.
 RUN useradd --system --uid 10001 --home-dir /app app && mkdir -p /data && chown app /data
-USER app
+ENTRYPOINT ["docker-entrypoint.sh"]
 
 EXPOSE 8000
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "alembic -c api/alembic.ini upgrade head && exec uvicorn api.main:app --host 0.0.0.0 --port 8000"]
