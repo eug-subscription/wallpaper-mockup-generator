@@ -122,10 +122,10 @@ export function LibraryView({
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
           {shown.map((m) => (
             <Card key={m.id} className="gap-2 overflow-hidden p-0">
-              <Link href={`/library/${m.id}`} className="block aspect-[4/3] bg-surface-secondary">
+              <Link href={`/library/${m.id}`} className="relative block aspect-[4/3] overflow-hidden bg-surface-secondary">
                 {m.thumb ? (
                   // eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized
-                  <img src={fileUrl(m, m.thumb)} alt="" className="h-full w-full object-cover" loading="lazy" />
+                  <img src={fileUrl(m, m.thumb)} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
                 ) : (
                   <div className="flex h-full items-center justify-center text-xs text-muted">No picture yet</div>
                 )}
@@ -155,10 +155,10 @@ export function LibraryView({
 function MockupCard({ m, pending, onApprove }: { m: MockupSummary; pending: boolean; onApprove: () => void }) {
   return (
     <Card className="gap-3 overflow-hidden p-0">
-      <Link href={`/library/${m.id}`} className="block aspect-[4/3] bg-surface-secondary">
+      <Link href={`/library/${m.id}`} className="relative block aspect-[4/3] overflow-hidden bg-surface-secondary">
         {m.thumb ? (
           // eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized
-          <img src={fileUrl(m, m.thumb)} alt="" className="h-full w-full object-contain" loading="lazy" />
+          <img src={fileUrl(m, m.thumb)} alt="" className="absolute inset-0 h-full w-full object-contain" loading="lazy" />
         ) : (
           <div className="flex h-full items-center justify-center text-sm text-muted">
             {m.state === "preparing" ? <Spinner size="sm" /> : "No preview"}
