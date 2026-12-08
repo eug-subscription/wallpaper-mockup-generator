@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). Phase 1 in progress. Third review: 21 of 29 good (72%), 2 of 8 bad rooms flagged. Round 4, ready for the owner's review: the key is trusted between leaves and on panels SAM missed, wall lamps are protected from the key, corner shots paper both walls, and a `surfaces_missing` check (§2.2, 8 Dec 2026). Test set: 27 Ready, 0 Needs a fix, 3 Excluded (m12: its plate invented wainscoting; m20: key failed; m25: not a room); 0 renders fail QA. Round-3 marks in `scripts/out/testset/marks-round3.json`. |
+| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Waiting for the owner's go-ahead for Phase 2. Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. Marks in `scripts/out/testset/marks-round4.json`. |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -542,7 +542,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 | Elestio PostgreSQL, smallest plan | Monthly | ≈ $11–15 |
 | Selection (Gemini 3.8 Flash via kie.ai) + storage | Per product | about 1–2 cents |
 | Rendering | Per product | ≈ $0 (runs on the VM) |
-| SAM 3 via fal.ai (10 prompts at $0.005) + descriptor | Once per mockup | ≈ $0.05 |
+| SAM 3 via fal.ai (11 prompts at $0.005) + descriptor | Once per mockup | ≈ $0.06 |
 | Clean plate via kie.ai, 2K | Once per affected mockup | ≈ $0.03 (Nano Banana 2.1) or $0.06 (Nano Banana 2) |
 | Upscaling to 4K via kie.ai | Once per mockup that needs it (most of the library, §8) | ≈ $0.045 (Nano Banana 2.1) or $0.09 (Nano Banana 2) |
 | Key-colour wall mask via kie.ai, 4K (§2.2) | Once per mockup; a second call only when the first fails its check | ≈ $0.045 (Nano Banana 2.1) |
