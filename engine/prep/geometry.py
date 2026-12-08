@@ -40,8 +40,8 @@ class WallGeometry:
     metrics: dict = field(default_factory=dict)
 
 
-def fit_line(xs, ys, tol, iters=300, seed=0):
-    """RANSAC fit of y = kx + b. Returns (k, b, inlier mask) or None."""
+def fit_line(xs, ys, tol, iters=300, seed=0, max_slope=1.0):
+    """RANSAC fit of y = kx + b with |k| ≤ max_slope. Returns (k, b, inlier mask) or None."""
     if len(xs) < 2:
         return None
     rng = np.random.default_rng(seed)
@@ -51,7 +51,7 @@ def fit_line(xs, ys, tol, iters=300, seed=0):
         if xs[i] == xs[j]:
             continue
         k = (ys[j] - ys[i]) / (xs[j] - xs[i])
-        if abs(k) > 1.0:  # ceiling and floor lines are never steeper than 45°
+        if abs(k) > max_slope:  # ceiling and floor lines are never steeper than 45°
             continue
         inl = np.abs(ys - (k * xs + ys[i] - k * xs[i])) < tol
         if best is None or inl.sum() > best.sum():

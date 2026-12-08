@@ -1,28 +1,290 @@
-"""Soft wall mask and local wall colour (RENDER_ENGINE §3.6).
+"""Wall matte: SAM 3's coarse wall mask turned into a clean, soft alpha (RENDER_ENGINE §3.6).
 
-SAM 3 gives the hard wall mask. Its edge is refined in a narrow band with the demo's shadow-tolerant colour distance
-to the local wall colour B, so leaves, hair and fabric get clean soft edges.
+SAM's masks come from low-resolution logits, so at 4K their outline is off by up to about 16 px and wavy. Three
+steps fix that:
+1. Straight edges. Where the wall's top, bottom or side follows a straight line (ceiling, cornice, skirting, corner),
+   SAM's outline is replaced by that line, moved onto the image edge nearby and anti-aliased (snap_edges). Rigid
+   objects on the wall (windows, doors, frames, mirrors) get the same treatment for their own straight sides
+   (snap_objects).
+2. Band matting. Within BAND of the rest of the outline, each pixel is compared with the local wall colour and the
+   local colour of whatever is on the other side, and the nearer one wins, softly. Where the two are too alike to
+   tell apart (white trim on a cream wall), the straightened outline decides, or else SAM's, smoothed.
+3. Foliage. SAM masks a plant as one blob, so wall seen between the leaves, and in the gap between SAM's wall and
+   plant outlines, is recovered by colour (foliage_zone), within the wallpaper area.
 """
 
 import cv2
 import numpy as np
 
-from engine.color import lab_of, masked_blur, wall_dist
+from engine.color import lab_of, wall_dist
+from engine.prep.geometry import fit_line
+
+BAND = 0.004  # half-width of the uncertain band round SAM's outline, share of the long side (16 px at 4K)
+SNAP_REACH = 0.01  # SAM's outline within this distance of a fitted straight edge moves onto it (share of long side)
+OBJECT_REACH = 0.04  # the same for a rigid object's side, which is straight all along
+EDGE_TOL = 2.0  # px: image-edge points within this of a line support it
+BORDER_GAP = 0.003  # a wall that runs out of frame is filled out to the border across gaps this narrow (long side)
+SNAP_SUPPORT = 0.25  # share of an edge's columns that must lie on one line before it's treated as straight
+CONTRAST = (4.0, 12.0)  # Lab distance, wall vs object colour: below the first, SAM decides; above the second, colour
+FOLIAGE_DIST = (6.0, 12.0)  # wall-colour distance inside a plant: wall below the first value, leaf above the second
+FOLIAGE_SHADOW = 0.7  # leaves are much darker than the wall behind them, so darkness counts more inside a plant
+FOLIAGE_RING = 4  # the gap between SAM's wall and plant outlines is searched up to this many bands wide
 
 
 def _disk(r: int) -> np.ndarray:
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
 
 
-def soft_alpha(plate: np.ndarray, core: np.ndarray, protect: np.ndarray, scale: float):
-    """Returns (alpha H×W float32, inner H×W bool, B H×W×3 float32). `scale` is the plate's long side / 2048."""
-    f = plate.astype(np.float32)
-    r = max(2, round(2 * scale))
+def upsample(mask: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """Bool mask resized to (w, h), with a smooth outline instead of the resize's staircase."""
+    f = cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_LINEAR)
+    k = size[0] / mask.shape[1]
+    if k > 1:
+        f = cv2.GaussianBlur(f, (0, 0), 0.5 * k)
+    return f > 0.5
+
+
+def blur(img: np.ndarray, mask: np.ndarray, sigma: float) -> tuple[np.ndarray, np.ndarray]:
+    """Normalised blur: (mean of img over mask near each pixel, weight 0-1). Runs at reduced size for wide sigmas."""
+    H, W = mask.shape
+    f = max(1, int(sigma // 4))
+    m = mask.astype(np.float32)
+    if f > 1:
+        small = (max(1, W // f), max(1, H // f))
+        img = cv2.resize(img, small, interpolation=cv2.INTER_AREA)
+        m = cv2.resize(m, small, interpolation=cv2.INTER_AREA)
+    num = cv2.GaussianBlur(img * m[..., None], (0, 0), sigma / f)
+    den = cv2.GaussianBlur(m, (0, 0), sigma / f)
+    mean = num / np.maximum(den, 1e-6)[..., None]
+    if f > 1:
+        mean = cv2.resize(mean, (W, H), interpolation=cv2.INTER_LINEAR)
+        den = cv2.resize(den, (W, H), interpolation=cv2.INTER_LINEAR)
+    return mean, den
+
+
+def fill(img: np.ndarray, mask: np.ndarray, sigmas: list[float]) -> np.ndarray:
+    """Masked blur at the smallest sigma, filled in from ever wider ones where the mask is too far away."""
+    out = None
+    for s in sorted(sigmas, reverse=True):
+        mean, w = blur(img, mask, s)
+        if out is None:
+            out = mean
+        else:
+            t = np.clip(w / 0.2, 0, 1)[..., None]
+            out = mean * t + out * (1 - t)
+    return out
+
+
+def _edge_rows(g, e, xs, reach: int):
+    """Per column in xs, the row boundary of the strongest image edge within reach of SAM's outline e.
+
+    The gradient is averaged over 5 neighbouring columns, so texture cancels out and a straight edge doesn't, and
+    weighted towards SAM's outline. Boundaries lie between rows: an edge between rows y and y+1 lies at y + 0.5.
+    """
+    h, w = g.shape
+    offs = np.arange(-reach, reach + 1)
+    yy = np.clip(e[xs][None, :] + offs[:, None], 0, h - 2)
+    grad = np.zeros(yy.shape, np.float32)
+    for dx in (-2, -1, 0, 1, 2):
+        xx = np.clip(xs + dx, 0, w - 1)
+        grad += g[yy + 1, xx] - g[yy, xx]
+    grad = np.abs(grad) / 5 * np.exp(-0.5 * (offs / (reach / 2)) ** 2)[:, None].astype(np.float32)
+    return (e[xs] + offs[grad.argmax(0)] + 0.5).astype(float), grad.max(0)
+
+
+def _fill_border(c, p, first: bool, gap: float) -> None:
+    """Where a side of the wall mostly runs out of frame, fill SAM's narrow gaps along the image border. In place."""
+    h = c.shape[0]
+    has = c.any(0)
+    e = c.argmax(0) if first else h - 1 - c[::-1].argmax(0)
+    d = e if first else h - 1 - e  # gap to the border
+    if (has & (d == 0)).sum() < 0.5 * has.sum():
+        return
+    cols = np.flatnonzero(has & (d > 0) & (d <= gap))
+    if len(cols):
+        rows = np.arange(h)[:, None]
+        fill = rows < e[cols] if first else rows > e[cols]
+        c[:, cols] |= fill & ~p[:, cols]
+
+
+def _snap_side(
+    c, o, p, g, first: bool, max_slope: float, reach: float, band: int, apply_reach: float, outline: bool = True
+) -> bool:
+    """Snap one side of a mask (top if first, else bottom; transposed views give left and right). In place.
+
+    The line is fitted to the image edges near SAM's outline, or failing that (if `outline`) to the outline itself.
+    It replaces the outline in every column where the outline is within apply_reach of it.
+    """
+    h = c.shape[0]
+    has = c.any(0)
+    if first:
+        e = c.argmax(0)
+        ok = has & (e > 0)  # an outline on the image border is the frame, not an edge
+    else:
+        e = h - 1 - c[::-1].argmax(0)
+        ok = has & (e < h - 1)
+    xs = np.flatnonzero(ok)
+    span = int(has.sum())
+    if len(xs) < max(30, SNAP_SUPPORT * span):
+        return False
+    ye, strength = _edge_rows(g, e, xs, int(reach))
+    strong = strength > 0.5
+    fit = fit_line(xs[strong].astype(float), ye[strong], EDGE_TOL, max_slope=max_slope)
+    if fit is not None and fit[2].sum() >= SNAP_SUPPORT * span:
+        k, b, inl = fit  # already a boundary between rows
+        supported = xs[strong][inl]
+    elif outline:
+        fit = fit_line(xs.astype(float), e[xs].astype(float), max(2.0, band / 2), max_slope=max_slope)
+        if fit is None or fit[2].sum() < SNAP_SUPPORT * span:
+            return False
+        k, b, inl = fit
+        supported = xs[inl]
+        b += -0.5 if first else 0.5  # SAM's outline lies half a pixel outside its first or last row
+    else:
+        return False
+    # only between the line's first and last supporting columns: past them the side curves away (an arch's top)
+    near = np.abs(e[xs] - (k * xs + b)) <= apply_reach
+    cols = xs[near & (xs >= supported.min()) & (xs <= supported.max())]
+    if len(cols) < 10:
+        return False
+    yl = k * cols + b
+
+    rows = np.arange(h, dtype=np.float32)[:, None]
+    sub, prot = c[:, cols], p[:, cols]
+    if first:
+        outside, between = rows < yl, (rows >= yl) & (rows < e[cols])
+        aa = np.clip(rows + 0.5 - yl, 0, 1)
+    else:
+        outside, between = rows > yl, (rows <= yl) & (rows > e[cols])
+        aa = np.clip(yl - rows + 0.5, 0, 1)
+    c[:, cols] = np.where(outside, False, sub | (between & ~prot))
+    zone = (np.abs(rows - yl) <= band) & ~prot
+    o[:, cols] = np.where(zone, np.fmin(o[:, cols], aa), o[:, cols])
+    return True
+
+
+def snap_edges(core: np.ndarray, gray: np.ndarray, protect: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """Straighten the wall's outline where it follows a straight line. Changes `core` in place.
+
+    Returns (core, override, sides): override is NaN except near a snapped edge, where it holds the anti-aliased
+    alpha of the line; sides lists the edges snapped.
+    """
+    H, W = core.shape
+    band = max(2, round(BAND * max(H, W)))
+    reach = SNAP_REACH * max(H, W)
+    override = np.full((H, W), np.nan, np.float32)
+    sides = []
+    for side in ("top", "bottom", "left", "right"):
+        if side in ("left", "right"):  # verticals stay vertical (RENDER_ENGINE §3.4)
+            args = (core.T, override.T, protect.T, gray.T, side == "left", 0.05)
+        else:
+            args = (core, override, protect, gray, side == "top", 1.0)
+        _fill_border(args[0], args[2], args[4], BORDER_GAP * max(H, W))
+        if _snap_side(*args, reach, band, reach):
+            sides.append(side)
+    return core, override, sides
+
+
+def snap_objects(objects: list[np.ndarray], gray: np.ndarray, protect: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Straighten the sides of rigid objects (windows, doors, frames, mirrors) where they follow straight lines.
+
+    `protect` is every protected pixel; other objects (a curtain over a window) are left alone. Returns (snapped,
+    edge): the objects' union with straightened sides, and the wall's anti-aliased alpha within the band of each
+    straightened side (0 on the object side), NaN elsewhere.
+    """
+    H, W = gray.shape
+    band = max(2, round(BAND * max(H, W)))
+    reach = SNAP_REACH * max(H, W)
+    apply_reach = OBJECT_REACH * max(H, W)
+    snapped = np.zeros((H, W), bool)
+    edge = np.full((H, W), np.nan, np.float32)
+    m = int(apply_reach + 2 * band)
+    for obj in objects:
+        ys, xs = np.nonzero(obj)
+        if not len(ys):
+            continue
+        y0, y1 = max(0, ys.min() - m), min(H, ys.max() + m + 1)
+        x0, x1 = max(0, xs.min() - m), min(W, xs.max() + m + 1)
+        c = obj[y0:y1, x0:x1].copy()
+        o = np.full(c.shape, np.nan, np.float32)
+        p = (protect & ~obj)[y0:y1, x0:x1]
+        g = gray[y0:y1, x0:x1]
+        for side in ("top", "bottom", "left", "right"):  # on image edges only: SAM's outline of an arch looks flat
+            if side in ("left", "right"):
+                _snap_side(c.T, o.T, p.T, g.T, side == "left", 0.05, reach, band, apply_reach, outline=False)
+            else:
+                _snap_side(c, o, p, g, side == "top", 1.0, reach, band, apply_reach, outline=False)
+        snapped[y0:y1, x0:x1] |= c
+        e = edge[y0:y1, x0:x1]
+        edge[y0:y1, x0:x1] = np.where(np.isnan(o), e, np.fmin(e, 1 - o))
+    return snapped, edge
+
+
+def foliage_zone(plants: np.ndarray, core: np.ndarray, allowed: np.ndarray) -> np.ndarray:
+    """Where to look for wall among plants: SAM's plant masks plus the gap between them and SAM's wall outline."""
+    r = FOLIAGE_RING * max(2, round(BAND * max(core.shape)))
+    near = lambda m: cv2.dilate(m.astype(np.uint8), _disk(r)).astype(bool)  # noqa: E731
+    return (plants | (near(plants) & near(core))) & ~core & allowed
+
+
+def wall_alpha(
+    plate: np.ndarray,
+    core: np.ndarray,
+    override: np.ndarray | None = None,
+    foliage: np.ndarray | None = None,
+    edge: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Soft wall matte from SAM's (snapped) wall mask.
+
+    `core`: the wall mask at plate size, objects and protected areas already removed. `override`: line alpha from
+    snap_edges. `foliage`: from foliage_zone. `edge`: alpha along straightened object sides, from snap_objects.
+    Returns (alpha H×W float32, sure H×W bool, B H×W×3 float32): alpha 1 on wall; sure, the pixels that are wall
+    for certain; B, the local wall colour (BGR 0-255) wherever alpha > 0.
+    """
+    H, W = core.shape
+    long = max(H, W)
+    r = max(2, round(BAND * long))
+    lab = lab_of(plate.astype(np.float32))
+    straight = np.zeros((H, W), bool)
+    if edge is not None:  # an object's straightened side counts only where it borders this wall
+        near = cv2.dilate(core.astype(np.uint8), _disk(2 * r)).astype(bool)
+        straight = ~np.isnan(edge) & near
+        core = core | ((edge > 0.5) & near)  # wall reaches the side across a gap in SAM's outline
     core8 = core.astype(np.uint8)
-    inner = cv2.erode(core8, _disk(r)).astype(bool)
-    B = masked_blur(f, inner, 3.0 * scale)
-    band = cv2.dilate(core8, _disk(2 * r)).astype(bool) & ~inner & ~protect
-    dE = wall_dist(lab_of(f), lab_of(B))
-    soft = np.clip((12.0 - dE) / (12.0 - 4.0), 0, 1).astype(np.float32)
-    alpha = np.where(inner, 1.0, np.where(band, soft, 0.0)).astype(np.float32)
-    return alpha, inner, B.astype(np.float32)
+    sure_w = cv2.erode(core8, _disk(r)).astype(bool) & ~straight
+    sure_o = ~cv2.dilate(core8, _disk(r)).astype(bool) & ~straight
+    band = ~sure_w & ~sure_o
+    alpha = sure_w.astype(np.float32)
+
+    # band: nearer to the local wall colour or to the local colour across the edge?
+    Bw, wB = blur(lab, sure_w, r)
+    Fo, wF = blur(lab, sure_o, r)
+    px, b_, f_ = lab[band], Bw[band], Fo[band]
+    dW = wall_dist(px, b_)
+    dF = np.linalg.norm(px - f_, axis=-1)
+    a_col = dF**2 / (dW**2 + dF**2 + 1e-6)
+    lo, hi = CONTRAST
+    w = np.clip((np.linalg.norm(b_ - f_, axis=-1) - lo) / (hi - lo), 0, 1)
+    w *= np.clip(wF[band] / 0.05, 0, 1) * np.clip(wB[band] / 0.05, 0, 1)
+    # where colour can't tell, a straightened side decides, crisply; else SAM's outline, smoothed
+    fallback = cv2.GaussianBlur(core.astype(np.float32), (0, 0), max(1.0, r / 3))[band]
+    if edge is not None:
+        e = edge[band]
+        fallback = np.where(np.isnan(e), fallback, e)
+    alpha[band] = w * a_col + (1 - w) * fallback
+    del Bw, Fo, wB, wF
+
+    # foliage: wall seen between the leaves, by colour against the wall's colour carried in from around the plant
+    if foliage is not None and foliage.any():
+        zone = foliage & ~sure_w
+        Bwide = fill(lab, sure_w, [r, 4 * r, 16 * r, long / 4])[zone]
+        lo, hi = FOLIAGE_DIST
+        a = np.clip((hi - wall_dist(lab[zone], Bwide, FOLIAGE_SHADOW)) / (hi - lo), 0, 1)
+        alpha[zone] = np.maximum(alpha[zone], a)
+
+    if override is not None:
+        alpha = np.where(np.isnan(override), alpha, override).astype(np.float32)
+    sure = cv2.erode((alpha > 0.98).astype(np.uint8), _disk(1)).astype(bool)
+    scale = long / 2048
+    B = fill(plate.astype(np.float32), sure, [3 * scale, r, 4 * r, 16 * r, long / 4])
+    return alpha, sure, B.astype(np.float32)

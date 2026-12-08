@@ -34,5 +34,25 @@
  "window": [],
  "door": [],
  "picture frame": [],
- "curtain": []
+ "curtain": [],
+ "plant": [
+  {
+   "file": "plant_0.png",
+   "score": 0.9434889554977417
+  }
+ ],
+ "baseboard": [
+  {
+   "file": "baseboard_0.png",
+   "score": 0.7887529134750366
+  },
+  {
+   "file": "baseboard_1.png",
+   "score": 0.5813670754432678
+  },
+  {
+   "file": "baseboard_2.png",
+   "score": 0.5289703011512756
+  }
+ ]
 }

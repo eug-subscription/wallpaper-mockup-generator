@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (7 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). Setup A done. Waiting for the owner's go-ahead for Phase 1. |
+| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). Phase 1 in progress: the owner's first review of the test set found most rooms bad (rough edges, stretched murals); fixed (RENDER_ENGINE §7). Waiting for the owner's second review. |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -70,7 +70,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 | 2 | Where finished products go | Drive folder **"Auto-Generated Designs + Mockups"** | Inside it, one folder per product named `SKU – Design name`, with `Etsy/` and `Shopify/` subfolders. Files are numbered in listing order: `01-living-room-wide.jpg`, `02-detail.jpg`, and so on. |
 | 3 | Image size and format | **For Etsy and Shopify** | Each approved image is exported twice as an sRGB JPG. **Etsy: mixed shapes, chosen per image (owner, 7 Dec 2026): 4:3 landscape 3000 × 2250, 3:4 portrait 2250 × 3000 or square 2250 × 2250; the first photo is always 4:3. Shopify: 2048 × 2048 (1:1).** See §8. |
 | 4 | What makes a good set of 10 | Wide room, detail, with a person or pet, candid shot, room styles that suit the design (kids' design → kids' room; tropical → Miami-house wall, etc.) | Filled as **slots** in listing order. See §6.3. |
-| 5 | Default sizes | Max wallpaper width is **28 in**; a square pattern is **28 × 28 in** | The app works in **inches** (cm shown alongside). Pattern repeat defaults to 28 in wide, with height from the design's aspect. Mural height = wall height. Ceiling defaults to **8 ft**, cross-checked against furniture. Designs have no fixed print size (owner, 7 Dec 2026), so sizes are optional: these defaults apply unless the user sets a size. |
+| 5 | Default sizes | Max wallpaper width is **28 in**; a square pattern is **28 × 28 in** | The app works in **inches** (cm shown alongside). Pattern repeat defaults to 28 in wide, with height from the design's aspect. Mural height = wall height, or more when the artwork is too narrow to cover the wall's width at that height (8 Dec 2026, §2.2). Ceiling defaults to **8 ft**, cross-checked against furniture. Designs have no fixed print size (owner, 7 Dec 2026), so sizes are optional: these defaults apply unless the user sets a size. |
 | 6 | Mockups the app can't prepare | Owner asked for best practice. **Recommendation approved by the owner, 7 Dec 2026.** | Quality gate at library entry with three states, **Ready / Needs a fix / Excluded**. Only Ready mockups are selectable. Every render gets an automatic QA check. **No AI-only rendering.** See §5.4. |
 | 7 | Who uses it | **Owner first, then ops** | Two roles: **admin** (owner: library, Drive connection, settings, users) and **operator** (ops: upload, review, save). |
 
@@ -84,9 +84,11 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **Etsy shapes** (owner, 7 Dec 2026): mix 4:3, 3:4 and square instead of 4:3 only (decision 3, §8). Each image takes the shape closest to its mockup; the first photo (slot 1) is always 4:3 landscape, as Etsy advises. On the current library this keeps a median 94% of each mockup, against 60% for 4:3 only.
 - **Room photos are upscaled once to 4K at preparation**, so every export shape fits without further enlargement and the export sizes can change later as a setting. Nano Banana 2.1 at 4K costs $0.045 against $0.03 at 2K.
 - **Server:** the Elestio CI/CD target is an existing VM dedicated to this app: Hetzner, Helsinki, 2 vCPU / 4 GB (MEDIUM-2C-4G), IPv4 65.109.227.153. The kie.ai key is restricted to this address and the owner's Mac. Phase 2 measures memory with 4K templates; resize to 4 vCPU / 8 GB if it's tight.
-- **Wall segmentation: fal.ai instead of Roboflow** (owner, 7 Dec 2026). SAM 3 runs on fal.ai (`fal-ai/sam-3/image`, $0.005 per request). fal.ai takes one text prompt per request, so a mockup needs about six calls: the wall, then each object to protect. Key: `FAL_KEY`.
+- **Wall segmentation: fal.ai instead of Roboflow** (owner, 7 Dec 2026). SAM 3 runs on fal.ai (`fal-ai/sam-3/image`, $0.005 per request). fal.ai takes one text prompt per request, so a mockup needs 10 calls (8 Dec 2026): wall, floor, ceiling, six kinds of object to protect, and plants; 11 when there's wainscoting (RENDER_ENGINE §3.3). About $0.05 per mockup. Key: `FAL_KEY`.
 - **Vision model: Gemini 3.6 Flash first, 3.8 Flash as fallback** (Phase 1, 7 Dec 2026). On kie.ai, 3.8 Flash answered code 503 "Antigravity KIE channel unavailable (channel_paused)" on 5 of 6 tries: a pause on kie.ai's supply for that model, not our key or request. 3.6 Flash costs the same and handled photos and JSON schemas every time. `AI_VISION_MODEL` lists models in order, so switching back is a setting.
 - **One image call per mockup** (Phase 1): Nano Banana 2.1 at 4K does the clean plate and the upscale together (about $0.045), then the original's colours are restored outside the target wall (RENDER_ENGINE §3.2).
+- **Murals always cover the wallpaper area** (8 Dec 2026, after the owner's first review: murals were stretched at the wall's edges). By default a mural is the wall's height with width from the artwork; if that's narrower than the wall, it takes the wall's width instead and is cropped top or bottom. The design is never stretched; the crop shows the most artwork (RENDER_ENGINE §4.2).
+- **Wall matte** (8 Dec 2026, same review: rough edges). SAM 3's outlines are coarse at 4K, so straight edges snap to the image's own edges, the rest is matted by colour in a band round SAM's outline, and wall between a plant's leaves is recovered by colour (RENDER_ENGINE §3.6). Template version 3.
 
 ### 2.3 Architecture decisions (Nov 2026)
 - **Deterministic rendering.** Code places the design: warp, tile or crop, lit by the room's own light map. Generative AI never touches design pixels.
@@ -534,7 +536,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 | Elestio PostgreSQL, smallest plan | Monthly | ≈ $11–15 |
 | Selection (Gemini 3.8 Flash via kie.ai) + storage | Per product | about 1–2 cents |
 | Rendering | Per product | ≈ $0 (runs on the VM) |
-| SAM 3 via fal.ai (about 6 prompts at $0.005) + descriptor | Once per mockup | ≈ $0.03 |
+| SAM 3 via fal.ai (10 prompts at $0.005) + descriptor | Once per mockup | ≈ $0.05 |
 | Clean plate via kie.ai, 2K | Once per affected mockup | ≈ $0.03 (Nano Banana 2.1) or $0.06 (Nano Banana 2) |
 | Upscaling to 4K via kie.ai | Once per mockup that needs it (most of the library, §8) | ≈ $0.045 (Nano Banana 2.1) or $0.09 (Nano Banana 2) |
 | AI-generated gap-filling room via kie.ai, 2K | Once per room | ≈ $0.03–0.06 |
@@ -574,7 +576,7 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 4. `drive.file` + Picker: creating files inside the picked existing folder (Phase 4).
 5. Upscaler choice: **Phase 1 uses Nano Banana 2.1 at 4K** ($0.045). It kept rooms aligned to under 1 px but shifts colours slightly and invents fine texture, so the original's colours are restored afterwards (RENDER_ENGINE §3.2). A dedicated upscaler wasn't compared; revisit only if the owner sees texture artefacts.
 6. Export JPG quality versus file size (Phase 4).
-7. Mural default size when the user gives none (currently wall height × the artwork's aspect); confirm with the owner after Phase 1 results.
+7. Mural default size when the user gives none: wall height × the artwork's aspect, or wall width when that's too narrow to cover the wall (8 Dec 2026). Confirm with the owner in the second test-set review.
 8. ~~**Etsy shape versus portrait mockups** (§8).~~ Decided 7 Dec 2026: mixed 4:3, 3:4 and square, first photo 4:3; room photos upscaled to 4K.
 9. **"With human/pet" slot:** the owner wrote it as one item. The plan splits it into one slot with a person and one with a pet (§6.3); confirm, or merge into a single slot and free one for another themed room.
 10. **Décor recolouring:** the manual prompt allows adjusting furniture and bedding colours to suit the design. It is not in v1 (§15); confirm the owner accepts that.

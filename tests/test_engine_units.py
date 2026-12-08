@@ -177,3 +177,89 @@ def test_plate_verification_and_colour_restore():
     tinted = np.clip(upscaled.astype(int) + 12, 0, 255).astype(np.uint8)
     fixed = restore_colours(tinted, room, np.ones((600, 800), np.float32))
     assert np.abs(fixed.astype(int) - upscaled.astype(int)).mean() < 3
+
+
+def test_mural_narrower_than_wall_is_scaled_to_cover_it():
+    tpl = flat_template(px_per_in=10.0)  # 40 × 30 in
+    design = np.random.default_rng(6).integers(0, 256, (100, 100, 3), np.uint8)  # square artwork
+    r = render(np.full((300, 400, 3), 128, np.uint8), tpl, design, "mural")
+    assert r.placement["mural_w_in"] == pytest.approx(40.0) and r.placement["mural_h_in"] == pytest.approx(40.0)
+    assert -10.0 <= r.placement["offset_y_in"] <= 0.0  # cropped top or bottom, never short of the wall
+    rows = r.design_layer.reshape(-1, 400 * 3)
+    assert not (rows[:5] == rows[0]).all()  # the top isn't one row smeared downwards
+
+
+def test_pattern_covers_wall_beyond_the_plane():
+    tpl = flat_template(px_per_in=10.0)
+    tpl.corners_px = np.float32([[0, 100], [400, 100], [400, 300], [0, 300]])  # plane covers the lower 2/3 only
+    tpl.wall_h_in = 20.0
+    tile = np.random.default_rng(7).integers(0, 256, (50, 50, 3), np.uint8)
+    r = render(np.full((300, 400, 3), 128, np.uint8), tpl, tile, "pattern", size_in=(5.0, 5.0))
+    D = r.design_layer.astype(int)
+    assert np.abs(D[10:40, 60:100] - D[110:140, 60:100]).max() <= 1  # one repeat (50 px) after another, above too
+
+
+def _wall_photo(h=400, w=600, top=100, wall=200, ceiling=235):
+    img = np.full((h, w, 3), ceiling, np.uint8)
+    img[top:] = wall
+    return img
+
+
+def test_wavy_sam_edge_snaps_to_the_straight_image_edge():
+    from engine.prep.mask import snap_edges, wall_alpha
+
+    img = _wall_photo()  # ceiling above row 100, wall below, low contrast
+    core = np.zeros((400, 600), bool)
+    for x in range(600):
+        core[100 + int(6 * np.sin(x / 9)) :, x] = True  # SAM's outline wobbles ±6 px round the edge
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    core, override, sides = snap_edges(core, gray, np.zeros_like(core))
+    assert "top" in sides
+    alpha, _, _ = wall_alpha(img, core, override)
+    assert (alpha[:99] < 0.01).all() and (alpha[101:200] > 0.99).all()
+
+
+def test_wall_between_leaves_is_recovered():
+    from engine.prep.mask import wall_alpha
+
+    img = _wall_photo(top=0)
+    leaves = np.zeros((400, 600), bool)
+    for x in range(200, 400, 20):
+        leaves[150:250, x : x + 8] = True  # dark leaves with wall between them
+    img[leaves] = (40, 70, 40)
+    plant = np.zeros_like(leaves)
+    plant[140:260, 190:410] = True  # SAM masks the whole plant as one blob
+    alpha, _, _ = wall_alpha(img, ~plant, foliage=plant)
+    assert (alpha[leaves] < 0.05).all()
+    assert (alpha[plant & ~cv2.dilate(leaves.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)] > 0.9).all()
+
+
+def test_ragged_window_top_is_straightened():
+    from engine.prep.mask import snap_objects
+
+    img = _wall_photo(top=0)
+    img[150:350, 200:400] = 250  # a white window frame on the wall
+    window = np.zeros((400, 600), bool)
+    window[150:350, 200:400] = True
+    window[150:165, 200:400:7] = False  # SAM's outline bites into the top edge
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    snapped, edge = snap_objects([window], gray, window)
+    assert snapped[150:350, 200:400].all() and not snapped[:149].any()
+    assert edge[148, 300] == pytest.approx(1.0) and edge[151, 300] == pytest.approx(0.0)
+
+
+def test_wall_plane_grows_to_hold_a_wall_taller_than_assumed():
+    from engine.prep.pipeline import prepare_mockup
+    from engine.prep.segment import Mask
+
+    class Seg:  # a tall wall to the top of the frame, floor below it
+        def segment_many(self, image, prompts):
+            wall, floor = np.zeros((900, 400), bool), np.zeros((900, 400), bool)
+            wall[:800], floor[800:] = True, True
+            return {p: [] for p in prompts} | {"wall": [Mask(0.9, wall)], "floor": [Mask(0.9, floor)]}
+
+    p = prepare_mockup(_wall_photo(h=900, w=400, top=0), Seg(), ai=None, upscale=False)
+    tpl = p.template
+    # without a width estimate, scale is a placeholder 400 px / 120 in; 96 in above the floor ends at y = 480
+    assert tpl.corners_px[0][1] == pytest.approx(0, abs=4)
+    assert tpl.area_in[1] == pytest.approx(0, abs=1) and tpl.wall_h_in == pytest.approx(240, abs=2)
