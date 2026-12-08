@@ -109,13 +109,20 @@ Checked on the Phase 1 test set after every change: 26 Ready, 1 Needs a fix, 3 E
 - **194, 243, 348:** your Good is recorded in their fixes: 194's ceiling is 120 in; 243 and 348 accept the checks you overruled. All three are Ready and look as they did in round 2.
 - **141 (old wall between the table and the bed):** the old wall was in two narrow gaps between the daybed's end bars, under the table's side. The AI key had painted both gaps, but the code drops keyed patches more than 3% of the image from where SAM found wall, and these were 4–6% away. I traced the key's own two patches with a brush fix, and the gaps now take paper right up to the bars. Ready. It's on the review sheet alone, for you to check.
 - **9 and 158:** excluded, with your notes as the reason.
-- **The test set's 25 are in the library (your decision, 8 Dec 2026).** They bring the person, pet, kids' and tropical rooms. They were prepared from the test set's own AI answers, so they cost nothing and match the Phase 1 run you marked in round 4, checked pixel by pixel. Your round 4 marks stand:
+- **The test set's 25 are in the library (your decision, 8 Dec 2026).** They bring the person, pet, kids' and tropical rooms. They were prepared from the test set's own AI answers, so they cost nothing. They match the test set's last run (today, the one on the 8765 sheet) pixel for pixel. Against what you marked in round 4, 12 of the 23 Ready differ in small spots, at most 0.08% of the image: the haze and fuzzy-edge fixes from library round 1 (m22's white haze patches now papered; slightly cleaner edges round m11's leaves and m06's lampshade). Your round 4 marks stand:
   - 22 are Ready.
   - m12 (person on the bed) is Ready too: you marked it good, so its plate check is accepted, as for 332.
   - m20 (headboard frame, marked bad) is excluded with your note.
   - m25 (a roll, not a room) is excluded.
 - **The $0.10 trial:** the first test-set room I prepared in the app asked for fresh wall masks and a fresh key. The app runs in Docker, which resizes images slightly differently from the Mac, so the test-set cache missed. I stopped there and wrote each room's answers into its record on the Mac, where the cache matches exactly. A dummy key meant a miss would fail rather than cost money; there were none.
 - **Phase 5 is now 311 mockups**, about $45 (HANDOVER §2.2, §10).
+
+## 141 again (8 Dec 2026, local)
+**Your note:** "all good now except a bit of flowers too blurry/soft edges and a bit edges on right curtain".
+- **Cause:** the daisies and the curtain are white on a white wall. The guided filter that snaps the mask's edge onto the photo finds no edge there, so it only blurs the key's edge, about 20 px wide. A later step also half-restores a few petals the key had painted over, which looked like ghosting. RENDER_ENGINE listed this blur as open since Phase 1 (b-EM321).
+- **Fix:** where the photo has no edge to follow, keep the key's own edge. On 141 the curtain edge is now crisp and the daisies are much sharper; a few petals keep a slight soft rim from the key itself. Ready, from its record (no AI calls). It's on the review sheet alone.
+- **Only on 141 (your rule: a mockup marked good stays as you saw it):** replayed on the 40 Ready, the same rule sharpened most blurred low-contrast edges (35's archway, 31's teddy bear, skirting and trim in 98, 139, 194, 195) but also showed the key's slight wobble along a straight edge in m11. So it's a per-mockup fix option (`sharp_edges`), set on 141 only; every other mockup is untouched (template version still 6), and the server reproduces them from the same records.
+- 99 tests pass (2 new); lint clean.
 
 ## Risks
 - **Only 50% of new mockups came out Ready.** Clean-plate failures are the biggest cause (4 of the 20). Your review will show whether the plate check is too strict.
@@ -125,6 +132,7 @@ Checked on the Phase 1 test set after every change: 26 Ready, 1 Needs a fix, 3 E
 - **Renders take about 2 GB each at 4K.** On 8 GB that's 2 to 3 at a time in Phase 4, so 10 renders take about 10 to 15 s. That's fine, but it rules out more parallelism without a leaner render.
 - **kie.ai queues** made fresh preparations take 3 to 14 minutes each. Preparing the 336 in Phase 5 will take about a day, 2 at a time.
 - **`edge_sliver`'s threshold** still rests on one bad room.
+- **Soft edges on white-on-white objects** stay on the mockups already marked good, as you saw them. For the 311 in Phase 5, sharp edges could be the default, since nothing there is marked yet; to decide then.
 - **Wall seen through furniture** (141's gaps between bed bars, under a table): the key paints it, but the code drops it when it's far from where SAM found wall. One case among 45, fixed by a brush. If Phase 5 shows more, the rule can keep keyed patches that furniture encloses.
 - **Sunlit walls:** the key model often leaves a sun patch unpainted (253). It's flagged, and fixed by hand for now; the 336 will have more.
 - **A record can outlive its plate:** when a reframed plate is now rejected, the stored key made on it can still be replayed if the two plates look alike at thumbnail size (107: checked by eye, edges clean).

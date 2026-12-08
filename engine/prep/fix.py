@@ -13,6 +13,9 @@ A fix is stored as JSON on the mockup and replayed every time it's prepared, so 
   and the clean plate too when it covers several surfaces.
 - `accept`: issues the owner has judged fine on the renders, such as a plate check tripped by a reflection that
   rightly changed with the wallpaper (mockup 332). Only issues about how the result looks (ACCEPTABLE).
+- `sharp_edges`: keep the AI key's own edge where the photo shows no edge to snap to, instead of the guided filter's
+  blur (white flowers and a white curtain on a white wall: mockup 141; key.refine). Per mockup, so mockups the
+  owner has already marked good stay as he saw them.
 
 Coordinates are shares, not pixels, so a fix applies at any plate size.
 A fix stands for the admin's judgement on what it changed, so it clears the issues of that kind (CLEARS).
@@ -47,6 +50,7 @@ class Fix:
     strokes: list[dict] = field(default_factory=list)
     accept: list[str] = field(default_factory=list)
     surfaces: dict | None = None
+    sharp_edges: bool = False
 
     @classmethod
     def from_json(cls, data: dict | None) -> Fix | None:
@@ -58,6 +62,7 @@ class Fix:
             list(data.get("strokes") or []),
             list(data.get("accept") or []),
             data.get("surfaces"),
+            bool(data.get("sharp_edges")),
         )
         return fix if fix.kinds() else None
 
@@ -73,10 +78,13 @@ class Fix:
             out["accept"] = sorted(set(self.accept))
         if self.surfaces:
             out["surfaces"] = self.surfaces
+        if self.sharp_edges:
+            out["sharp_edges"] = True
         return out
 
     def kinds(self) -> list[str]:
-        return [k for k in ("corners", "ceiling_in", "strokes", "accept", "surfaces") if getattr(self, k)]
+        kinds = ("corners", "ceiling_in", "strokes", "accept", "surfaces", "sharp_edges")
+        return [k for k in kinds if getattr(self, k)]
 
     def cleared(self) -> set[str]:
         return set(self.accept).union(*(CLEARS[k] for k in self.kinds() if k in CLEARS))
@@ -145,4 +153,5 @@ def validate(data: dict) -> dict:
         if not 0 < len(text) <= 300 or not 1 <= n <= 8 or not 1 <= walls <= min(n, 3):
             raise ValueError("surfaces: paper_on in words (up to 300 characters), 1-8 surfaces on 1-3 walls")
         surfaces = {"paper_on": text, "surfaces": n, "walls": walls}
-    return Fix(corners, ceiling, list(data.get("strokes") or []), accept, surfaces).to_json()
+    sharp = bool(data.get("sharp_edges"))
+    return Fix(corners, ceiling, list(data.get("strokes") or []), accept, surfaces, sharp).to_json()

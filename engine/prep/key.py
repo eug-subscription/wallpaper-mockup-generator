@@ -31,6 +31,7 @@ ON_WALLS = 0.97  # at least this share of the keyed area must lie on SAM's walls
 MIN_AREA = 0.03  # and the keyed area must be at least this share of the image
 GUIDE_R = 0.0015  # guided-filter radius, share of the long side (6 px at 4K)
 GUIDE_EPS = 1e-3
+FLAT = 0.016  # colour variance (0-1, summed over channels) in the filter's window below which the plate has no edge
 
 
 def prompt(surfaces: str, key: str, retry: bool = False) -> str:
@@ -145,10 +146,14 @@ def _guided(img: np.ndarray, p: np.ndarray, r: int, eps: float) -> np.ndarray:
     return (box(a) * img).sum(-1) + box(b)
 
 
-def refine(plate: np.ndarray, a: np.ndarray, tile: int = 512) -> np.ndarray:
-    """Guided filter of the alpha by the plate, only along its edge, so it sits on the plate's own edges."""
+def refine(plate: np.ndarray, a: np.ndarray, sharp: bool = False, tile: int = 512) -> np.ndarray:
+    """Guided filter of the alpha by the plate, only along its edge, so it sits on the plate's own edges. Where the
+    plate has no edge to follow (white flowers and a white curtain on a white wall: mockup 141), the filter only blurs
+    the key's edge; with `sharp` (the admin's fix) the key's own edge is kept there, in proportion as the plate is flat
+    (below FLAT). Off by default, so mockups the owner has already marked good stay exactly as he saw them."""
     H, W = a.shape
     r = max(2, round(GUIDE_R * max(H, W)))
+    box = lambda x: cv2.boxFilter(x, -1, (2 * r + 1, 2 * r + 1))  # noqa: E731
     edge = cv2.morphologyEx((a > 0.5).astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
     band = cv2.dilate(((a > 0.02) & (a < 0.98) | edge.astype(bool)).astype(np.uint8), np.ones((2 * r + 1,) * 2))
     band = band.astype(bool)
@@ -162,7 +167,11 @@ def refine(plate: np.ndarray, a: np.ndarray, tile: int = 512) -> np.ndarray:
                 continue
             y0, x0 = max(0, y - m), max(0, x - m)
             y1, x1 = min(H, y + tile + m), min(W, x + tile + m)
-            q = _guided(guide[y0:y1, x0:x1], a[y0:y1, x0:x1], r, GUIDE_EPS)
+            g, p = guide[y0:y1, x0:x1], a[y0:y1, x0:x1]
+            q = _guided(g, p, r, GUIDE_EPS)
+            if sharp:
+                w = np.clip(sum(box(g[..., i] ** 2) - box(g[..., i]) ** 2 for i in range(3)) / FLAT, 0, 1)
+                q = p + w * (q - p)
             q = np.clip(q[y - y0 : y - y0 + (ys.stop - y), x - x0 : x - x0 + (xs.stop - x)], 0, 1)
             out[ys, xs] = np.where(band[ys, xs], q, a[ys, xs])
     return out

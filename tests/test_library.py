@@ -195,6 +195,12 @@ def test_fix_accepts_only_what_the_owner_judged():
         validate({"accept": ["not_a_room"]})  # what the photo is can't be accepted away
 
 
+def test_fix_sharp_edges_round_trips():
+    assert Fix.from_json({"sharp_edges": True}).kinds() == ["sharp_edges"]
+    assert validate({"sharp_edges": True}) == {"sharp_edges": True}
+    assert validate({"sharp_edges": False}) == {}
+
+
 def test_fix_brush_raster_order():
     fix = Fix(
         strokes=[

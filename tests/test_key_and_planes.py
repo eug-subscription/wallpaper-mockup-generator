@@ -83,6 +83,23 @@ def test_overpaint_keeps_only_wall_coloured_key_inside_a_lamp():
     assert (out[~lamp] == a[~lamp]).all() and removed > 0
 
 
+def test_refine_snaps_onto_a_visible_edge_and_with_sharp_keeps_the_keys_edge_on_a_flat_one():
+    h, w = 240, 320
+    yy, xx = np.mgrid[:h, :w]
+    disc = (yy - 120) ** 2 + (xx - 160) ** 2 < 40**2
+    key_disc = (yy - 120) ** 2 + (xx - 160) ** 2 < 42**2  # the model's edge, 2 px out
+    a = (~key_disc).astype(np.float32)
+    dark = np.full((h, w, 3), 230, np.uint8)
+    dark[disc] = 60
+    ring = key_disc & ~disc
+    assert key.refine(dark, a)[ring].mean() > 0.25  # 0 in the key: moved towards the plate's own edge
+    white = np.full((h, w, 3), 230, np.uint8)
+    white[disc] = 226  # white on white: no edge to follow
+    soft = lambda out: ((out > 0.05) & (out < 0.95)).sum()  # noqa: E731
+    assert soft(key.refine(white, a)) > 0.2 * key_disc.sum()  # by default the filter blurs it, as before
+    assert soft(key.refine(white, a, sharp=True)) < 0.05 * key_disc.sum()  # the key's edge, not a blur
+
+
 def test_surface_runs_counts_panels_side_by_side():
     from engine.prep.pipeline import surface_runs
 
