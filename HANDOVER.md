@@ -83,7 +83,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **AI provider: kie.ai** (owner, 7 Dec 2026). All Gemini chat and vision calls and all Nano Banana image calls go through kie.ai (https://kie.ai) instead of a direct Gemini API key. SAM 3 wall segmentation stays with a separate service, because kie.ai has no segmentation model (fal.ai, see the next item). The Google Cloud project stays, but only for the Drive API, Google sign-in and the Picker API. All model calls go through one provider interface (§4.8), so going direct to Google again is a setting (`AI_PROVIDER=google`).
 - **Etsy shapes** (owner, 7 Dec 2026): mix 4:3, 3:4 and square instead of 4:3 only (decision 3, §8). Each image takes the shape closest to its mockup; the first photo (slot 1) is always 4:3 landscape, as Etsy advises. On the current library this keeps a median 94% of each mockup, against 60% for 4:3 only.
 - **Room photos are upscaled once to 4K at preparation**, so every export shape fits without further enlargement and the export sizes can change later as a setting. Nano Banana 2.1 at 4K costs $0.045 against $0.03 at 2K.
-- **Server** (owner, 8 Dec 2026; was the Helsinki VM 65.109.227.153, but the account's only Helsinki service is the shop's n8n, `wallpapersmurals`, which stays as it is): a new Elestio CI/CD target created with the pipeline, dedicated to this app: Hetzner, **Nuremberg** (Germany; Falkenstein had no capacity), MEDIUM-2C-4G (2 vCPU / 4 GB / 40 GB), IPv4 188.245.216.20, address `mockup-generator-u48865.vm.elestio.app`. The kie.ai key is restricted to this IPv4 and the owner's Mac. **Memory** (measured 8 Dec 2026, from cache): preparing a 4096 × 4096 mockup plus its two renders peaks at 2.1–2.3 GB, so 4 GB runs one job at a time (one worker), not two. Render-only memory is measured in Phase 2 to decide on 8 GB before Phase 4.
+- **Server** (owner, 8 Dec 2026; was the Helsinki VM 65.109.227.153, but the account's only Helsinki service is the shop's n8n, `wallpapersmurals`, which stays as it is): a new Elestio CI/CD target created with the pipeline, dedicated to this app: Hetzner, **Nuremberg** (Germany; Falkenstein had no capacity), LARGE-4C-8G (4 vCPU / 8 GB / 80 GB; resized by the owner from MEDIUM-2C-4G on 8 Dec 2026), IPv4 188.245.216.20, address `mockup-generator-u48865.vm.elestio.app`. The kie.ai key is restricted to this IPv4 and the owner's Mac. **Memory** (measured 8 Dec 2026, from cache): preparing a 4096 × 4096 mockup plus its two renders peaks at 2.1–2.3 GB, so the 8 GB server runs two jobs at a time (`WORKERS=2` on Elestio), leaving room for a deploy's build.
 - **Wall segmentation: fal.ai instead of Roboflow** (owner, 7 Dec 2026). SAM 3 runs on fal.ai (`fal-ai/sam-3/image`, $0.005 per request). fal.ai takes one text prompt per request, so a mockup needs 11 calls (8 Dec 2026): wall, floor, ceiling, six kinds of object to protect, plants and lamps; 12 when there's wainscoting (RENDER_ENGINE §3.3). About $0.055 per mockup. Key: `FAL_KEY`.
 - **Vision model: Gemini 3.6 Flash first, 3.8 Flash as fallback** (Phase 1, 7 Dec 2026). On kie.ai, 3.8 Flash answered code 503 "Antigravity KIE channel unavailable (channel_paused)" on 5 of 6 tries: a pause on kie.ai's supply for that model, not our key or request. 3.6 Flash costs the same and handled photos and JSON schemas every time. `AI_VISION_MODEL` lists models in order, so switching back is a setting.
 - **One image call per mockup** (Phase 1): Nano Banana 2.1 at 4K does the clean plate and the upscale together (about $0.045), then the original's colours are restored outside the target wall (RENDER_ENGINE §3.2).
@@ -98,8 +98,8 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **Library preparation in two steps** (owner, 8 Dec 2026): 20 mockups now, spread across the library and outside the test set; the rest at the end. The setting `auto_prepare` (prepare new Drive files on each sync) stays off until then; the library page's switch turns it on.
 - **The admin's gate in practice** (Phase 2, 8 Dec 2026): a mockup is selectable only when it's Ready, approved and still in Drive. Preparing again or fixing by the admin's hand clears their earlier approval and exclusion; an automatic re-preparation (a changed Drive file, a template version bump) keeps an approval if the mockup is still Ready, and keeps an exclusion. A changed Drive file drops its old fix. A fix clears the issues it resolves (RENDER_ENGINE §3.8), so a fixed mockup can become Ready; the admin still approves it. Files gone from Drive are marked, never deleted.
 - **Until Google sign-in (Phase 4)** the whole web app is behind HTTP basic auth (`WEB_PASSWORD`, any user name), and the first `ADMIN_EMAILS` address is recorded on approvals, exclusions and fixes. The API accepts only the web app's server (`INTERNAL_API_TOKEN`).
-- **Jobs** (Phase 2): two RQ queues, `default` (Drive sync; renders from Phase 3) and `prepare`, so a library run never holds up a render; `WORKERS` jobs at a time (1 on the 4 GB server); a `cron` service runs the Drive sync every 15 minutes with RQ's own scheduler. A preparation that dies (out of memory, restart) is marked `failed` by RQ's failure callback, or by the next sync.
-- **Render memory** (measured 8 Dec 2026 on a 4096 × 4096 plate): one render plus QA peaks at 1.9–2.0 GB and takes about 3 s, so the 4 GB server renders one at a time (10 renders in about 30 s). Parallel renders in Phase 4 need 8 GB, or a leaner render.
+- **Jobs** (Phase 2): two RQ queues, `default` (Drive sync; renders from Phase 3) and `prepare`, so a library run never holds up a render; `WORKERS` jobs at a time (2 on the 8 GB server); a `cron` service runs the Drive sync every 15 minutes with RQ's own scheduler. A preparation that dies (out of memory, restart) is marked `failed` by RQ's failure callback, or by the next sync.
+- **Render memory** (measured 8 Dec 2026 on a 4096 × 4096 plate): one render plus QA peaks at 1.9–2.0 GB and takes about 3 s, so the 8 GB server renders two at a time (10 renders in about 15 s).
 
 ### 2.3 Architecture decisions (Nov 2026)
 - **Deterministic rendering.** Code places the design: warp, tile or crop, lit by the room's own light map. Generative AI never touches design pixels.
@@ -152,7 +152,7 @@ ONCE PER MOCKUP (background, seconds)
 | Code and deploys | Source, CI, auto-deploy from `main` | Private GitHub repo → Elestio CI/CD pipeline |
 
 ### 4.2 Deployment on Elestio
-- A **CI/CD target** is a dedicated VM. This app's is Hetzner, **Nuremberg (Germany)**, MEDIUM-2C-4G, IPv4 188.245.216.20, created with the pipeline on 8 Dec 2026 (§2.2). It can be resized later (Elestio supports 1 CPU/2 GB up to 48 CPU/256 GB); 4 vCPU / 8 GB if Phase 2 shows memory is tight.
+- A **CI/CD target** is a dedicated VM. This app's is Hetzner, **Nuremberg (Germany)**, LARGE-4C-8G (resized from MEDIUM-2C-4G, 8 Dec 2026), IPv4 188.245.216.20, created with the pipeline on 8 Dec 2026 (§2.2). It can be resized later (Elestio supports 1 CPU/2 GB up to 48 CPU/256 GB).
 - A **pipeline** links the GitHub repo to that VM. Each push to `main` builds and deploys. Environment variables are set on the pipeline.
 - Elestio's reverse proxy targets **`172.17.0.1`** (the Docker bridge) on the host port of the Compose binding, so services bind to `172.17.0.1:PORT` (`BIND_IP`) rather than `0.0.0.0`, which also keeps them off the public IP. Proxy row: HTTPS 443 → HTTP 172.17.0.1:3000. (Elestio's docs say to leave the proxy's target IP at 172.17.0.1; they don't say "bind to" in so many words.) Custom domains get SSL automatically once the DNS A record points at the VM.
 - PostgreSQL is a separate Elestio service in the same region, with daily backups.
@@ -240,7 +240,7 @@ DATA_DIR=/data
 DATABASE_URL=postgresql://...
 REDIS_URL=redis://redis:6379/0
 BIND_IP=127.0.0.1              # 172.17.0.1 on Elestio
-WORKERS=1                      # jobs at a time: 1 on the 4 GB server
+WORKERS=1                      # jobs at a time: 1 by default, 2 on the 8 GB server (set on Elestio)
 APP_ENCRYPTION_KEY=            # encrypts the stored Drive refresh token
 INTERNAL_API_TOKEN=            # web -> api
 ADMIN_EMAILS=                  # bootstrap admins, comma-separated
@@ -553,7 +553,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 ## 12. Costs (rough, small-shop volume)
 | Item | When | Estimate |
 |---|---|---|
-| Elestio VM, Hetzner Nuremberg, 2 CPU / 4 GB | Monthly | ≈ $20 ($0.027/h, 8 Dec 2026); more if resized |
+| Elestio VM, Hetzner Nuremberg, 4 CPU / 8 GB (LARGE-4C-8G) | Monthly | more than the 4 GB plan's ≈ $20 ($0.027/h); see Elestio billing (resized 8 Dec 2026) |
 | Elestio PostgreSQL, Hetzner Nuremberg, MEDIUM-2C-4G | Monthly | ≈ $20 ($0.027/h, 8 Dec 2026) |
 | Selection (Gemini 3.8 Flash via kie.ai) + storage | Per product | about 1–2 cents |
 | Rendering | Per product | ≈ $0 (runs on the VM) |
@@ -582,7 +582,7 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 | Clean-plate AI changes the room | Verify that SSIM outside the target wall stays above a threshold; otherwise Needs a fix. |
 | Deep shadows or reflections confuse masks | SAM 3 semantics plus the demo's safeguards (shadow-tolerant distance, protection for reflections and frames). |
 | Single VM goes down | Elestio monitors and restarts it; Postgres has daily backups; files can be regenerated from Drive. |
-| The 2 CPU / 4 GB server is tight for 4K templates (a 4K render can need about 0.5–1 GB) | Two RQ workers; templates stored as float16 and memory-mapped; measure in Phase 2 and resize to 4 CPU / 8 GB if needed. |
+| The 2 CPU / 4 GB server is tight for 4K templates (a 4K render can need about 0.5–1 GB) | Two RQ workers; templates stored as float16 and memory-mapped; measured 8 Dec 2026 (about 2.3 GB per 4K job) and resized to 4 CPU / 8 GB the same day. |
 | AI picks feel repetitive across products | Slot plan, diversity penalties, swap; tune in Phase 3. |
 | Room photos and a downscaled copy of each design pass through a third-party reseller (kie.ai, and Google behind it). Image-model inputs (room photos only) are uploaded to kie.ai's file host and reachable by URL for 24 hours; chat inputs go inline; task records are kept for 2 months; kie.ai's docs don't say whether inputs are used for training | The image model only ever gets room photos. The chat model gets the design at most 1024 px on the long side, for description only. `AI_PROVIDER=google` is the fallback. |
 | Room photos also go to fal.ai for wall segmentation. By default fal keeps request inputs and outputs for 90 days, and files on its CDN are public to anyone with the link | Send each photo as a data URI (no upload), ask for masks inline (`sync_mode`), and send `X-Fal-Store-IO: 0` so the request isn't stored. Verify in Phase 1 (§14 item 2). |
