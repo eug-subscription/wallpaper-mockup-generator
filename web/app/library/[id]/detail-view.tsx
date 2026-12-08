@@ -9,10 +9,14 @@ import { fileUrl, type ActionResult, type MockupDetail } from "@/lib/types";
 import { approve, exclude, prepare, saveFix } from "../actions";
 
 const VIEWS = [
+  { id: "preview_pattern.jpg", label: "Pattern", full: "render_pattern.jpg" },
+  { id: "preview_mural.jpg", label: "Mural", full: "render_mural.jpg" },
   { id: "preview_checker.jpg", label: "Checkerboard" },
   { id: "preview_plate.jpg", label: "Plate" },
   { id: "preview_original.jpg", label: "Original" },
 ];
+
+type Review = { kind: string; design: string; qa_ok: boolean; qa: string[] };
 
 function num(v: unknown): number | null {
   return typeof v === "number" ? v : null;
@@ -35,6 +39,8 @@ export function DetailView({ m }: { m: MockupDetail }) {
   const metrics = m.metrics;
   const cleared = (metrics.issues_cleared as string[] | undefined) ?? [];
   const area = metrics.area_in as number[] | undefined;
+  const review = (metrics.review as Review[] | undefined) ?? [];
+  const full = VIEWS.find((v) => v.id === view)?.full;
   const busy = m.state === "preparing";
 
   return (
@@ -80,6 +86,11 @@ export function DetailView({ m }: { m: MockupDetail }) {
                 </ToggleButton>
               ))}
             </ToggleButtonGroup>
+          )}
+          {full && m.files.includes(full) && (
+            <a href={fileUrl(m, full)} target="_blank" rel="noreferrer" className="text-sm text-accent">
+              Open at full size ↗
+            </a>
           )}
           {m.files.length > 0 ? (
             // eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized
@@ -168,6 +179,22 @@ export function DetailView({ m }: { m: MockupDetail }) {
               </p>
             )}
           </section>
+
+          {review.length > 0 && (
+            <section className="flex flex-col gap-1 text-sm">
+              <h2 className="font-semibold">Review designs</h2>
+              {review.map((r) => (
+                <p key={r.kind}>
+                  <span className="capitalize">{r.kind}</span>: {r.design}
+                  {r.qa_ok ? (
+                    <span className="text-success"> · QA passed</span>
+                  ) : (
+                    <span className="text-danger"> · QA failed ({r.qa.join(", ")})</span>
+                  )}
+                </p>
+              ))}
+            </section>
+          )}
 
           <section className="flex flex-col gap-1 text-sm">
             <h2 className="font-semibold">Facts</h2>

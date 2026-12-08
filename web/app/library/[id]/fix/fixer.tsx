@@ -7,12 +7,13 @@ import { inchesText, issueLabel } from "@/lib/issues";
 import { fileUrl, type FixInput, type MockupDetail, type Stroke } from "@/lib/types";
 import { saveFix } from "../../actions";
 
-type Tool = "corners" | "add" | "remove";
+type Tool = "corners" | "add" | "remove" | "wall";
 type Pt = [number, number];
 type Box = { left: number; top: number; width: number; height: number };
 
 const TINT = "rgb(236, 0, 140)"; // the wallpaper area
 const ERASE = "rgb(0, 190, 255)"; // remove strokes, when the mask is hidden
+const BY_COLOUR = "rgb(255, 196, 0)"; // "wall colour only" strokes: decided by colour when saved
 const CORNER_ISSUES = new Set(["geometry_implausible", "scale_unknown", "low_line_support", "scale_uncertain"]);
 const CORNER_NAMES = ["top left", "top right", "bottom right", "bottom left"];
 const DEFAULT_CORNERS: Pt[] = [
@@ -25,6 +26,7 @@ const HINT: Record<Tool, string> = {
   corners: "Drag each corner to where the wall meets the ceiling (top) and the floor (bottom), even outside the photo.",
   add: "Paint over wall that should get wallpaper.",
   remove: "Paint over anything that shouldn't get wallpaper.",
+  wall: "Paint over a lamp, plant or other fine object, with some wall round it: when saved, the wall between its parts (and its shadow) gets paper and the object doesn't.",
 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -65,7 +67,7 @@ export function Fixer({ m }: { m: MockupDetail }) {
     for (const s of all) {
       const r = s.r * Math.max(w, h);
       lctx.globalCompositeOperation = s.mode === "remove" && showMask ? "destination-out" : "source-over";
-      lctx.strokeStyle = lctx.fillStyle = s.mode === "add" ? TINT : ERASE;
+      lctx.strokeStyle = lctx.fillStyle = s.mode === "add" ? TINT : s.mode === "wall" ? BY_COLOUR : ERASE;
       lctx.lineWidth = 2 * r;
       lctx.lineCap = lctx.lineJoin = "round";
       lctx.beginPath();
@@ -204,6 +206,10 @@ export function Fixer({ m }: { m: MockupDetail }) {
             <ToggleButtonGroup.Separator />
             Brush wall out
           </ToggleButton>
+          <ToggleButton id="wall">
+            <ToggleButtonGroup.Separator />
+            Wall colour only
+          </ToggleButton>
           <ToggleButton id="corners">
             <ToggleButtonGroup.Separator />
             Corners
@@ -295,7 +301,7 @@ export function Fixer({ m }: { m: MockupDetail }) {
                 cy={pos(cursor).y}
                 r={brushPx}
                 fill="none"
-                stroke={tool === "add" ? TINT : ERASE}
+                stroke={tool === "add" ? TINT : tool === "wall" ? BY_COLOUR : ERASE}
                 strokeWidth={2}
               />
             )}

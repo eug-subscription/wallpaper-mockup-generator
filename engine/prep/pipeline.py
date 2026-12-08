@@ -20,6 +20,7 @@ from engine.prep.fix import Fix
 from engine.prep.geometry import WallGeometry, from_corners, wall_geometry
 from engine.prep.light import light_map
 from engine.prep.mask import (
+    colour_brush,
     edge_leak,
     edge_sliver,
     foliage_zone,
@@ -466,9 +467,12 @@ def prepare_mockup(
     # protected objects at plate size; the matte
     gray = cv2.cvtColor(plate, cv2.COLOR_BGR2GRAY).astype(np.float32)
     curtains = upsample(_union(seg["curtain"], PROTECT_MIN_SCORE, shape), (pw, ph))
+    wall_zone = fix.wall_zone((pw, ph)) if fix else None  # the admin's "wall colour only" strokes
     if keyed is not None:
         alpha = key.refine(plate, keyed)
         del keyed
+        if wall_zone is not None:
+            alpha = colour_brush(plate, alpha, wall_zone)
         inner, B = wall_colour(plate, alpha)
         protect_p = upsample(protect, (pw, ph))
         paper_p = alpha > 0.5
@@ -516,6 +520,9 @@ def prepare_mockup(
             plants = upsample(_union(seg[FOLIAGE], PROTECT_MIN_SCORE, shape), (pw, ph))
             foliage = foliage_zone(plants, core, inside.astype(bool) & ~protect_p)
         alpha, inner, B = wall_alpha(plate, core, override, foliage, edge, curtains)
+        if wall_zone is not None:
+            alpha = colour_brush(plate, alpha, wall_zone)
+            inner, B = wall_colour(plate, alpha)
 
     # QA on the matte: old wall left unpapered where SAM is sure there's wall, within the wallpaper area of each
     # plane (outside it, wall left plain is on purpose: a frame's moulding, the next wall)

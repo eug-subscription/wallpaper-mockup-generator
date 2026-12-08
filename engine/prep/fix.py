@@ -4,8 +4,10 @@ A fix is stored as JSON on the mockup and replayed every time it's prepared, so 
 - `corners`: the main wall's four corners, ceiling to floor (TL, TR, BR, BL), as shares of the plate's width and
   height. They replace the detected geometry (§3.4).
 - `ceiling_in`: the ceiling height, replacing the 8 ft default and the vision model's estimate (§3.5).
-- `strokes`: brush strokes, painted in order: `{"mode": "add" | "remove", "r": radius as a share of the plate's long
-  side, "points": [[x, y], ...] as shares}`. They change the wall mask before it's refined (§3.6).
+- `strokes`: brush strokes, painted in order: `{"mode": "add" | "remove" | "wall", "r": radius as a share of the
+  plate's long side, "points": [[x, y], ...] as shares}`. `add` and `remove` change the wall mask before it's refined
+  (§3.6); `wall` ("wall colour only") decides the finished mask by colour inside the stroke, after it's refined, so
+  the wall between a fine object's parts gets paper and the object doesn't (mask.colour_brush).
 
 Coordinates are shares, not pixels, so a fix applies at any plate size.
 A fix stands for the admin's judgement on what it changed, so it clears the issues of that kind (CLEARS).
@@ -69,13 +71,22 @@ class Fix:
         return np.float32([[x * w, y * h] for x, y in self.corners])
 
     def brush(self, size: tuple[int, int]) -> np.ndarray | None:
-        """Strokes rasterised at size (w, h): int8, 1 = add, -1 = remove, 0 = untouched; later strokes win."""
-        if not self.strokes:
-            return None
+        """Add and remove strokes rasterised at size (w, h): int8, 1 = add, -1 = remove, 0 = untouched; later strokes
+        win."""
+        strokes = [s for s in self.strokes if s["mode"] in ("add", "remove")]
+        return self._raster(strokes, size, lambda s: 1 if s["mode"] == "add" else -1) if strokes else None
+
+    def wall_zone(self, size: tuple[int, int]) -> np.ndarray | None:
+        """Where the "wall colour only" strokes went, at size (w, h): bool."""
+        strokes = [s for s in self.strokes if s["mode"] == "wall"]
+        return self._raster(strokes, size, lambda s: 1) > 0 if strokes else None
+
+    @staticmethod
+    def _raster(strokes: list[dict], size: tuple[int, int], value_of) -> np.ndarray:
         w, h = size
         out = np.zeros((h, w), np.int8)
-        for s in self.strokes:
-            value = 1 if s["mode"] == "add" else -1
+        for s in strokes:
+            value = value_of(s)
             r = max(1, round(float(s["r"]) * max(w, h)))
             pts = np.round(np.float32(s["points"]) * [w, h]).astype(np.int32)
             if len(pts) == 1:
@@ -99,8 +110,8 @@ def validate(data: dict) -> dict:
     if ceiling is not None and not MIN_CEILING_IN <= float(ceiling) <= MAX_CEILING_IN:
         raise ValueError(f"ceiling_in: between {MIN_CEILING_IN:g} and {MAX_CEILING_IN:g} inches")
     for s in data.get("strokes") or []:
-        if s.get("mode") not in ("add", "remove"):
-            raise ValueError("strokes: mode is add or remove")
+        if s.get("mode") not in ("add", "remove", "wall"):
+            raise ValueError("strokes: mode is add, remove or wall")
         if not 0 < float(s.get("r", 0)) <= 0.2:
             raise ValueError("strokes: r is a share of the long side, up to 0.2")
         pts = s.get("points") or []

@@ -339,3 +339,43 @@ def test_prepare_twice_asks_nothing_new(prepared):
     sam = CountingSegmenter()
     prepare_one(mid, drive=FakeDrive(), sam=sam, ai=None, data_dir=data_dir)
     assert sam.asked == 0
+
+
+def test_colour_brush_keeps_the_object_and_papers_the_wall():
+    from engine.prep.mask import colour_brush
+
+    plate = np.full((400, 400, 3), (170, 200, 215), np.uint8)  # a beige wall (BGR)
+    cv2.line(plate, (100, 80), (300, 320), (90, 90, 90), 6)  # a thin metal branch
+    cv2.line(plate, (300, 80), (100, 320), (90, 90, 90), 6)
+    alpha = np.ones((400, 400), np.float32)
+    alpha[150:250, 150:250] = 0.4  # the soft band a guided filter leaves round fine objects
+    zone = np.zeros((400, 400), bool)
+    zone[120:280, 120:280] = True
+    out = colour_brush(plate, alpha, zone)
+    assert out[140, 200] == 1.0  # wall between the branches: paper
+    assert out[200, 200] < 0.1  # where the branches cross: none
+    assert out[50, 50] == 1.0 and np.array_equal(out[~zone], alpha[~zone])  # nothing outside the stroke changes
+
+
+def test_wall_strokes_validate_and_rasterise_apart():
+    fix = Fix.from_json(validate({"strokes": [{"mode": "wall", "r": 0.05, "points": [[0.5, 0.5]]}]}))
+    assert fix.brush((100, 100)) is None
+    assert fix.wall_zone((100, 100))[50, 50] and not fix.wall_zone((100, 100))[0, 0]
+    assert "edge_leak" in fix.cleared()
+
+
+def test_prepare_renders_review_designs(env):
+    data_dir = env / "data"
+    for kind in ("pattern", "mural"):
+        (data_dir / "review_designs" / kind).mkdir(parents=True)
+        design = np.zeros((300, 200, 3), np.uint8)
+        design[::20] = (40, 160, 220)
+        cv2.imwrite(str(data_dir / "review_designs" / kind / f"{kind}.png"), design)
+    mid = add()
+    _prepare(mid, data_dir)
+    d = data_dir / "mockups" / str(mid)
+    for f in ("preview_pattern.jpg", "preview_mural.jpg", "render_pattern.jpg", "render_mural.jpg"):
+        assert (d / f).is_file(), f
+    with dbmod.session() as s:
+        review = s.get(Mockup, mid).metrics_json["review"]
+    assert [r["kind"] for r in review] == ["pattern", "mural"]

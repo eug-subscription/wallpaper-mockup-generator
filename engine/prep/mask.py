@@ -30,6 +30,9 @@ CONTRAST = (4.0, 12.0)  # Lab distance, wall vs object colour: below the first, 
 FOLIAGE_DIST = (6.0, 12.0)  # wall-colour distance inside a plant: wall below the first value, leaf above the second
 FOLIAGE_SHADOW = 0.7  # leaves are much darker than the wall behind them, so darkness counts more inside a plant
 FOLIAGE_RING = 4  # the gap between SAM's wall and plant outlines is searched up to this many bands wide
+BRUSH_SHADOW = (
+    0.35  # the "wall colour only" brush: a fine object's own shadow on the wall is wall, so darkness counts less
+)
 
 
 def _disk(r: int) -> np.ndarray:
@@ -291,6 +294,28 @@ def wall_alpha(
         alpha = np.where(np.isnan(override), alpha, override).astype(np.float32)
     sure, B = wall_colour(plate, alpha)
     return alpha, sure, B
+
+
+def colour_brush(plate: np.ndarray, alpha: np.ndarray, zone: np.ndarray) -> np.ndarray:
+    """The admin's "wall colour only" brush (RENDER_ENGINE §3.8): inside `zone`, alpha is decided by colour alone, as
+    for wall between leaves (step 3): pixels that look like the wall, judged against the wall colour carried in from
+    the paper around, get paper; the rest (a sconce's branches, a chair's legs) get none. Replaces the edge band the
+    guided filter leaves round fine objects, so no old wall shows round them. Returns a new alpha."""
+    if not zone.any():
+        return alpha
+    H, W = alpha.shape
+    long = max(H, W)
+    m = round(long / 16)  # work in the zone's bounding box, with room for the wall colour around it
+    ys, xs = np.nonzero(zone)
+    y0, y1, x0, x1 = max(0, ys.min() - m), min(H, ys.max() + m + 1), max(0, xs.min() - m), min(W, xs.max() + m + 1)
+    box = (slice(y0, y1), slice(x0, x1))
+    inside = zone[box]
+    lab = lab_of(plate[box].astype(np.float32))
+    wall = fill(lab, (alpha[box] > 0.98) & ~inside, [long / 512, long / 128, long / 32, long / 8])
+    lo, hi = FOLIAGE_DIST
+    out = alpha.copy()
+    out[box][inside] = np.clip((hi - wall_dist(lab[inside], wall[inside], BRUSH_SHADOW)) / (hi - lo), 0, 1)
+    return out
 
 
 def wall_colour(plate: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

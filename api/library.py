@@ -20,12 +20,13 @@ from sqlalchemy.orm import Session
 
 from api.db import session
 from api.models import DEFAULT_SETTINGS, Mockup, Setting, now
-from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir
+from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir, review_designs
+from engine import qa
 from engine.imaging import decode, resize_long_side
 from engine.prep.fix import Fix
 from engine.prep.pipeline import prepare_mockup
 from engine.prep.record import Record, RecordedAI, RecordedSegmenter
-from engine.render import checker_preview
+from engine.render import checker_preview, render
 from engine.template import TEMPLATE_VERSION
 
 log = logging.getLogger(__name__)
@@ -153,8 +154,27 @@ def _jpg(path: Path, img: np.ndarray, side: int, quality: int = 88) -> None:
     cv2.imwrite(str(path), resize_long_side(img, side), [cv2.IMWRITE_JPEG_QUALITY, quality])
 
 
-def _write_outputs(directory: Path, original: np.ndarray, p) -> None:
-    """Template, plate and previews into a temporary folder, then moved in, so a failed run leaves the old ones."""
+def _review_renders(tmp: Path, p, designs: dict[str, list[Path]], mockup_id: int) -> list[dict]:
+    """One pattern and one mural on the wall, from the review designs in turn, with their render QA (RENDER_ENGINE §5),
+    so the admin judges real wallpaper before approving."""
+    out = []
+    for kind, paths in designs.items():
+        if not paths:
+            continue
+        path = paths[mockup_id % len(paths)]
+        r = render(p.plate, p.template, decode(path.read_bytes()), kind)
+        result = qa.check(p.plate, p.template, r, kind)
+        _jpg(tmp / f"preview_{kind}.jpg", r.image, PREVIEW_SIDE)
+        cv2.imwrite(str(tmp / f"render_{kind}.jpg"), r.image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        out.append({"kind": kind, "design": path.name, "qa_ok": bool(result["ok"]), "qa": result.get("reasons", [])})
+        del r
+    return out
+
+
+def _write_outputs(directory: Path, original: np.ndarray, p, designs: dict[str, list[Path]], mockup_id: int) -> list:
+    """Template, plate and previews into a temporary folder, then moved in, so a failed run leaves the old ones.
+    Returns the review renders' QA."""
+    review: list[dict] = []
     tmp = directory / ".new"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
@@ -168,6 +188,7 @@ def _write_outputs(directory: Path, original: np.ndarray, p) -> None:
         _jpg(tmp / "thumb.jpg", checker, THUMB_SIDE, 82)
         alpha = np.round(p.template.alpha * 255).astype(np.uint8)
         cv2.imwrite(str(tmp / "preview_mask.png"), resize_long_side(alpha, PREVIEW_SIDE))
+        review = _review_renders(tmp, p, designs, mockup_id)
     else:  # not a room, or no wall: only the photo to show
         _jpg(tmp / "thumb.jpg", original, THUMB_SIDE, 82)
     for stale in ("plate.png", "template.npz", "meta.json", *PREVIEWS):
@@ -176,6 +197,7 @@ def _write_outputs(directory: Path, original: np.ndarray, p) -> None:
     for f in tmp.iterdir():
         os.replace(f, directory / f.name)
     tmp.rmdir()
+    return review
 
 
 def make_thumbnail(mockup_id: int, *, drive, data_dir: Path) -> bool:
@@ -216,7 +238,7 @@ def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path) -> str:
         record = Record(directory / "record")
         recorded_ai = RecordedAI(ai, record) if ai is not None else None
         p = prepare_mockup(original, RecordedSegmenter(sam, record), ai=recorded_ai, upscale=True, fix=fix)
-        _write_outputs(directory, original, p)
+        review = _write_outputs(directory, original, p, review_designs(data_dir), mockup_id)
     except Exception as e:
         log.exception("prepare failed for mockup %s", mockup_id)
         with session() as db:
@@ -229,7 +251,7 @@ def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path) -> str:
         if m.state != "ready":
             m.approved_by = m.approved_at = None
         m.confidence, m.issues_json = p.confidence, p.issues
-        m.descriptor_json, m.metrics_json = p.descriptor, p.metrics
+        m.descriptor_json, m.metrics_json = p.descriptor, p.metrics | {"review": review}
         m.plate_kind = p.template.plate_kind if p.template is not None else "original"
         m.template_dir = str(directory.relative_to(data_dir))
         m.thumb_path = str((directory / "thumb.jpg").relative_to(data_dir))

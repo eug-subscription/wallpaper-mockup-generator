@@ -20,7 +20,7 @@ export type MockupSummary = {
   thumb: "thumb.jpg" | "thumb_original.jpg" | null; // checkerboard once prepared, else the photo
 };
 
-export type Stroke = { mode: "add" | "remove"; r: number; points: [number, number][] };
+export type Stroke = { mode: "add" | "remove" | "wall"; r: number; points: [number, number][] };
 
 export type FixInput = {
   corners?: [number, number][];

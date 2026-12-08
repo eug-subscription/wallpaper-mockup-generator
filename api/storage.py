@@ -8,6 +8,10 @@ preview_plate.jpg, preview_original.jpg   1600 px, for the fixer and the before/
 preview_mask.png      the wall mask (alpha) at 1600 px, for the fixer's overlay
 thumb.jpg             the checkerboard preview at 640 px, for the library grid
 thumb_original.jpg    the Drive photo at 640 px, made at sync before any preparation (library grid)
+preview_pattern.jpg, preview_mural.jpg   a review design on the wall, 1600 px; render_*.jpg at full size
+record/               the mockup's model answers, replayed when it's prepared again (engine/prep/record.py)
+
+Review designs (the test set's Patterns and Murals) live in review_designs/{pattern,mural}/ (scripts/review_designs.py).
 
 AI and SAM results are cached by content hash in cache/ai and cache/sam3, so re-preparing (a fix, a template
 version bump) repeats no paid call whose input is unchanged.
@@ -24,7 +28,21 @@ PREVIEWS = (
     "preview_mask.png",
     "thumb.jpg",
     "thumb_original.jpg",
+    "preview_pattern.jpg",
+    "preview_mural.jpg",
+    "render_pattern.jpg",
+    "render_mural.jpg",
 )
+DESIGN_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def review_designs(data_dir: Path) -> dict[str, list[Path]]:
+    """The designs each preparation renders for the admin's review, by kind (pattern, mural), sorted by name."""
+    root = Path(data_dir) / "review_designs"
+    return {
+        kind: sorted(p for p in (root / kind).glob("*") if p.suffix.lower() in DESIGN_SUFFIXES)
+        for kind in ("pattern", "mural")
+    }
 
 
 def thumb_name(directory: Path) -> str | None:
