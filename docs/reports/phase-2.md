@@ -147,6 +147,12 @@ Checked on the Phase 1 test set after every change: 26 Ready, 1 Needs a fix, 3 E
 1. **Approve the 25 Ready** in the app (To review).
 2. **The go-ahead for Phase 3.**
 
+## Library pages restyled (8 Dec 2026, your request)
+Following the HeroUI design-taste rules and the HeroUI v3 docs from the Pro MCP:
+- **Library:** cards titled by room type ("Hallway #194") instead of the hashed file name, with a Mural/Pattern badge on the photo, the photo filling the card, and one quiet Approve button. State tabs show counts and hide empty ones, and a Murals/Patterns filter matches your Drive folders. "Prepare the next N" sits on the Not prepared tab, with its cost.
+- **Mockup page:** breadcrumbs, room title, state and folder chips; the view tabs beside "Open at full size"; actions, issues, review designs and facts in their own cards.
+- **Only the free HeroUI components are used.** The Pro package needs a HeroUI Pro login on the Mac and a build token on Elestio (`HEROUI_AUTH_TOKEN`); worth it later, for the Phase 4 app shell (sidebar, empty states).
+
 ## Risks
 - **Only 50% of new mockups came out Ready.** Clean-plate failures are the biggest cause (4 of the 20). Your review will show whether the plate check is too strict.
 - **After a brush fix, the edge checks are cleared**, so they won't flag anything you missed. Check the checkerboard before approving.

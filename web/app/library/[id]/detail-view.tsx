@@ -1,9 +1,9 @@
 "use client";
-import { Button, Chip, Input, Spinner, ToggleButton, ToggleButtonGroup } from "@heroui/react";
-import Link from "next/link";
+import { Breadcrumbs, Button, Card, Chip, Input, Spinner, Tabs } from "@heroui/react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
+import { KIND_LABEL, fileName, kindOf, title } from "@/lib/display";
 import { BLOCKING, ISSUES, STATE_COLOR, STATE_LABEL, inchesText, issueLabel } from "@/lib/issues";
 import { fileUrl, type ActionResult, type MockupDetail } from "@/lib/types";
 import { approve, exclude, prepare, saveFix } from "../actions";
@@ -20,6 +20,15 @@ type Review = { kind: string; design: string; qa_ok: boolean; qa: string[] };
 
 function num(v: unknown): number | null {
   return typeof v === "number" ? v : null;
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted">{label}</dt>
+      <dd className="tabular-nums">{children}</dd>
+    </>
+  );
 }
 
 export function DetailView({ m }: { m: MockupDetail }) {
@@ -42,183 +51,250 @@ export function DetailView({ m }: { m: MockupDetail }) {
   const review = (metrics.review as Review[] | undefined) ?? [];
   const full = VIEWS.find((v) => v.id === view)?.full;
   const busy = m.state === "preparing";
+  const kind = kindOf(m.name);
+  const room = typeof m.descriptor.room_type === "string" ? m.descriptor.room_type : null;
+  const name = title({ name: m.name, room });
 
   return (
-    <main className="mx-auto flex max-w-7xl flex-col gap-6 p-6">
+    <main className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-6 pt-8 pb-16">
       <AutoRefresh active={busy} />
-      <div className="flex flex-col gap-2">
-        <Link href="/library" className="text-sm text-accent">
-          ← Library
-        </Link>
-        <h1 className="text-xl font-semibold break-all">{m.name}</h1>
-        <div className="flex flex-wrap items-center gap-2">
-          <Chip variant="soft" color={STATE_COLOR[m.state]}>
-            {busy && <Spinner size="sm" color="current" />}
-            {STATE_LABEL[m.state]}
-            {busy && m.job === "queued" && " (queued)"}
-          </Chip>
-          {m.confidence !== null && !busy && (
-            <span className="text-sm text-muted">Confidence {Math.round(m.confidence * 100)}%</span>
-          )}
-          {m.approved && (
-            <Chip color="success" variant="primary">
-              Approved{m.approved_by ? ` by ${m.approved_by}` : ""}
-            </Chip>
-          )}
-          {!m.in_drive && <Chip color="danger">No longer in Drive</Chip>}
+      <header className="flex flex-col gap-4">
+        <Breadcrumbs>
+          <Breadcrumbs.Item href="/library">Library</Breadcrumbs.Item>
+          <Breadcrumbs.Item>
+            {name} #{m.id}
+          </Breadcrumbs.Item>
+        </Breadcrumbs>
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-2xl font-semibold tracking-tight">{name}</h1>
+            <span className="text-sm tabular-nums text-muted">#{m.id}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {m.approved ? (
+              <Chip variant="soft" color="success">
+                Approved{m.approved_by ? ` by ${m.approved_by}` : ""}
+              </Chip>
+            ) : (
+              <Chip variant="soft" color={STATE_COLOR[m.state]}>
+                {busy && <Spinner size="sm" color="current" />}
+                {STATE_LABEL[m.state]}
+                {busy && m.job === "queued" && " (queued)"}
+              </Chip>
+            )}
+            {kind && <Chip>For {KIND_LABEL[kind].toLowerCase()}s</Chip>}
+            {!m.in_drive && (
+              <Chip variant="soft" color="danger">
+                No longer in Drive
+              </Chip>
+            )}
+            {m.confidence !== null && !busy && (
+              <span className="text-sm tabular-nums text-muted">Confidence {Math.round(m.confidence * 100)}%</span>
+            )}
+          </div>
+          <p className="text-xs break-all text-muted">{fileName(m.name)}</p>
         </div>
-      </div>
+      </header>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <section className="flex flex-col gap-3">
-          {views.length > 1 && (
-            <ToggleButtonGroup
-              selectionMode="single"
-              disallowEmptySelection
-              selectedKeys={[view]}
-              onSelectionChange={(keys) => setView(String([...keys][0]))}
-              size="sm"
-            >
-              {views.map((v, i) => (
-                <ToggleButton key={v.id} id={v.id}>
-                  {i > 0 && <ToggleButtonGroup.Separator />}
-                  {v.label}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-          )}
-          {full && m.files.includes(full) && (
-            <a href={fileUrl(m, full)} target="_blank" rel="noreferrer" className="text-sm text-accent">
-              Open at full size ↗
-            </a>
-          )}
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <section className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+            {views.length > 1 ? (
+              <Tabs selectedKey={view} onSelectionChange={(k) => setView(String(k))} className="min-w-0 max-w-full">
+                <Tabs.ListContainer className="w-fit max-w-full overflow-x-auto">
+                  <Tabs.List aria-label="View">
+                    {views.map((v) => (
+                      <Tabs.Tab key={v.id} id={v.id} className="whitespace-nowrap">
+                        {v.label}
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                    ))}
+                  </Tabs.List>
+                </Tabs.ListContainer>
+              </Tabs>
+            ) : (
+              <span />
+            )}
+            {full && m.files.includes(full) && (
+              <a href={fileUrl(m, full)} target="_blank" rel="noreferrer" className="text-sm text-accent">
+                Open at full size ↗
+              </a>
+            )}
+          </div>
           {m.files.length > 0 ? (
             // eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized
             <img
               src={fileUrl(m, m.files.includes(view) ? view : (m.thumb ?? "preview_original.jpg"))}
-              alt={m.name}
-              className="w-full rounded-lg bg-surface-secondary object-contain"
+              alt={name}
+              className="w-full rounded-3xl bg-surface-secondary object-contain"
             />
           ) : (
-            <div className="flex aspect-[4/3] items-center justify-center rounded-lg bg-surface-secondary text-muted">
+            <div className="flex aspect-[4/3] items-center justify-center rounded-3xl bg-surface-secondary text-muted">
               {busy ? <Spinner /> : "Not prepared yet"}
             </div>
           )}
         </section>
 
-        <aside className="flex flex-col gap-5">
-          <div className="flex flex-col gap-2">
-            {m.state === "ready" && !m.approved && (
-              <Button isPending={pending} onPress={() => run(() => approve(m.id))}>
-                Approve
-              </Button>
-            )}
-            {m.files.includes("preview_plate.jpg") && !busy && (
-              <Button variant="secondary" onPress={() => router.push(`/library/${m.id}/fix`)}>
-                Open fixer
-              </Button>
-            )}
-            <Button variant="outline" isDisabled={busy} isPending={pending} onPress={() => run(() => prepare(m.id))}>
-              {m.state === "new" ? "Prepare" : "Prepare again"}
-            </Button>
-            {m.fix && !busy && (
-              <Button variant="ghost" isPending={pending} onPress={() => run(() => saveFix(m.id, { reset: true }))}>
-                Remove my fixes
-              </Button>
-            )}
-            {m.state !== "excluded" && !busy && (
-              <div className="flex gap-2">
-                <Input
-                  aria-label="Reason for excluding"
-                  placeholder="Reason (optional)"
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  className="flex-1"
-                />
-                <Button variant="danger-soft" isPending={pending} onPress={() => run(() => exclude(m.id, reason))}>
-                  Exclude
+        <aside className="flex flex-col gap-4">
+          <Card>
+            <Card.Content className="gap-2">
+              {m.state === "ready" && !m.approved && (
+                <Button fullWidth isPending={pending} onPress={() => run(() => approve(m.id))}>
+                  Approve
                 </Button>
-              </div>
-            )}
-            {error && <p className="text-sm text-danger">{error}</p>}
-          </div>
+              )}
+              {m.files.includes("preview_plate.jpg") && !busy && (
+                <Button fullWidth variant="secondary" onPress={() => router.push(`/library/${m.id}/fix`)}>
+                  Open fixer
+                </Button>
+              )}
+              <Button
+                fullWidth
+                variant="outline"
+                isDisabled={busy}
+                isPending={pending}
+                onPress={() => run(() => prepare(m.id))}
+              >
+                {m.state === "new" ? "Prepare" : "Prepare again"}
+              </Button>
+              {m.fix && !busy && (
+                <Button
+                  fullWidth
+                  variant="ghost"
+                  isPending={pending}
+                  onPress={() => run(() => saveFix(m.id, { reset: true }))}
+                >
+                  Remove my fixes
+                </Button>
+              )}
+              {m.state !== "excluded" && !busy && (
+                <div className="mt-2 flex gap-2">
+                  <Input
+                    aria-label="Reason for excluding"
+                    placeholder="Reason (optional)"
+                    variant="secondary"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    className="min-w-0 flex-1"
+                  />
+                  <Button variant="danger-soft" isPending={pending} onPress={() => run(() => exclude(m.id, reason))}>
+                    Exclude
+                  </Button>
+                </div>
+              )}
+              {error && <p className="text-sm text-danger">{error}</p>}
+            </Card.Content>
+          </Card>
 
           {m.state === "failed" && m.error && (
-            <section className="flex flex-col gap-1">
-              <h2 className="text-sm font-semibold">Last preparation failed</h2>
-              <p className="text-sm break-words text-danger">{m.error}</p>
-            </section>
+            <Card>
+              <Card.Header>
+                <Card.Title>Last preparation failed</Card.Title>
+                <Card.Description className="break-words text-danger">{m.error}</Card.Description>
+              </Card.Header>
+            </Card>
           )}
           {m.excluded_by && (
-            <p className="text-sm text-muted">
-              Excluded by {m.excluded_by}
-              {m.exclude_reason ? `: ${m.exclude_reason}` : ""}
-            </p>
+            <Card>
+              <Card.Header>
+                <Card.Title>Excluded by {m.excluded_by}</Card.Title>
+                {m.exclude_reason && <Card.Description>{m.exclude_reason}</Card.Description>}
+              </Card.Header>
+            </Card>
           )}
 
-          <section className="flex flex-col gap-2">
-            <h2 className="text-sm font-semibold">Issues</h2>
-            {m.issues.length === 0 && <p className="text-sm text-muted">None.</p>}
-            <ul className="flex flex-col gap-2">
-              {m.issues.map((code) => (
-                <li key={code} className="text-sm">
-                  <span className="font-medium">{issueLabel(code)}</span>
-                  {BLOCKING.has(code) && <span className="text-warning"> · blocks Ready</span>}
-                  {ISSUES[code] && <p className="text-muted">{ISSUES[code].detail}</p>}
-                  {ISSUES[code]?.fix && <p className="text-muted">Fix: {ISSUES[code].fix}</p>}
-                </li>
-              ))}
-            </ul>
-            {cleared.length > 0 && (
-              <p className="text-sm text-muted">Resolved by your fix: {cleared.map(issueLabel).join(", ")}.</p>
+          <Card>
+            <Card.Header>
+              <Card.Title>Issues</Card.Title>
+              {m.issues.length === 0 && <Card.Description>None.</Card.Description>}
+            </Card.Header>
+            {m.issues.length > 0 && (
+              <Card.Content>
+                <ul className="flex flex-col gap-3">
+                  {m.issues.map((code) => (
+                    <li key={code} className="flex flex-col gap-0.5 text-sm">
+                      <span className="flex items-center gap-2 font-medium">
+                        {issueLabel(code)}
+                        {BLOCKING.has(code) && (
+                          <Chip size="sm" variant="soft" color="warning">
+                            Blocks Ready
+                          </Chip>
+                        )}
+                      </span>
+                      {ISSUES[code] && <span className="text-muted">{ISSUES[code].detail}</span>}
+                      {ISSUES[code]?.fix && <span className="text-muted">Fix: {ISSUES[code].fix}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </Card.Content>
             )}
-            {m.fixed_by && (
-              <p className="text-xs text-muted">
-                Fixed by {m.fixed_by}
-                {m.fixed_at ? ` on ${new Date(m.fixed_at).toLocaleString("en-GB")}` : ""}
-              </p>
+            {(cleared.length > 0 || m.fixed_by) && (
+              <Card.Footer className="flex-col items-start gap-1 text-xs text-muted">
+                {cleared.length > 0 && <p>Resolved by a fix: {cleared.map(issueLabel).join(", ")}.</p>}
+                {m.fixed_by && (
+                  <p>
+                    Fixed by {m.fixed_by}
+                    {m.fixed_at ? ` on ${new Date(m.fixed_at).toLocaleString("en-GB")}` : ""}
+                  </p>
+                )}
+              </Card.Footer>
             )}
-          </section>
+          </Card>
 
           {review.length > 0 && (
-            <section className="flex flex-col gap-1 text-sm">
-              <h2 className="font-semibold">Review designs</h2>
-              {review.map((r) => (
-                <p key={r.kind} className="break-all">
-                  <span className="capitalize">{r.kind}</span>: {r.design}
-                  {r.qa_ok ? (
-                    <span className="text-success"> · QA passed</span>
-                  ) : (
-                    <span className="text-danger"> · QA failed ({r.qa.join(", ")})</span>
-                  )}
-                </p>
-              ))}
-            </section>
+            <Card>
+              <Card.Header>
+                <Card.Title>Review designs</Card.Title>
+              </Card.Header>
+              <Card.Content>
+                <ul className="flex flex-col gap-3">
+                  {review.map((r) => (
+                    <li key={r.kind} className="flex flex-col gap-1 text-sm">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-muted capitalize">{r.kind}</span>
+                        <Chip size="sm" variant="soft" color={r.qa_ok ? "success" : "danger"}>
+                          {r.qa_ok ? "QA passed" : "QA failed"}
+                        </Chip>
+                      </span>
+                      <span className="break-all">{r.design}</span>
+                      {!r.qa_ok && <span className="text-xs text-danger">{r.qa.join(", ")}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </Card.Content>
+            </Card>
           )}
 
-          <section className="flex flex-col gap-1 text-sm">
-            <h2 className="font-semibold">Facts</h2>
-            {area && (
-              <p>
-                Wallpaper area: {Math.round(area[2] - area[0])} × {Math.round(area[3] - area[1])} in (
-                {Math.round((area[2] - area[0]) * 2.54)} × {Math.round((area[3] - area[1]) * 2.54)} cm)
-              </p>
-            )}
-            {m.ceiling_in && <p>Ceiling: {inchesText(m.ceiling_in)}</p>}
-            {num(metrics.planes) !== null && <p>Walls: {String(metrics.planes)}</p>}
-            {typeof metrics.scale_source === "string" && <p>Scale from: {metrics.scale_source}</p>}
-            {m.plate_kind && <p>Plate: {m.plate_kind}</p>}
-            {typeof metrics.matte === "string" && <p>Wall mask: {metrics.matte === "key" ? "AI key colour" : "colour (fallback)"}</p>}
-            {typeof m.descriptor.room_type === "string" && <p>Room: {m.descriptor.room_type.replaceAll("_", " ")}</p>}
-            {typeof m.descriptor.paper_on === "string" && <p>Paper on: {m.descriptor.paper_on}</p>}
+          <Card>
+            <Card.Header>
+              <Card.Title>Facts</Card.Title>
+            </Card.Header>
+            <Card.Content>
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+                {area && (
+                  <Fact label="Wallpaper area">
+                    {Math.round(area[2] - area[0])} × {Math.round(area[3] - area[1])} in (
+                    {Math.round((area[2] - area[0]) * 2.54)} × {Math.round((area[3] - area[1]) * 2.54)} cm)
+                  </Fact>
+                )}
+                {m.ceiling_in && <Fact label="Ceiling">{inchesText(m.ceiling_in)}</Fact>}
+                {num(metrics.planes) !== null && <Fact label="Walls">{String(metrics.planes)}</Fact>}
+                {typeof metrics.scale_source === "string" && <Fact label="Scale from">{metrics.scale_source}</Fact>}
+                {m.plate_kind && <Fact label="Plate">{m.plate_kind}</Fact>}
+                {typeof metrics.matte === "string" && (
+                  <Fact label="Wall mask">{metrics.matte === "key" ? "AI key colour" : "colour (fallback)"}</Fact>
+                )}
+                {typeof m.descriptor.paper_on === "string" && <Fact label="Paper on">{m.descriptor.paper_on}</Fact>}
+              </dl>
+            </Card.Content>
             {m.width && m.height && (
-              <p className="text-muted">
+              <Card.Footer className="text-xs tabular-nums text-muted">
                 Original {m.width} × {m.height} px
                 {m.plate_size ? ` · plate ${m.plate_size[0]} × ${m.plate_size[1]} px` : ""} · template v
                 {m.template_version ?? "–"}
-              </p>
+              </Card.Footer>
             )}
-          </section>
+          </Card>
         </aside>
       </div>
     </main>

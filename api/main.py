@@ -78,6 +78,7 @@ def summary(m: Mockup) -> dict[str, Any]:
         "template_version": m.template_version,
         "prepared_at": m.prepared_at.isoformat() if m.prepared_at else None,
         "thumb": thumb_name(mockup_dir(get_settings().data_dir, m.id)),
+        "room": (m.descriptor_json or {}).get("room_type"),  # the vision model's room type, for the library cards
     }
 
 

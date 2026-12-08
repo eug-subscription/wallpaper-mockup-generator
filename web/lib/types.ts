@@ -18,6 +18,7 @@ export type MockupSummary = {
   template_version: number | null;
   prepared_at: string | null;
   thumb: "thumb.jpg" | "thumb_original.jpg" | null; // checkerboard once prepared, else the photo
+  room: string | null; // the vision model's room type ("kids_room"), once prepared
 };
 
 export type Stroke = { mode: "add" | "remove" | "wall"; r: number; points: [number, number][] };
