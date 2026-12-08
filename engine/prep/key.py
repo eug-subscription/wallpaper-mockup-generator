@@ -6,7 +6,8 @@ guided filter. Room photos only: the design never goes near this call (CLAUDE.md
 
 The result is used only if it passes two checks: the room outside the keyed area is unchanged (as for plates,
 RENDER_ENGINE §3.2), and the keyed area lies on SAM's walls. Otherwise the pipeline retries once, then falls back to
-the colour matte and flags the mockup.
+the colour matte and flags the mockup. The model sometimes paints over part of a lamp (an arm, a bracket), so inside
+SAM's lamp masks only keyed pixels that look like the wall are kept (overpaint).
 """
 
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from engine.color import lab_of, wall_dist
 from engine.prep.mask import fill
 from engine.prep.plate import Verification, verify
 
@@ -21,8 +23,10 @@ KEYS = {"green": "#00FF00", "magenta": "#FF00FF"}
 HUES = {"green": 60, "magenta": 150}  # OpenCV hue (0-180)
 SURE = (60, 0.6)  # key colour for certain: keyness (0-255) and keyness as a share of the brightest channel
 RAMP = (0.2, 0.8)  # keyness as a share of the local key's: below the first not wall, above the second wall
-REACH = 0.03  # the keyed area is only trusted this close to SAM's walls (share of the long side)
+REACH = 0.03  # a keyed area is kept when it comes this close to SAM's walls or plants (share of the long side)
 SPECK = 0.0002  # keyed islands smaller than this share of the image are dropped
+OVERPAINT = (6.0, 12.0)  # Lab distance from the wall colour inside a lamp mask: wall below the first, lamp above
+OVERPAINT_DARK = 0.7  # darkness counts this much there (a lamp's metal is darker than the wall; shade much less so)
 ON_WALLS = 0.97  # at least this share of the keyed area must lie on SAM's walls
 MIN_AREA = 0.03  # and the keyed area must be at least this share of the image
 GUIDE_R = 0.0015  # guided-filter radius, share of the long side (6 px at 4K)
@@ -58,8 +62,20 @@ def keyness(img: np.ndarray, key: str) -> np.ndarray:
     return g - np.maximum(r, b) if key == "green" else np.minimum(r, b) - g
 
 
-def key_alpha(keyed: np.ndarray, key: str, walls: np.ndarray) -> np.ndarray:
-    """Soft alpha from the keyed image (plate size), trusted only near SAM's walls (plate size, bool)."""
+def key_alpha(
+    keyed: np.ndarray,
+    key: str,
+    walls: np.ndarray,
+    plants: np.ndarray | None = None,
+    others: np.ndarray | None = None,
+) -> np.ndarray:
+    """Soft alpha from the keyed image (plate size), anchored to SAM's walls (plate size, bool).
+
+    A keyed area is kept whole when it comes within REACH of SAM's walls or `plants` (SAM's plant masks: the model
+    paints the wall between the leaves, deep inside SAM's plant blob; and a panel SAM missed beside one it found),
+    and dropped otherwise, as are islands too small to be wall (a stray dot on the ceiling). Beyond that reach, no
+    key on `others` (SAM's ceiling and floor).
+    """
     H, W = walls.shape
     long = max(H, W)
     k = keyness(keyed, key)
@@ -69,15 +85,50 @@ def key_alpha(keyed: np.ndarray, key: str, walls: np.ndarray) -> np.ndarray:
     lo, hi = RAMP
     a = np.clip((k / np.maximum(ref, 40.0) - lo) / (hi - lo), 0, 1)
     r = max(1, round(REACH * long))
-    near = cv2.dilate(walls.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2))
-    a[near == 0] = 0
-    # drop islands too small to be wall (a stray dot on the ceiling)
+    anchor = walls if plants is None else walls | plants
+    near = cv2.dilate(anchor.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2))
+    near = near.astype(bool)
+    if others is not None:
+        a[others & ~near] = 0
     n, lab, stats, _ = cv2.connectedComponentsWithStats((a > 0.5).astype(np.uint8), connectivity=8)
-    small = np.flatnonzero(stats[:, cv2.CC_STAT_AREA] < SPECK * H * W)
-    small = small[small > 0]
-    if len(small):  # with their soft fringe
-        a[cv2.dilate(np.isin(lab, small).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)] = 0
+    keep = np.zeros(n, bool)
+    keep[np.unique(lab[near])] = True
+    big = stats[:, cv2.CC_STAT_AREA] >= SPECK * H * W
+    if plants is not None:  # the gaps between leaves are small
+        big[np.unique(lab[plants])] = True
+    keep &= big
+    keep[0] = True  # the background: its soft pixels are handled below
+    five = np.ones((5, 5), np.uint8)
+    if not keep.all():  # with their soft fringe
+        a[cv2.dilate((~keep)[lab].astype(np.uint8), five).astype(bool)] = 0
+    # soft pixels beyond the reach only as the fringe of a kept area
+    kept = cv2.dilate(((lab > 0) & keep[lab]).astype(np.uint8), five).astype(bool)
+    a[~near & ~kept] = 0
     return a.astype(np.float32)
+
+
+def overpaint(plate: np.ndarray, a: np.ndarray, lamps: np.ndarray) -> tuple[np.ndarray, float]:
+    """The key without paint on lamps: inside `lamps` (SAM's lamp masks, plate size, bool), keyed pixels are kept
+    only as far as they look like the wall, judged against the wall colour carried in from the keyed area around.
+    Returns (alpha, share of the image removed)."""
+    if not lamps.any():
+        return a, 0.0
+    H, W = a.shape
+    long = max(H, W)
+    m = round(long / 16)  # work in the lamps' bounding box, with room for the wall colour around them
+    ys, xs = np.nonzero(lamps)
+    y0, y1, x0, x1 = max(0, ys.min() - m), min(H, ys.max() + m + 1), max(0, xs.min() - m), min(W, xs.max() + m + 1)
+    box = (slice(y0, y1), slice(x0, x1))
+    inside = lamps[box]
+    lab = lab_of(plate[box].astype(np.float32))
+    wall = fill(lab, (a[box] > 0.98) & ~inside, [long / 512, long / 128, long / 32])
+    lo, hi = OVERPAINT
+    w = np.clip((hi - wall_dist(lab[inside], wall[inside], OVERPAINT_DARK)) / (hi - lo), 0, 1)
+    out = a.copy()
+    sub = out[box]
+    removed = float((sub[inside] * (1 - w)).sum() / a.size)
+    sub[inside] *= w
+    return out, removed
 
 
 def _guided(img: np.ndarray, p: np.ndarray, r: int, eps: float) -> np.ndarray:

@@ -19,7 +19,7 @@ Numbers marked *(start value)* are starting points to calibrate on the test set 
 | `original.png` | The file from Drive, untouched |
 | `plate.png` | The room image actually used (original, clean plate or upscaled) |
 | `template.npz` | `alpha` (H×W uint8, soft wall mask × 255), `protect` (uint8: mirrors, windows, doors, frames, curtains), `B` (half-size H×W×3 float16, local wall colour, sRGB 0–255), `S` (half-size H×W×3 float16, linear light map). B and S are smooth, so half size loses nothing; they're restored to full size on load. This keeps a 4K template to a few MB |
-| `meta.json` | `template_version` (4), plate size, `corners_px` (4×2: TL, TR, BR, BL of the wall plane), `wall_w_in`, `wall_h_in`, `px_per_in` (at wall centre), `px_per_in_max` (nearest point), `area_in` (wallpaper area on the wall plane: x0, y0, x1, y1), `plate_kind`, `state`, `confidence`, `issues[]`, `descriptor`, `metrics`; with several walls, `extra_planes` (the same plane fields each) and `origin_in` (where each plane sits on the unfolded wall), plus `plane_map` in the npz (which plane each pixel belongs to). To add in Phase 4: `safe_zone` for export crops |
+| `meta.json` | `template_version` (5), plate size, `corners_px` (4×2: TL, TR, BR, BL of the wall plane), `wall_w_in`, `wall_h_in`, `px_per_in` (at wall centre), `px_per_in_max` (nearest point), `area_in` (wallpaper area on the wall plane: x0, y0, x1, y1), `plate_kind`, `state`, `confidence`, `issues[]`, `descriptor`, `metrics`; with several walls, `extra_planes` (the same plane fields each) and `origin_in` (where each plane sits on the unfolded wall), plus `plane_map` in the npz (which plane each pixel belongs to). To add in Phase 4: `safe_zone` for export crops |
 | `preview_checker.jpg` | Checkerboard (12 in squares) rendered on the wall, for the admin gate |
 
 ## 3. Preparation pipeline (once per mockup)
@@ -35,7 +35,7 @@ One call returns the descriptor (HANDOVER §6.1) plus preparation hints:
 
 It runs on Gemini 3.6 Flash, with 3.8 Flash as a fallback (3.8 is often paused on kie.ai). The photo goes inline as base64, at most 1024 px on the long side. Prompt and schema: `engine/prep/describe.py`.
 
-A second, small call (`SURFACES_PROMPT`) says where the wallpaper goes (owner, 8 Dec 2026): every surface that has wallpaper or a mural in the photo, on every wall, otherwise the target wall; inside a frame or above wainscoting, only there. It returns the surfaces in words (`paper_on`) and how many surfaces and walls that is. It's a separate call so the main descriptor stays cached.
+A second, small call (`SURFACES_PROMPT`) says where the wallpaper goes (owner, 8 Dec 2026): every surface that has wallpaper or a mural in the photo, on every wall, otherwise the target wall; inside a frame or above wainscoting, only there. A corner shot (`geometry` "corner": two walls of similar size meeting in the middle) with no wallpaper on either papers both walls, in the main description's words for the target (owner, 8 Dec 2026). It returns the surfaces in words (`paper_on`) and how many surfaces and walls that is. It's a separate call so the main descriptor stays cached.
 
 ### 3.2 Plate
 One image-model call per mockup (Nano Banana 2.1 at 4K via the AI provider interface; kie.ai by default) does both jobs. The result is downloaded immediately (kie.ai deletes generated files after 14 days) and resized to the original's shape with a 4096 px long side.
@@ -47,7 +47,7 @@ One image-model call per mockup (Nano Banana 2.1 at 4K via the AI provider inter
 - Not done: a dedicated-upscaler comparison (HANDOVER §14 item 5). Nano Banana 2.1's 4K output kept the room aligned to under 1 px and passed verification, so a second upscaler wasn't needed for Phase 1.
 
 ### 3.3 Segment (SAM 3 via fal.ai)
-- Runs on the plate, downscaled to 2048 px. Text prompts: `wall`, `floor`, `ceiling`; objects to protect: `mirror`, `window`, `door`, `picture frame`, `baseboard`, `curtain`; and `plant` (§3.6). That's 10 calls, about $0.05. SAM's wall mask sometimes takes in part of a white skirting board, so the skirting is asked for separately. Objects in front of the wall (furniture, plants, people) are already left out of SAM's wall mask.
+- Runs on the plate, downscaled to 2048 px. Text prompts: `wall`, `floor`, `ceiling`; objects to protect: `mirror`, `window`, `door`, `picture frame`, `baseboard`, `curtain`; `plant` (§3.6); and `lamp` (§3.6, key-colour matte). That's 11 calls, about $0.055. SAM's wall mask sometimes takes in part of a white skirting board, so the skirting is asked for separately. Objects in front of the wall (furniture, plants, people) are already left out of SAM's wall mask.
 - `wainscoting` is asked as well (an 11th call) when the vision model reports wallpaper above wainscoting; it's taken out of the target. SAM finds it reliably; where it finds none, its wall mask had already left the panelling out.
 - Target = the largest `wall` instance (score ≥ 0.4) after removing protected objects (score ≥ 0.4). They're not enlarged: the matte (§3.6) finds the exact edge. SAM separates a moulded panel from the wall around it, and a mirror's reflection from the wall.
 - SAM's wall mask leaves real windows, mirrors, doors and frames out: on the test set, none of the 36 had any of its area inside it. One with at least 25% of its area inside the target wall mask is a patch of sunlight or shadow shaped like a window (one on the test set, 47% inside), so it joins the wall.
@@ -74,9 +74,10 @@ Implemented in `engine/prep/geometry.py`. Assumes verticals stay vertical (no ca
 
 ### 3.6 Wall matte, wall colour, light map
 **Key-colour matte (default, owner's choice 8 Dec 2026; `engine/prep/key.py`).** The image model gets the room plate and repaints the surfaces to paper (`paper_on`) in a flat chroma-key colour, changing nothing else: green, or magenta when the room has more saturated green. The prompt names what must stay unpainted (furniture, lamps, cords, plants, people, toys, curtains and rods, frames, mirrors and reflections, windows, doors, sockets, skirting, mouldings, panelling, stairs and handrails) and asks for the wall between and behind them (gaps under furniture, between leaves, inside lamp rings). Then:
-1. **Keyness:** green `G − max(R, B)`, magenta `min(R, B) − G`, as a share of the local key colour's keyness (the model's flat colour drifts and is duller in places), ramped 0.2–0.8 into alpha. Only within 3% of SAM's walls; islands under 0.02% of the image dropped (a stray dot on the ceiling).
+1. **Keyness:** green `G − max(R, B)`, magenta `min(R, B) − G`, as a share of the local key colour's keyness (the model's flat colour drifts and is duller in places), ramped 0.2–0.8 into alpha. A keyed area is kept whole when it comes within 3% of SAM's walls or plants, and dropped otherwise: the model paints the wall between the leaves, deep inside SAM's plant blob, and a panel SAM missed next to one it found (round 3: m01, m02, m06, m11, m16). Beyond that reach no key lands on SAM's ceiling or floor. Islands under 0.02% of the image are dropped (a stray dot on the ceiling), except inside plants, where the gaps between leaves are that small.
 2. **Check** (`key.check`): the room outside the keyed area unchanged (the plate check of §3.2: SSIM ≥ 0.85, worst tile ≥ 0.45, shift ≤ 2 px at 384 px), at least 97% of the keyed area on SAM's walls, and at least 3% of the image keyed. On a fail it's asked once more with a stricter prompt; then the colour matte below is used and the mockup gets `key_failed` (needs a fix). On the 5 hard rooms tried, the first key of m22 painted part of the stairs and was rejected; with the stricter wording it passed.
-3. **Refine:** a colour guided filter (radius 0.15% of the long side, 6 px at 4K) moves the alpha's edge onto the plate's own edges, along the edge only.
+3. **Lamps:** the model sometimes paints over part of a lamp, such as the foot of a sconce's arm or a lantern's bracket (m09, m22). Inside SAM's `lamp` masks, keyed pixels are kept only as far as the plate there looks like the wall (6–12 ΔE from the wall colour carried in from the keyed area around, darkness counted at 0.7). The share removed is recorded (`key_overpaint`).
+4. **Refine:** a colour guided filter (radius 0.15% of the long side, 6 px at 4K) moves the alpha's edge onto the plate's own edges, along the edge only.
 
 **Colour matte (fallback, and the golden test).** SAM's masks come from low-resolution logits: at 4K their outline is up to about 16 px off and wavy, and a plant is masked as one blob. The colour matte (`engine/prep/mask.py`) fixes that in three steps. Distances are shares of the plate's long side (px at 4K in brackets).
 1. **Straight edges.** For each side of the wall (top, bottom, left, right), the strongest image edge is found in each column within 1% (41 px) of SAM's outline, averaged over 5 columns so texture cancels out. If at least 25% of the side's columns lie on one line (RANSAC, 2 px), SAM's outline is replaced by that line wherever it's within 1% of it, anti-aliased. Without a clear image edge, the line is fitted to SAM's outline instead. Verticals stay within 3° of vertical. Where a side mostly runs out of frame, SAM's gaps of up to 0.3% (12 px) along the border are filled. Rigid protected objects (windows, doors, frames, mirrors, skirting; not curtains) get the same treatment for their own sides, applied all along a side (within 4%), because those sides are straight even where SAM's outline dips far from them; but only on image edges, because SAM's outline of an arch's top looks flat. A line only applies between its first and last supporting columns, so a mirror's straight sides don't carry on up into its arch.
@@ -86,7 +87,7 @@ Implemented in `engine/prep/geometry.py`. Assumes verticals stay vertical (no ca
 - `S` = the luminance of `lin(B) / mean_wall_colour_linear`, the same in every channel: the light changes only brightness, not colour (owner, 8 Dec 2026; with the light's colour cast kept, m13's grey mural turned blue). Normalised so the 98th percentile on the wall is 1.0, unless that leaves the wall's median below 0.7 (a bright sun patch on a dark wall): then the median is 0.7 and brightness above 1.0 rolls off smoothly towards 1.2. Evenly lit walls are unchanged.
 
 ### 3.7 Confidence and issues
-Start at 1 and subtract per issue *(start values, `engine/prep/pipeline.py`)*: `two_walls` and `plate_changed_room` 0.35, `scale_unknown` 0.3, `small_wall` (under 12% of the image) 0.2, `weak_wall_mask` (score under 0.5) and `scale_uncertain` 0.15, `ceiling_not_visible`, `floor_not_visible`, `low_line_support` (under 30%), `framed_area` and `plate_failed` 0.1, `ceiling_estimated` 0.05. Blocking issues (needs a fix whatever the score): `plate_changed_room`, `scale_unknown`, `geometry_implausible`. `not_a_room` and `no_wall` exclude.
+Start at 1 and subtract per issue *(start values, `engine/prep/pipeline.py`)*: `two_walls`, `plate_changed_room`, `key_failed` and `surfaces_missing` 0.35, `scale_unknown` and `edge_leak` 0.3, `small_wall` (under 12% of the image) 0.2, `weak_wall_mask` (score under 0.5) and `scale_uncertain` 0.15, `ceiling_not_visible`, `floor_not_visible`, `low_line_support` (under 30%) and `plate_failed` 0.1, `ceiling_estimated` 0.05. `framed_area` is recorded but costs nothing (since round 3: the key matte handles frames, and all three framed rooms it held back were good). Blocking issues (needs a fix whatever the score): `plate_changed_room`, `scale_unknown`, `geometry_implausible`, `key_failed`, `edge_leak`, `surfaces_missing`. `not_a_room` and `no_wall` exclude.
 
 States: ≥ 0.8 and no blocking issue → proposed **Ready** (the admin still clicks approve); 0.5–0.8 → **Needs a fix**; < 0.5 or unsupported geometry → **Excluded**.
 
@@ -117,6 +118,8 @@ Implemented in `engine/qa.py`, at 1600 px.
 - **Clipping:** under 2% of wall pixels blown out or crushed where the design itself isn't *(start value)*. Pixels in a sun patch (light map above 1.0, §3.6) don't count: there the paper may blow out, as it would in a photo.
 
 **Edge leak** (at preparation, `mask.edge_leak`; blocking issue `edge_leak`): old wall that would still show. Unpapered pixels (alpha < 0.1) inside what SAM is sure is wall (its masks of the walls being papered, shrunk by 0.5% of the long side, away from ceiling, floor, protected objects, plants and wainscoting), within 6 ΔE of the local wall colour, in patches that touch the paper (within 1%), at least 0.01% of the image and at most 3% (bigger is a whole wall left plain on purpose). Over 0.05% of the image: needs a fix *(start values)*.
+**Surfaces** (at preparation; blocking issue `surfaces_missing`): every surface the surfaces call listed has paper. Papered surfaces are counted as runs of image columns with paper in them (a column counts when 2% of its height is paper; a run is at least 1% of the width: panels side by side), or as wall planes, whichever is more; fewer than the surfaces listed, or fewer planes than walls listed, needs a fix (round 3: m16's third panel, m17's second wall).
+
 A failure sets `qa_failed` with the reason; the UI shows it in review rather than as a finished image.
 
 ## 6. Exports
@@ -160,6 +163,18 @@ Second review (owner, 8 Dec 2026): 1 of 28 good. The colour matte's rules on SAM
 | Stray dot of paper on the ceiling | Keyed islands under 0.02% of the image are dropped |
 | Only one wall papered where the original had wallpaper on several (m04, m12, m16, m18) | Surfaces call plus several planes (§3.1, §3.4) |
 | Grey mural turned blue (m13) | Neutral light map; dark walls with a sun patch lifted (§3.6) |
+
+Third review (owner, 8 Dec 2026): 21 of 29 good; 6 of the 8 bad rooms passed QA. Causes and fixes:
+
+| Problem | Fix |
+|---|---|
+| Old wall between leaves and flowers (m01, m02, m06, m11) | The model had painted the gaps; the key was cut 3% from SAM's walls, inside SAM's plant blob, and small gaps were dropped as specks. Keyed areas anchored to walls or plants are kept whole, specks inside plants kept (§3.6 step 1) |
+| Third panel bare (m16) | SAM's walls missed it, so the same cut dropped it. Kept whole now (§3.6 step 1) |
+| Second wall bare in a corner shot (m17) | The surfaces rule fell back to one target wall. A corner shot without wallpaper papers both walls (§3.1) |
+| Paper over the foot of a sconce's arm (m09), a lantern's bracket (m22) | The model painted over them. `lamp` prompt; only wall-coloured key inside lamps (§3.6 step 3) |
+| Room with a missing surface marked Ready | `surfaces_missing` check (§5) |
+| Three good framed rooms held back as Needs a fix (m08, m21, m22) | `framed_area` costs no confidence (§3.7) |
+| A good room excluded for `plate_changed_room` (m12) | Not a false alarm: the clean plate invented a chair rail and wainscot panelling under the paper, on both walls. The check stays as it is |
 
 ## 8. Performance
 Demo: preparation about 2 s and render about 1.2 s for 1856 × 2464 on one CPU core (classical mask). Ten renders run in parallel on RQ workers. Keep templates memory-mapped or cached in the worker to avoid reloading per render.

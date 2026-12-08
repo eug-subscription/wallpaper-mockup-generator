@@ -35,9 +35,10 @@ log = logging.getLogger(__name__)
 OBJECTS = ["mirror", "window", "door", "picture frame"]  # a "window" lying on SAM's wall is a patch of light
 RIGID = [*OBJECTS, "baseboard"]  # straight-sided: their sides are straightened; curtains' are not
 PROTECT = [*RIGID, "curtain"]
-FOLIAGE = "plant"  # SAM masks a plant as one blob; the wall between its leaves is recovered by colour
+FOLIAGE = "plant"  # SAM masks a plant as one blob; the key between its leaves is trusted (colour matte: by colour)
+LAMP = "lamp"  # the key model sometimes paints over a lamp's arm or bracket: only wall-coloured key is kept there
 WAINSCOT = "wainscoting"  # asked only when the vision model sees wallpaper above wainscoting
-PROMPTS = ["wall", "floor", "ceiling", *PROTECT, FOLIAGE]
+PROMPTS = ["wall", "floor", "ceiling", *PROTECT, FOLIAGE, LAMP]
 WALL_MIN_SCORE = 0.4
 PROTECT_MIN_SCORE = 0.4
 ON_WALL = 0.25  # a "window" or "mirror" with this share inside SAM's wall mask is light or shadow on the wall
@@ -48,6 +49,8 @@ PLANE_MIN_IMAGE = 0.02  # ... and this share of the image
 PLANE_OVERLAP = 0.5  # walls overlapping this much across the image are one plane (side by side only, in v1)
 SAM_ERROR = 0.005  # SAM's outline is this far off at most (share of the long side): its wall, shrunk by it, is sure
 LEAK_MAX = 0.0005  # old wall showing at the paper's edge over this share of the image: edge_leak (needs a fix)
+RUN_MIN_COL = 0.02  # surface_runs: a column has paper when this share of its height is papered ...
+RUN_MIN_W = 0.01  # ... and a run of such columns is a surface when it's this share of the width
 
 # Confidence: start at 1 and subtract per issue (start values, calibrated on the test set). RENDER_ENGINE §3.7.
 PENALTY = {
@@ -65,7 +68,8 @@ PENALTY = {
     "ceiling_not_visible": 0.1,
     "floor_not_visible": 0.1,
     "low_line_support": 0.1,
-    "framed_area": 0.1,
+    "framed_area": 0.0,  # recorded only: the key matte handles frames (round 3: all 3 framed rooms flagged were good)
+    "surfaces_missing": 0.35,
     "plate_failed": 0.1,
     "ceiling_estimated": 0.05,
 }
@@ -77,6 +81,7 @@ BLOCKING = {
     "scale_unknown",
     "key_failed",
     "edge_leak",
+    "surfaces_missing",
 }
 EXCLUDING = {"not_a_room", "no_wall"}
 READY_AT, EXCLUDE_BELOW = 0.8, 0.5
@@ -125,15 +130,31 @@ def _surfaces(ai: AIProvider, original: np.ndarray, descriptor: dict) -> dict:
     except AIError as e:
         log.warning("surfaces call failed: %s", e)
         s = {}
-    return {
+    out = {
         "paper_on": s.get("paper_on") or descriptor.get("target_wall", "the main wall"),
         "paper_surfaces": int(s.get("surfaces") or 1),
         "paper_walls": int(s.get("walls") or 1),
     }
+    # a corner shot (two walls of similar size meeting in the middle) with no wallpaper yet: the target is both walls,
+    # in the main description's own words (owner, 8 Dec 2026)
+    papered = set(descriptor.get("wall_has", [])) & {"wallpaper", "mural"}
+    if descriptor.get("geometry") == "corner" and out["paper_walls"] < 2 and not papered:
+        out.update(paper_on=descriptor.get("target_wall") or out["paper_on"], paper_surfaces=2, paper_walls=2)
+    return out
 
 
-def _key(ai: AIProvider, plate: np.ndarray, surfaces: str, walls: np.ndarray, metrics: dict) -> np.ndarray | None:
-    """Key-colour alpha (plate size, unrefined) if it verifies, after one retry; else None."""
+def _key(
+    ai: AIProvider,
+    plate: np.ndarray,
+    surfaces: str,
+    walls: np.ndarray,
+    plants: np.ndarray,
+    others: np.ndarray,
+    lamps: np.ndarray,
+    metrics: dict,
+) -> np.ndarray | None:
+    """Key-colour alpha (plate size, unrefined) if it verifies, after one retry; else None. All masks at plate size:
+    SAM's walls, plants, ceiling and floor (`others`) and lamps."""
     colour = key.pick_key(plate)
     metrics["key_colour"] = colour
     for retry in (False, True):
@@ -143,8 +164,8 @@ def _key(ai: AIProvider, plate: np.ndarray, surfaces: str, walls: np.ndarray, me
             log.warning("key edit failed: %s", e)
             continue
         keyed = cv2.resize(keyed, (plate.shape[1], plate.shape[0]), interpolation=cv2.INTER_AREA)
-        a = key.key_alpha(keyed, colour, walls)
-        c = key.check(plate, keyed, a, walls)
+        a = key.key_alpha(keyed, colour, walls, plants, others)
+        c = key.check(plate, keyed, a, walls | plants)
         metrics.update(
             key_ssim=c.room.ssim,
             key_worst_tile=c.room.worst_tile,
@@ -154,6 +175,8 @@ def _key(ai: AIProvider, plate: np.ndarray, surfaces: str, walls: np.ndarray, me
             key_retry=retry,
         )
         if c.ok:
+            a, removed = key.overpaint(plate, a, lamps)
+            metrics["key_overpaint"] = round(removed, 5)
             return a
     return None
 
@@ -206,6 +229,16 @@ def split_planes(paper: np.ndarray, walls: list[Mask]) -> list[np.ndarray]:
     elif rest.any():
         merged[0] = merged[0] | rest
     return merged
+
+
+def surface_runs(paper: np.ndarray) -> int:
+    """Papered surfaces side by side: runs of image columns with paper in them (panels, or walls with a gap between),
+    at least RUN_MIN_W of the width; a column counts when RUN_MIN_COL of its height is paper."""
+    s = 1024 / max(paper.shape)
+    size = (max(1, round(paper.shape[1] * s)), max(1, round(paper.shape[0] * s)))
+    has = cv2.resize(paper.astype(np.float32), size, interpolation=cv2.INTER_AREA).mean(0) >= RUN_MIN_COL
+    edges = np.flatnonzero(np.diff(np.r_[0, has.astype(np.int8), 0]))
+    return int(((edges[1::2] - edges[::2]) >= RUN_MIN_W * size[0]).sum())
 
 
 def _span(mask: np.ndarray) -> tuple[float, float]:
@@ -353,8 +386,11 @@ def prepare_mockup(
     keyed = None
     if ai is not None:
         walls_p = upsample(_union(walls, WALL_MIN_SCORE, shape) | target, (pw, ph))
-        keyed = _key(ai, plate, paper_on, walls_p, metrics)
-        del walls_p
+        plants_p = upsample(_union(seg[FOLIAGE], PROTECT_MIN_SCORE, shape), (pw, ph))
+        others_p = upsample(_union(seg["ceiling"] + seg["floor"], SURFACE_MIN_SCORE, shape), (pw, ph))
+        lamps_p = upsample(_union(seg[LAMP], PROTECT_MIN_SCORE, shape), (pw, ph))
+        keyed = _key(ai, plate, paper_on, walls_p, plants_p, others_p, lamps_p, metrics)
+        del walls_p, plants_p, others_p, lamps_p
         if keyed is None:
             issues.append("key_failed")
     if keyed is None and descriptor.get("paper_walls", 1) > 1:
@@ -480,6 +516,11 @@ def prepare_mockup(
     metrics["edge_leak"] = round(leak, 5)
     if leak > LEAK_MAX:
         issues.append("edge_leak")
+    # QA: every surface the surfaces call listed has paper (panels side by side, or walls, each a plane)
+    papered = max(surface_runs(alpha > 0.5), len(planes))
+    metrics["surfaces_papered"] = papered
+    if papered < descriptor.get("paper_surfaces", 1) or len(planes) < descriptor.get("paper_walls", 1):
+        issues.append("surfaces_missing")
 
     confidence, state = score(issues)
     issues = sorted(set(issues))

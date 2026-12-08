@@ -32,14 +32,80 @@ def test_key_alpha_recovers_the_wall_round_thin_objects():
     assert (a[~objects] > 0.95).mean() > 0.999
 
 
-def test_key_alpha_drops_specks_and_keeps_away_from_other_surfaces():
+def test_key_alpha_drops_specks_and_keeps_off_other_surfaces():
     img, objects = room()
-    keyed = keyed_version(img, objects, "magenta")
-    keyed[5:8, 300:303] = (255, 0, 255)  # a stray dot ...
     walls = np.zeros(objects.shape, bool)
-    walls[20:, :290] = True  # ... far from SAM's walls, and the walls stop short of the top
-    a = key.key_alpha(keyed, "magenta", walls)
+    walls[40:, :290] = True
+    keyed = img.copy()
+    keyed[walls & ~objects] = (255, 0, 255)
+    keyed[5:8, 300:303] = (255, 0, 255)  # a stray dot far from SAM's walls
+    keyed[:40, 100:200] = (255, 0, 255)  # paint spilling from the wall onto the ceiling
+    ceiling = np.zeros(objects.shape, bool)
+    ceiling[:38] = True
+    a = key.key_alpha(keyed, "magenta", walls, others=ceiling)
     assert a[6, 301] == 0
+    assert (a[:25, 100:200] == 0).all()  # cut on the ceiling beyond the reach (10 px here)
+    assert (a[35:40, 110:190] > 0.95).all()  # but not within it: SAM's outlines are coarse
+
+
+def test_key_alpha_trusts_the_key_between_leaves_and_on_a_panel_sam_missed():
+    h, w = 240, 320
+    img = np.full((h, w, 3), (190, 205, 215), np.uint8)
+    keyed = img.copy()
+    keyed[20:200, 20:200] = (255, 0, 255)  # the wall SAM found
+    walls = np.zeros((h, w), bool)
+    walls[20:200, 20:200] = True
+    keyed[60:140, 205:300] = (255, 0, 255)  # a panel beside it, past a moulding, that SAM missed
+    plants = np.zeros((h, w), bool)
+    plants[100:200, 60:180] = True  # a plant blob SAM cut out of its wall ...
+    walls &= ~plants
+    gaps = np.zeros((h, w), bool)
+    gaps[120:200:8, 70:170:8] = True  # ... with the wall in small gaps between its leaves
+    keyed[(plants & ~gaps)] = (40, 90, 40)
+    a = key.key_alpha(keyed, "magenta", walls, plants)
+    assert (a[gaps] > 0.95).all()  # deep inside the blob and tiny: kept
+    assert (a[60:140, 205:300] > 0.95).all()  # kept whole, far beyond the reach (10 px here)
+    assert (key.key_alpha(keyed, "magenta", walls)[gaps] == 0).all()  # without the plant masks: specks, dropped
+    ceiling = np.zeros((h, w), bool)
+    ceiling[:, 260:] = True
+    a = key.key_alpha(keyed, "magenta", walls, plants, ceiling)
+    assert (a[60:140, 265:300] == 0).all() and (a[60:140, 205:255] > 0.95).all()  # never on the ceiling beyond reach
+
+
+def test_overpaint_keeps_only_wall_coloured_key_inside_a_lamp():
+    img, objects = room()
+    lamp = np.zeros(objects.shape, bool)
+    lamp[110:190, 80:160] = True  # SAM's lamp mask, larger than the lamp
+    a = (~objects | lamp).astype(np.float32)  # the model painted over the lamp (the cord above it is right)
+    out, removed = key.overpaint(img, a, lamp)
+    assert (out[objects & lamp] < 0.05).all()  # the dark lamp unpapered again
+    assert (out[lamp & ~objects] > 0.95).all()  # the wall round it inside the mask stays papered
+    assert (out[~lamp] == a[~lamp]).all() and removed > 0
+
+
+def test_surface_runs_counts_panels_side_by_side():
+    from engine.prep.pipeline import surface_runs
+
+    paper = np.zeros((200, 600), bool)
+    for x0 in (20, 220, 420):
+        paper[30:170, x0 : x0 + 160] = True
+    assert surface_runs(paper) == 3
+    paper[30:170, 180:220] = True  # two walls meeting: one run (planes tell them apart)
+    assert surface_runs(paper) == 2
+
+
+def test_corner_shot_without_wallpaper_papers_both_walls():
+    from engine.prep.pipeline import _surfaces
+
+    class AI:
+        def describe(self, image, prompt, schema):
+            return {"paper_on": "the left wall", "surfaces": 1, "walls": 1}
+
+    corner = {"geometry": "corner", "wall_has": ["art"], "target_wall": "the corner walls behind the shelf"}
+    s = _surfaces(AI(), None, corner)
+    assert s == {"paper_on": "the corner walls behind the shelf", "paper_surfaces": 2, "paper_walls": 2}
+    assert _surfaces(AI(), None, {**corner, "wall_has": ["wallpaper"]})["paper_walls"] == 1  # only where paper is
+    assert _surfaces(AI(), None, {**corner, "geometry": "frontal"})["paper_walls"] == 1
 
 
 def test_key_check_rejects_a_changed_room_and_paint_off_the_walls():
