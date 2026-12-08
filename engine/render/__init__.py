@@ -32,11 +32,10 @@ def render(
     Mural: size_in is the mural's (width, height); default the area's height, width from the artwork.
     Pattern: size_in[0] is the repeat width; default 28 in.
     """
-    P = tpl.homography()
     if kind == "mural":
-        D, placement, M = place_mural(design, tpl, P, size_in, offset_in)
+        D, placement, M = place_mural(design, tpl, size_in, offset_in)
     elif kind == "pattern":
-        D, placement, M = tile_pattern(design, tpl, P, size_in[0] if size_in else DEFAULT_REPEAT_IN)
+        D, placement, M = tile_pattern(design, tpl, size_in[0] if size_in else DEFAULT_REPEAT_IN)
     else:
         raise ValueError(f"unknown kind: {kind!r}")
     return Rendered(composite(plate, D, tpl.alpha, tpl.B, tpl.S), D, placement, M)

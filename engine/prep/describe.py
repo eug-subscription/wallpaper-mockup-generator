@@ -70,3 +70,21 @@ SCHEMA = {
 SCHEMA["required"] = list(SCHEMA["properties"])
 
 NEEDS_CLEAN = {"wallpaper", "mural", "art", "text", "logo"}
+
+# Where the wallpaper goes (owner, 8 Dec 2026): every surface that has wallpaper or a mural in the photo, otherwise
+# the target wall; inside a frame, only inside it. A second, separate call, so the descriptor above stays cached.
+SURFACES_PROMPT = """You prepare interior photos for a wallpaper mockup tool. Say where the new wallpaper goes.
+- paper_on: every wall surface that is covered by wallpaper or a mural in this photo now, on every wall, in a few \
+words each (for example "the back wall behind the bed and the left wall beside the door", or "the three moulded \
+panels on the left wall"). If no surface has wallpaper or a mural, the main wall where wallpaper would be shown: \
+usually the largest, most frontal wall, or a clear feature wall. When the wallpaper sits inside a frame, panel, arch \
+or niche, or above wainscoting, say that it goes only inside the frame or above the wainscoting.
+- surfaces: how many separate surfaces that is (each wall, panel or framed area counts once).
+- walls: on how many different walls those surfaces are."""
+
+SURFACES_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {"paper_on": _STR, "surfaces": {"type": "integer"}, "walls": {"type": "integer"}},
+    "required": ["paper_on", "surfaces", "walls"],
+}

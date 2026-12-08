@@ -87,6 +87,19 @@ def boundary_points(wall, other, cols, side, max_gap):
     return np.array(xs, float), np.array(ys, float)
 
 
+def _through(point: tuple[float, float], other: Line, horizon: float) -> Line:
+    """The line through `point` that meets `other` on the horizon: with a level camera, a wall's horizontal lines
+    (ceiling, floor) vanish at one point on the horizon."""
+    px, py = point
+    if abs(other.k) < 1e-4:
+        return Line(0.0, py, 0.0)
+    xv = (horizon - other.b) / other.k
+    if abs(xv - px) < 1:
+        return Line(0.0, py, 0.0)
+    k = (horizon - py) / (xv - px)
+    return Line(float(k), float(py - k * px), 0.0)
+
+
 def wall_geometry(
     target: np.ndarray,
     walls: np.ndarray,
@@ -94,8 +107,14 @@ def wall_geometry(
     floor: np.ndarray | None,
     ceiling_estimate_in: float | None = None,
     visible_width_estimate_in: float | None = None,
+    corner: tuple[float, float, float] | None = None,
 ) -> WallGeometry:
-    """Wall plane and scale. `target` is the wallpaper area, `walls` all wall masks; all H×W bool."""
+    """Wall plane and scale. `target` is the wallpaper area, `walls` all wall masks; all H×W bool.
+
+    `corner` (x, ceiling y, floor y), for a second wall: where it meets the main wall, whose height there is known.
+    A line out of frame is then drawn through the corner so the two lines meet on the horizon (taken as the image's
+    middle row), and scale comes from the shared ceiling height.
+    """
     H, W = target.shape
     issues: list[str] = []
     metrics: dict = {}
@@ -134,7 +153,17 @@ def wall_geometry(
     target_w_px = xR - xL
     est_ppi = target_w_px / visible_width_estimate_in if visible_width_estimate_in else None
 
-    if top and bottom:
+    if corner is not None and not (top and bottom):
+        xc_, yt, yb = corner
+        if top is None and bottom is None:
+            top, bottom = Line(0.0, yt, 0.0), Line(0.0, yb, 0.0)
+        elif top is None:
+            top = _through((xc_, yt), bottom, H / 2)
+        else:
+            bottom = _through((xc_, yb), top, H / 2)
+        scale_source = "corner"
+        wall_h_in = ceiling_in
+    elif top and bottom:
         scale_source = "ceiling"
         wall_h_in = ceiling_in
     else:

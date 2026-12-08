@@ -289,7 +289,34 @@ def wall_alpha(
 
     if override is not None:
         alpha = np.where(np.isnan(override), alpha, override).astype(np.float32)
+    sure, B = wall_colour(plate, alpha)
+    return alpha, sure, B
+
+
+def wall_colour(plate: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(sure, B): the pixels that are wall for certain, and the local wall colour (BGR 0-255) everywhere."""
+    long = max(alpha.shape)
+    r = max(2, round(BAND * long))
     sure = cv2.erode((alpha > 0.98).astype(np.uint8), _disk(1)).astype(bool)
-    scale = long / 2048
-    B = fill(plate.astype(np.float32), sure, [3 * scale, r, 4 * r, 16 * r, long / 4])
-    return alpha, sure, B.astype(np.float32)
+    B = fill(plate.astype(np.float32), sure, [3 * long / 2048, r, 4 * r, 16 * r, long / 4])
+    return sure, B.astype(np.float32)
+
+
+LEAK_DIST = 6.0  # Lab distance: unpapered pixels this close to the local wall colour look like old wall
+LEAK_MIN = 0.0001  # an unpapered wall-coloured patch counts from this share of the image (about 40 × 40 px at 4K)
+
+
+def edge_leak(plate: np.ndarray, alpha: np.ndarray, B: np.ndarray, sure_wall: np.ndarray) -> float:
+    """Share of the image where old wall would still show: unpapered (alpha < 0.1), inside what SAM is sure is wall
+    (`sure_wall`, plate size: its wall masks shrunk by its own error, away from other surfaces and objects), with the
+    wall's own colour, in patches big enough to see. A check on the matte, whatever made it (QA, RENDER_ENGINE §5)."""
+    s = 1024 / max(alpha.shape)  # judged at 1024 px: patches, not single pixels
+    size = (max(1, round(alpha.shape[1] * s)), max(1, round(alpha.shape[0] * s)))
+    small = lambda x: cv2.resize(x, size, interpolation=cv2.INTER_AREA)  # noqa: E731
+    lab, ref = lab_of(small(plate).astype(np.float32)), lab_of(small(B))
+    cand = (small(alpha) < 0.1) & (small(sure_wall.astype(np.uint8)) > 0)
+    cand &= np.linalg.norm(lab - ref, axis=-1) < LEAK_DIST
+    n, _, stats, _ = cv2.connectedComponentsWithStats(cand.astype(np.uint8), connectivity=8)
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    total = size[0] * size[1]
+    return float(areas[areas >= LEAK_MIN * total].sum() / total)

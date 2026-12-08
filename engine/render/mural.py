@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 
 from engine.color import lab_of
+from engine.render.pattern import strip_to_image, warp_planes
 from engine.template import Template
 
 PROTECT_PENALTY = 0.5  # salient artwork behind a mirror, window or door counts against an offset
@@ -25,8 +26,8 @@ def saliency(design):
     return cv2.GaussianBlur(s, (0, 0), max(design.shape[:2]) / 100)
 
 
-def place_mural(design, tpl: Template, P, size_in=None, offset_in=None):
-    """Warp a mural onto the wallpaper area.
+def place_mural(design, tpl: Template, size_in=None, offset_in=None):
+    """Warp a mural onto the wallpaper area (with several walls, the area on the unfolded wall: it spans them).
 
     Default size: the area's height, width from the artwork. If that's narrower than the area, the mural takes the
     area's width instead and is cropped top or bottom, so it always covers the whole area, like a made-to-measure
@@ -35,8 +36,9 @@ def place_mural(design, tpl: Template, P, size_in=None, offset_in=None):
     design pixels to image pixels.
     """
     W, H = tpl.size
-    x0, y0, x1, y1 = tpl.area_in
+    x0, y0, x1, y1 = tpl.strip_area()
     aw, ah = x1 - x0, y1 - y0
+    Qs = strip_to_image(tpl)
     dh, dw = design.shape[:2]
     if size_in:
         mw, mh = size_in
@@ -44,7 +46,7 @@ def place_mural(design, tpl: Template, P, size_in=None, offset_in=None):
         mh = max(ah, aw * dh / dw)
         mw = mh * dw / dh
     # one design pixel ≈ one output pixel at the wall's nearest point; never upscale the source
-    target_w = min(dw, int(round(mw * tpl.px_per_in_max)))
+    target_w = min(dw, int(round(mw * max(p.px_per_in_max for p in tpl.planes()))))
     d = cv2.resize(design, (target_w, int(round(target_w * dh / dw))), interpolation=cv2.INTER_AREA)
     k = mw / d.shape[1]  # inches per design pixel
 
@@ -64,15 +66,27 @@ def place_mural(design, tpl: Template, P, size_in=None, offset_in=None):
         a_s = cv2.resize(tpl.alpha, size_s, interpolation=cv2.INTER_AREA)
         p_s = cv2.resize(tpl.protect.astype(np.float32), size_s, interpolation=cv2.INTER_AREA)
         weight = a_s - PROTECT_PENALTY * p_s
+        masks = [
+            None if m is None else cv2.resize(m.astype(np.uint8), size_s, interpolation=cv2.INTER_NEAREST) > 0
+            for m in tpl.plane_masks()
+        ]
+        down = np.diag([1 / small, 1 / small, 1])
         best = -np.inf
         for cx, cy in candidates:
-            M = np.diag([1 / small, 1 / small, 1]) @ P @ np.array([[k, 0, cx], [0, k, cy], [0, 0, 1]])
-            score = float((cv2.warpPerspective(sal, M, size_s) * weight).sum())
+            T = np.array([[k, 0, cx], [0, k, cy], [0, 0, 1]])
+            seen = None
+            for Q, m in zip(Qs, masks, strict=True):
+                w = cv2.warpPerspective(sal, down @ Q @ T, size_s)
+                seen = w if seen is None else np.where(m, w, seen)
+            score = float((seen * weight).sum())
             if score > best:
                 best, (ox, oy) = score, (float(cx), float(cy))
-    M = P @ np.array([[k, 0, ox], [0, k, oy], [0, 0, 1]])
+    T = np.array([[k, 0, ox], [0, k, oy], [0, 0, 1]])
     # the mural covers the area; reflection only fills the area's outermost fringe (RENDER_ENGINE §4.2)
-    D = cv2.warpPerspective(d, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101)
+    D = warp_planes(
+        tpl, lambda Q: cv2.warpPerspective(d, Q @ T, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101)
+    )
+    M = Qs[0] @ T
     placement = dict(
         mural_w_in=round(mw, 2),
         mural_h_in=round(mh, 2),

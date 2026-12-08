@@ -79,14 +79,23 @@ def test_mural_fills_area_height_and_never_upscales_design():
     assert r.placement["mural_h_in"] == 20.0 and r.placement["mural_w_in"] == 40.0
 
 
-def test_light_map_brightest_2_percent_is_one():
+def test_light_map_evenly_lit_wall_brightest_2_percent_is_one():
     rng = np.random.default_rng(1)
-    B = rng.uniform(60, 220, (64, 64, 3)).astype(np.float32)
+    B = rng.uniform(170, 220, (64, 64, 3)).astype(np.float32)
     core = np.zeros((64, 64), np.uint8)
     core[8:56, 8:56] = 1
     S = light_map(B, core)
-    Y = 0.0722 * S[..., 0] + 0.7152 * S[..., 1] + 0.2126 * S[..., 2]
-    assert np.percentile(Y[core.astype(bool)], 98) == pytest.approx(1.0, abs=1e-4)
+    assert np.percentile(S[..., 1][core.astype(bool)], 98) == pytest.approx(1.0, abs=1e-4)
+
+
+def test_light_map_is_neutral_and_a_sun_patch_does_not_darken_the_wall():
+    B = np.zeros((64, 64, 3), np.float32)
+    B[:] = (70, 60, 40)  # dark, warm-tinted wall in shade ...
+    B[20:40, 20:40] = (200, 225, 250)  # ... with a bright sun patch
+    S = light_map(B, np.ones((64, 64), bool))
+    assert np.allclose(S[..., 0], S[..., 1]) and np.allclose(S[..., 1], S[..., 2])  # brightness only, no colour
+    assert np.median(S[..., 1]) == pytest.approx(0.7, abs=1e-3)  # the shaded wall isn't left dark
+    assert 1.0 < S[30, 30, 1] <= 1.2  # the patch is brighter but rolls off
 
 
 def test_composite_keeps_room_where_alpha_is_zero():

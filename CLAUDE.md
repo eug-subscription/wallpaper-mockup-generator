@@ -19,7 +19,7 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
 
 ## Non-negotiables
 1. **Never let generative AI touch design pixels.** The design may only be resized, warped, tiled, cropped and multiplied by the light map. The image model never receives the design file. The chat model may receive a downscaled copy of the design (at most 1024 px on the long side), for description only.
-2. Generative AI is allowed **only on room photos**: clean plates (removing existing wallpaper, art, text or logos from the target wall), upscaling, and gap-filling rooms. Later, décor recolouring is allowed, with the exact wallpaper pasted back. Every AI-edited room is verified (the room outside the wall must be unchanged) before use.
+2. Generative AI is allowed **only on room photos**: clean plates (removing existing wallpaper, art, text or logos from the surfaces to be papered), upscaling, key-colour wall masks (the surfaces to be papered painted a flat key colour, used only as a mask; owner, 8 Dec 2026), and gap-filling rooms. Later, décor recolouring is allowed, with the exact wallpaper pasted back. Every AI-edited room is verified (the room outside the wall must be unchanged) before use.
 3. **Nothing is written to Drive until the user clicks Save.** Never delete, move or overwrite anything in Drive. The service account is read-only.
 4. Only mockups in state **Ready** can be selected. Never use AI-only rendering as a fallback.
 5. **Secrets:** never commit `.env`, `secrets/` or tokens; never log secrets or tokens; `.env.example` lists names only. Store the Drive refresh token encrypted.

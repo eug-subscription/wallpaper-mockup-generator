@@ -89,10 +89,14 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **One image call per mockup** (Phase 1): Nano Banana 2.1 at 4K does the clean plate and the upscale together (about $0.045), then the original's colours are restored outside the target wall (RENDER_ENGINE §3.2).
 - **Murals always cover the wallpaper area** (8 Dec 2026, after the owner's first review: murals were stretched at the wall's edges). By default a mural is the wall's height with width from the artwork; if that's narrower than the wall, it takes the wall's width instead and is cropped top or bottom. The design is never stretched; the crop shows the most artwork (RENDER_ENGINE §4.2).
 - **Wall matte** (8 Dec 2026, same review: rough edges). SAM 3's outlines are coarse at 4K, so straight edges snap to the image's own edges, the rest is matted by colour in a band round SAM's outline, and wall between a plant's leaves is recovered by colour (RENDER_ENGINE §3.6). Template version 3.
+- **Wall mask from an AI key colour** (owner, 8 Dec 2026, after the second review: 1 of 28 good, edges round objects in almost every room). Hand-tuned colour rules on SAM's coarse masks had stopped improving. Three sources were compared on 5 hard rooms (`scripts/out/compare/mask-sources.jpg`): BiRefNet matting on fal.ai (worst: it keys on whatever looks like the main object), SAM 3 on 1024 px crops (better, but fringes on thin parts; about $0.055 per mockup), and the owner's choice: **Nano Banana repaints the surfaces to be papered on the room plate in a flat key colour** (green or magenta, whichever the room lacks), changing nothing else. Code keys it into the alpha and moves the edge onto the plate's own edges with a small guided filter. It's verified like a plate (room outside unchanged; keyed area on SAM's walls), retried once with a stricter prompt, and otherwise the colour matte is used and the mockup needs a fix (`key_failed`). Room photos only; the design never goes near it. $0.045 and about 1 minute per mockup, once (about $16 for the 356-mockup library). SAM 3 stays for geometry and as the cross-check. RENDER_ENGINE §3.6. Template version 4.
+- **Which surfaces get paper** (owner, 8 Dec 2026): every surface that has wallpaper or a mural in the original photo, on every wall, otherwise the target wall; inside a frame, panel or above wainscoting, only there. A small vision-model call lists the surfaces (`describe.SURFACES_PROMPT`); the clean plate and the key paint all of them. Several walls are supported: each wall gets its own plane, scale and homography, and patterns and murals are laid out on the walls "unfolded" side by side, so a pattern carries on round a corner and a mural spans both walls (RENDER_ENGINE §3.4, §4). v1 handles walls side by side, meeting at vertical corners.
+- **Colour** (owner, 8 Dec 2026, from `scripts/out/compare/m13-colour-cast.jpg`): the light changes only brightness, not colour, so the design keeps its own colours; and a bright sun patch no longer darkens the rest of the wall (the wall's median brightness is lifted to at least 0.7, brighter patches roll off). Evenly lit rooms keep their brightness (RENDER_ENGINE §3.6).
+- **Mural size confirmed** (owner, 8 Dec 2026): a mural always covers the wallpaper area, scaled to the area's height, or its width when the artwork is too narrow, and cropped top or bottom; never stretched (§14 item 7).
 
 ### 2.3 Architecture decisions (Nov 2026)
 - **Deterministic rendering.** Code places the design: warp, tile or crop, lit by the room's own light map. Generative AI never touches design pixels.
-- **AI is used for:** choosing mockups (vision model); preparing room photos once per mockup (SAM 3 wall masks, removing wall art, plain-wall plates, upscaling); and optionally generating empty rooms to fill library gaps. Every AI-prepared room is checked before it's used.
+- **AI is used for:** choosing mockups (vision model); preparing room photos once per mockup (SAM 3 wall masks, removing wall art, plain-wall plates, upscaling, key-colour wall masks since 8 Dec 2026); and optionally generating empty rooms to fill library gaps. Every AI-prepared room is checked before it's used.
 - **Hosting on Elestio:** one VM (CI/CD target) deployed from GitHub, plus managed PostgreSQL.
 - **Google Cloud** is used only for Drive access, Google sign-in and the Picker API (since 7 Dec 2026, §2.2). Nothing is hosted there.
 - **SAM 3 via fal.ai** for wall segmentation (Roboflow until 7 Dec 2026, §2.2). **kie.ai** for vision (a Gemini Flash chat model) and for room-photo edits (Nano Banana); it replaced the direct Gemini API on 7 Dec 2026 (§2.2).
@@ -292,7 +296,7 @@ On one real mockup (1856 × 2464, frontal wall with a bed, plant, nightstand and
 ### 5.4 Quality gate (decision 6, approved 7 Dec 2026)
 - **Ready:** high confidence; the admin approves with one click after a checkerboard preview. Only Ready mockups are selectable.
 - **Needs a fix:** medium confidence. The admin page shows the issue, and a 30-second in-app fixer resolves it: drag the four wall corners, brush wall in or out, or set the ceiling height. No Photoshop.
-- **Excluded:** low confidence or unsupported geometry (curved walls, and multi-wall rooms in v1). The reason is shown; the mockup is never picked.
+- **Excluded:** low confidence or unsupported geometry (curved walls; walls one above the other rather than side by side). The reason is shown; the mockup is never picked.
 - **Every render** gets automatic QA. A failure goes back to review with the reason, not to the user as a finished image.
 - **No AI-only rendering** of the design, ever. A mockup that can't be prepared is fixed or excluded.
 - Thresholds are calibrated on the test set in Phase 1.
@@ -576,7 +580,7 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 4. `drive.file` + Picker: creating files inside the picked existing folder (Phase 4).
 5. Upscaler choice: **Phase 1 uses Nano Banana 2.1 at 4K** ($0.045). It kept rooms aligned to under 1 px but shifts colours slightly and invents fine texture, so the original's colours are restored afterwards (RENDER_ENGINE §3.2). A dedicated upscaler wasn't compared; revisit only if the owner sees texture artefacts.
 6. Export JPG quality versus file size (Phase 4).
-7. Mural default size when the user gives none: wall height × the artwork's aspect, or wall width when that's too narrow to cover the wall (8 Dec 2026). Confirm with the owner in the second test-set review.
+7. ~~Mural default size when the user gives none~~ **Confirmed by the owner, 8 Dec 2026:** wall height × the artwork's aspect, or wall width when that's too narrow to cover the wall, cropped top or bottom; never stretched (§2.2).
 8. ~~**Etsy shape versus portrait mockups** (§8).~~ Decided 7 Dec 2026: mixed 4:3, 3:4 and square, first photo 4:3; room photos upscaled to 4K.
 9. **"With human/pet" slot:** the owner wrote it as one item. The plan splits it into one slot with a person and one with a pet (§6.3); confirm, or merge into a single slot and free one for another themed room.
 10. **Décor recolouring:** the manual prompt allows adjusting furniture and bedding colours to suit the design. It is not in v1 (§15); confirm the owner accepts that.
@@ -595,7 +599,7 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 ## 15. Later (not in v1)
 - **Matching décor:** AI recolours cushions and bedding to suit the design, then the exact wallpaper is pasted back on top so the design can't drift (the manual prompt allows décor recolouring).
 - **Listing copy in the same app:** Etsy title, description, 11 alt texts and 13 tags, using the existing ListingGen rules from the owner's "Wallpaper Listings v2" Claude project.
-- Rooms with several walls; corners.
+- Walls one above the other, or seen through an opening (v1 handles walls side by side, meeting at vertical corners, §2.2).
 - Video pans and zoom variants; automatic detail crops as extra images.
 - Direct publishing to Etsy and Shopify via their APIs.
 
