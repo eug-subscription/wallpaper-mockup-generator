@@ -206,7 +206,10 @@ function setup() {
   window.onkeydown = e => {
     if (e.target.tagName === 'TEXTAREA') { if (e.key === 'Escape') e.target.blur(); return; }
     const k = e.key.toLowerCase();
-    if (e.key === ' ') { e.preventDefault(); if (!before) { before = true; show(); } return; }
+    if (e.key === ' ') {
+      e.preventDefault(); document.activeElement?.blur?.();  // Space must not press a focused button
+      if (!before) { before = true; show(); } return;
+    }
     if (e.key === 'ArrowRight' || k === 'j') step(1);
     else if (e.key === 'ArrowLeft' || k === 'k') step(-1);
     else if (k === 'g') mark('good');
@@ -246,6 +249,8 @@ def _caption(r: dict, t: str) -> str:
         check = f" · room unchanged check {m['plate_ssim']}" if "plate_ssim" in m else ""
         return f"Room plate: {kind.get(r.get('plate_kind'), '')}{check}"
     if t == "checker":
+        if "wall_in" not in r:
+            return ""
         planes = m.get("planes_in")
         walls = (
             " + ".join(f"{w} × {h} in" for w, h in planes) if planes else f"{r['wall_in'][0]} × {r['wall_in'][1]} in"

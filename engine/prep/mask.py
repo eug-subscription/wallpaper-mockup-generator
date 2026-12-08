@@ -303,20 +303,58 @@ def wall_colour(plate: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.nd
 
 
 LEAK_DIST = 6.0  # Lab distance: unpapered pixels this close to the local wall colour look like old wall
-LEAK_MIN = 0.0001  # an unpapered wall-coloured patch counts from this share of the image (about 40 × 40 px at 4K)
+LEAK_MIN = 0.0001  # an unpapered wall-coloured patch counts from this share of the image (about 40 × 40 px at 4K) ...
+LEAK_WHOLE = 0.03  # ... up to this share: bigger is a whole wall left plain on purpose, not a leak
+LEAK_NEAR = 0.01  # and only next to the paper (share of the long side)
 
 
 def edge_leak(plate: np.ndarray, alpha: np.ndarray, B: np.ndarray, sure_wall: np.ndarray) -> float:
     """Share of the image where old wall would still show: unpapered (alpha < 0.1), inside what SAM is sure is wall
     (`sure_wall`, plate size: its wall masks shrunk by its own error, away from other surfaces and objects), with the
-    wall's own colour, in patches big enough to see. A check on the matte, whatever made it (QA, RENDER_ENGINE §5)."""
+    wall's own colour, in patches next to the paper, big enough to see but smaller than a whole wall. A check on the
+    matte, whatever made it (QA, RENDER_ENGINE §5)."""
     s = 1024 / max(alpha.shape)  # judged at 1024 px: patches, not single pixels
     size = (max(1, round(alpha.shape[1] * s)), max(1, round(alpha.shape[0] * s)))
     small = lambda x: cv2.resize(x, size, interpolation=cv2.INTER_AREA)  # noqa: E731
     lab, ref = lab_of(small(plate).astype(np.float32)), lab_of(small(B))
     cand = (small(alpha) < 0.1) & (small(sure_wall.astype(np.uint8)) > 0)
     cand &= np.linalg.norm(lab - ref, axis=-1) < LEAK_DIST
-    n, _, stats, _ = cv2.connectedComponentsWithStats(cand.astype(np.uint8), connectivity=8)
-    areas = stats[1:, cv2.CC_STAT_AREA]
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(cand.astype(np.uint8), connectivity=8)
     total = size[0] * size[1]
-    return float(areas[areas >= LEAK_MIN * total].sum() / total)
+    r = max(1, round(LEAK_NEAR * max(size)))
+    near = cv2.dilate((small(alpha) > 0.5).astype(np.uint8), _disk(r)).astype(bool)
+    touching = np.zeros(n, bool)
+    touching[np.unique(labels[near & cand])] = True
+    areas = stats[:, cv2.CC_STAT_AREA]
+    leak = touching & (areas >= LEAK_MIN * total) & (areas <= LEAK_WHOLE * total)
+    leak[0] = False
+    return float(areas[leak].sum() / total)
+
+
+SLIVER = (0.001, 0.0025)  # share of the long side: the ring just outside the paper (4 px at 4K) and beyond it (10 px)
+
+
+def edge_sliver(plate: np.ndarray, alpha: np.ndarray, B: np.ndarray, inside: np.ndarray) -> float:
+    """Share of the paper's edge with a thin line of old wall along it: just outside the edge, pixels with the
+    wall's colour, and just beyond them something that isn't wall (a lamp, a pillow). Where the paper meets another
+    wall-coloured surface (a moulding, the next wall), nothing is counted. `inside`: the wallpaper area (plate size)."""
+    s = min(1.0, 2048 / max(alpha.shape))
+    size = (max(1, round(alpha.shape[1] * s)), max(1, round(alpha.shape[0] * s)))
+    small = lambda x: cv2.resize(x, size, interpolation=cv2.INTER_AREA)  # noqa: E731
+    paper = small(alpha) > 0.5
+    long = max(size)
+    r1, r2 = max(1, round(SLIVER[0] * long * 2)), max(2, round(SLIVER[1] * long * 2))  # at 2K: 4 and 10 px
+    d = cv2.distanceTransform((~paper).astype(np.uint8), cv2.DIST_L2, 3)
+    ins = small(inside.astype(np.uint8)) > 0
+    near_wall = np.linalg.norm(lab_of(small(plate).astype(np.float32)) - lab_of(small(B)), axis=-1) < LEAK_DIST
+    ring = (d > 0.5) & (d <= r1) & ins
+    outer = (d > r1) & (d <= r2)
+    k = (2 * r2 + 1,) * 2
+    other = cv2.blur((outer & ~near_wall).astype(np.float32), k) / np.maximum(
+        cv2.blur(outer.astype(np.float32), k), 1e-6
+    )
+    sliver = ring & near_wall & (other > 0.6)
+    edge = ins & paper & (cv2.dilate((~paper).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+    edge[:2], edge[-2:], edge[:, :2], edge[:, -2:] = False, False, False, False  # the image border isn't an edge
+    sliver[:r2], sliver[-r2:], sliver[:, :r2], sliver[:, -r2:] = False, False, False, False
+    return float(sliver.sum() / max(1, edge.sum()) / r1)

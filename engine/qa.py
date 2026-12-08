@@ -37,7 +37,8 @@ def check(plate: np.ndarray, tpl: Template, r: Rendered, kind: str) -> dict:
 
     d_ok = (D > 3) & (D < 252)
     clipped_px = ((out >= 254) | (out <= 1)) & d_ok
-    clipped = float(clipped_px.any(axis=2)[wall].mean()) if wall.any() else 0.0
+    lit = wall & (lum <= 1.0)  # a sun patch (light above 1) may blow out, as in a photo (RENDER_ENGINE §3.6)
+    clipped = float(clipped_px.any(axis=2)[lit].mean()) if lit.any() else 0.0
     coverage = float((alpha > 0.5).mean())
 
     result = {"fidelity": round(fidelity, 3), "coverage": round(coverage, 3), "clipped": round(clipped, 4)}

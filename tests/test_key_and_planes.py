@@ -136,3 +136,24 @@ def test_pattern_carries_on_round_a_corner():
         )
         diff = np.abs(r1.design_layer.astype(int) - r2.design_layer.astype(int))
         assert diff[:, 2:-2].max() <= 2, kind
+
+
+def test_edge_leak_counts_old_wall_next_to_the_paper_only():
+    from engine.prep.mask import edge_leak
+
+    h, w = 400, 600
+    plate = np.full((h, w, 3), (180, 190, 200), np.uint8)  # the old wall ...
+    obj = np.zeros((h, w), bool)
+    obj[100:300, 380:440] = True
+    plate[obj] = (40, 60, 90)  # ... with a dark object in front
+    B = np.full((h, w, 3), (180, 190, 200), np.float32)
+    sure = ~obj
+    clean = (~obj).astype(np.float32)  # papered right up to the object
+    assert edge_leak(plate, clean, B, sure) == 0
+    strip = clean.copy()
+    strip[100:300, 360:380] = 0  # a strip of old wall left beside the object
+    assert edge_leak(plate, strip, B, sure) > 0.01
+    plain = clean.copy()
+    plain[:, 300:] = 0  # the right half left plain on purpose: a whole wall, not a leak
+    plain[obj] = 0
+    assert edge_leak(plate, plain, B, sure) == 0

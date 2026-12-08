@@ -16,7 +16,16 @@ from engine.ai.base import AIError, AIProvider
 from engine.prep import describe, key
 from engine.prep.geometry import WallGeometry, wall_geometry
 from engine.prep.light import light_map
-from engine.prep.mask import edge_leak, foliage_zone, snap_edges, snap_objects, upsample, wall_alpha, wall_colour
+from engine.prep.mask import (
+    edge_leak,
+    edge_sliver,
+    foliage_zone,
+    snap_edges,
+    snap_objects,
+    upsample,
+    wall_alpha,
+    wall_colour,
+)
 from engine.prep.plate import UPSCALE_PROMPT, clean_prompt, plate_size, restore_colours, verify
 from engine.prep.segment import Mask
 from engine.template import Plane, Template
@@ -354,7 +363,12 @@ def prepare_mockup(
 
     # wall planes: the keyed area split by SAM's wall instances (one plane without a key); geometry for each, with a
     # second wall's missing ceiling or floor line drawn from the corner it shares with the main wall
-    groups = split_planes(_to(keyed > 0.5, (sw, sh)), walls) if keyed is not None else [target]
+    several = descriptor.get("paper_walls", 1) > 1  # SAM may split one wall in two: only split when there are more
+    if keyed is None:
+        groups = [target]
+    else:
+        paper_s = _to(keyed > 0.5, (sw, sh))
+        groups = split_planes(paper_s, walls) if several else [paper_s]
     if not groups[0].any():
         groups = [target]
     edges_ = all_walls | _union(seg["baseboard"], PROTECT_MIN_SCORE, shape)
@@ -443,14 +457,26 @@ def prepare_mockup(
             foliage = foliage_zone(plants, core, inside.astype(bool) & ~protect_p)
         alpha, inner, B = wall_alpha(plate, core, override, foliage, edge, curtains)
 
-    # QA on the matte: old wall left unpapered where SAM is sure there's wall (on the walls being papered)
+    # QA on the matte: old wall left unpapered where SAM is sure there's wall, within the wallpaper area of each
+    # plane (outside it, wall left plain is on purpose: a frame's moulding, the next wall)
     paper_s = np.logical_or.reduce(groups)
     papered = _union([m for m in walls if (m.mask & paper_s).sum() >= 0.2 * m.mask.sum()], 0.0, shape)
     r = max(1, round(SAM_ERROR * max(sh, sw)))
     disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
-    others = protect | ceiling_m | floor_m | _union(seg.get(FOLIAGE, []), PROTECT_MIN_SCORE, shape)
+    others = protect | ceiling_m | floor_m
+    others |= _union(seg.get(FOLIAGE, []) + seg.get(WAINSCOT, []), PROTECT_MIN_SCORE, shape)
     sure_wall = cv2.erode(papered.astype(np.uint8), disk) & ~cv2.dilate(others.astype(np.uint8), disk).astype(bool)
-    leak = edge_leak(plate, alpha, B, upsample(sure_wall.astype(bool), (pw, ph)))
+    area = np.zeros((ph, pw), np.uint8)
+    for pl_ in planes:
+        a = pl_.area_in
+        quad = cv2.perspectiveTransform(
+            np.float32([[a[0], a[1]], [a[2], a[1]], [a[2], a[3]], [a[0], a[3]]])[None], pl_.homography()
+        )[0]
+        cv2.fillConvexPoly(area, np.round(quad).astype(np.int32), 1)
+    rp = max(1, round(SAM_ERROR * max(ph, pw)))
+    area = cv2.erode(area, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rp + 1,) * 2)).astype(bool)
+    leak = edge_leak(plate, alpha, B, upsample(sure_wall.astype(bool), (pw, ph)) & area)
+    metrics["edge_sliver"] = round(edge_sliver(plate, alpha, B, area), 4)
     metrics["edge_leak"] = round(leak, 5)
     if leak > LEAK_MAX:
         issues.append("edge_leak")

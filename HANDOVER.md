@@ -543,8 +543,9 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 | SAM 3 via fal.ai (10 prompts at $0.005) + descriptor | Once per mockup | ≈ $0.05 |
 | Clean plate via kie.ai, 2K | Once per affected mockup | ≈ $0.03 (Nano Banana 2.1) or $0.06 (Nano Banana 2) |
 | Upscaling to 4K via kie.ai | Once per mockup that needs it (most of the library, §8) | ≈ $0.045 (Nano Banana 2.1) or $0.09 (Nano Banana 2) |
+| Key-colour wall mask via kie.ai, 4K (§2.2) | Once per mockup; a second call only when the first fails its check | ≈ $0.045 (Nano Banana 2.1) |
 | AI-generated gap-filling room via kie.ai, 2K | Once per room | ≈ $0.03–0.06 |
-| Preparing the current library once (356 mockups: upscaling, clean plates where needed, SAM 3) | Once | ≈ $30–55 |
+| Preparing the current library once (356 mockups: upscaling, clean plates where needed, key-colour masks, SAM 3) | Once | ≈ $45–70 |
 | Claude Code | During the build | owner's existing plan |
 
 kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.005; failed tasks aren't charged), and kie.ai can change them. Per image at 1K / 2K / 4K: Nano Banana 2 $0.04 / $0.06 / $0.09; Nano Banana 2.1 $0.02 / $0.03 / $0.045. Gemini 3.8 Flash: $0.225 / $1.125 per million input / output tokens, a 50% offer until 31 Dec 2026.
