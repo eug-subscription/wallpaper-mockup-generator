@@ -538,8 +538,8 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 ## 12. Costs (rough, small-shop volume)
 | Item | When | Estimate |
 |---|---|---|
-| Elestio VM, Hetzner Nuremberg, 2 CPU / 4 GB | Monthly | about $35 (Elestio's estimate, 8 Dec 2026); more if resized |
-| Elestio PostgreSQL, smallest plan | Monthly | ≈ $11–15 |
+| Elestio VM, Hetzner Nuremberg, 2 CPU / 4 GB | Monthly | ≈ $20 ($0.027/h, 8 Dec 2026); more if resized |
+| Elestio PostgreSQL, Hetzner Nuremberg, MEDIUM-2C-4G | Monthly | ≈ $20 ($0.027/h, 8 Dec 2026) |
 | Selection (Gemini 3.8 Flash via kie.ai) + storage | Per product | about 1–2 cents |
 | Rendering | Per product | ≈ $0 (runs on the VM) |
 | SAM 3 via fal.ai (11 prompts at $0.005) + descriptor | Once per mockup | ≈ $0.06 |
