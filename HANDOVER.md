@@ -83,7 +83,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **AI provider: kie.ai** (owner, 7 Dec 2026). All Gemini chat and vision calls and all Nano Banana image calls go through kie.ai (https://kie.ai) instead of a direct Gemini API key. SAM 3 wall segmentation stays with a separate service, because kie.ai has no segmentation model (fal.ai, see the next item). The Google Cloud project stays, but only for the Drive API, Google sign-in and the Picker API. All model calls go through one provider interface (§4.8), so going direct to Google again is a setting (`AI_PROVIDER=google`).
 - **Etsy shapes** (owner, 7 Dec 2026): mix 4:3, 3:4 and square instead of 4:3 only (decision 3, §8). Each image takes the shape closest to its mockup; the first photo (slot 1) is always 4:3 landscape, as Etsy advises. On the current library this keeps a median 94% of each mockup, against 60% for 4:3 only.
 - **Room photos are upscaled once to 4K at preparation**, so every export shape fits without further enlargement and the export sizes can change later as a setting. Nano Banana 2.1 at 4K costs $0.045 against $0.03 at 2K.
-- **Server** (owner, 8 Dec 2026; was the Helsinki VM 65.109.227.153, but the account's only Helsinki service is the shop's n8n, `wallpapersmurals`, which stays as it is): a new Elestio CI/CD target created with the pipeline, dedicated to this app: Hetzner, Falkenstein (Germany), about $35 a month by Elestio's estimate. The kie.ai key is restricted by IP: the owner adds the new VM's IPv4 once it exists. Phase 2 measures memory with 4K templates; resize if it's tight.
+- **Server** (owner, 8 Dec 2026; was the Helsinki VM 65.109.227.153, but the account's only Helsinki service is the shop's n8n, `wallpapersmurals`, which stays as it is): a new Elestio CI/CD target created with the pipeline, dedicated to this app: Hetzner, **Nuremberg** (Germany; Falkenstein had no capacity), MEDIUM-2C-4G (2 vCPU / 4 GB / 40 GB), IPv4 188.245.216.20, address `mockup-generator-u48865.vm.elestio.app`. The kie.ai key is restricted to this IPv4 and the owner's Mac. **Memory** (measured 8 Dec 2026, from cache): preparing a 4096 × 4096 mockup plus its two renders peaks at 2.1–2.3 GB, so 4 GB runs one job at a time (one worker), not two. Render-only memory is measured in Phase 2 to decide on 8 GB before Phase 4.
 - **Wall segmentation: fal.ai instead of Roboflow** (owner, 7 Dec 2026). SAM 3 runs on fal.ai (`fal-ai/sam-3/image`, $0.005 per request). fal.ai takes one text prompt per request, so a mockup needs 11 calls (8 Dec 2026): wall, floor, ceiling, six kinds of object to protect, plants and lamps; 12 when there's wainscoting (RENDER_ENGINE §3.3). About $0.055 per mockup. Key: `FAL_KEY`.
 - **Vision model: Gemini 3.6 Flash first, 3.8 Flash as fallback** (Phase 1, 7 Dec 2026). On kie.ai, 3.8 Flash answered code 503 "Antigravity KIE channel unavailable (channel_paused)" on 5 of 6 tries: a pause on kie.ai's supply for that model, not our key or request. 3.6 Flash costs the same and handled photos and JSON schemas every time. `AI_VISION_MODEL` lists models in order, so switching back is a setting.
 - **One image call per mockup** (Phase 1): Nano Banana 2.1 at 4K does the clean plate and the upscale together (about $0.045), then the original's colours are restored outside the target wall (RENDER_ENGINE §3.2).
@@ -147,7 +147,7 @@ ONCE PER MOCKUP (background, seconds)
 | Code and deploys | Source, CI, auto-deploy from `main` | Private GitHub repo → Elestio CI/CD pipeline |
 
 ### 4.2 Deployment on Elestio
-- A **CI/CD target** is a dedicated VM. This app's is Hetzner, **Falkenstein (Germany)**, created with the pipeline on 8 Dec 2026 (§2.2). It can be resized later (Elestio supports 1 CPU/2 GB up to 48 CPU/256 GB); 4 vCPU / 8 GB if Phase 2 shows memory is tight.
+- A **CI/CD target** is a dedicated VM. This app's is Hetzner, **Nuremberg (Germany)**, MEDIUM-2C-4G, IPv4 188.245.216.20, created with the pipeline on 8 Dec 2026 (§2.2). It can be resized later (Elestio supports 1 CPU/2 GB up to 48 CPU/256 GB); 4 vCPU / 8 GB if Phase 2 shows memory is tight.
 - A **pipeline** links the GitHub repo to that VM. Each push to `main` builds and deploys. Environment variables are set on the pipeline.
 - Elestio's reverse proxy targets **`172.17.0.1`** (the Docker bridge) on the host port of the Compose binding, so services bind to `172.17.0.1:PORT` (`BIND_IP`) rather than `0.0.0.0`, which also keeps them off the public IP. Proxy row: HTTPS 443 → HTTP 172.17.0.1:3000. (Elestio's docs say to leave the proxy's target IP at 172.17.0.1; they don't say "bind to" in so many words.) Custom domains get SSL automatically once the DNS A record points at the VM.
 - PostgreSQL is a separate Elestio service in the same region, with daily backups.
@@ -488,7 +488,7 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 
 Everything here needs the owner's identity, payment details or the Funky Design account. **Keys never go into chat or git.**
 
-**Status (7 Dec 2026):** A1–A8 done (A5 is the kie.ai key, A6 the fal.ai key). B9: the Elestio target is created with the pipeline (Falkenstein, 8 Dec 2026; §4.2).
+**Status (7 Dec 2026):** A1–A8 done (A5 is the kie.ai key, A6 the fal.ai key). B9–B10: target and pipeline created 8 Dec 2026 (Nuremberg; §4.2); PostgreSQL still to create.
 
 ### A. Before Phase 1 (about 2 hours)
 1. **Confirm decision 6** (§2.1): reply OK or ask for changes.
@@ -518,7 +518,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 ### B. Before Phase 2 (about 30 min)
 9. **Elestio:**
    - Sign in at elest.io and add a payment method.
-   - **CI/CD target:** created with the pipeline (Hetzner, Falkenstein; §4.2). Then add its IPv4 to the kie.ai key's allowed IPs, and allow only that IP on the Postgres firewall.
+   - **CI/CD target:** created with the pipeline (Hetzner, Nuremberg, 188.245.216.20; §4.2). Then add that IPv4 to the kie.ai key's allowed IPs, and allow only that IP on the Postgres firewall.
    - **Services → PostgreSQL**, smallest plan, same provider and region.
    - Add the connection string to `.env` as `DATABASE_URL`. Don't paste it into chat.
 10. **GitHub → Elestio (with Claude):** **CI/CD → GitHub** → authorise → pick `wallpaper-mockup-generator` → pick the target. Paste the environment variables (Claude supplies the exact list, including `GOOGLE_SA_JSON_B64`) → **Create CI/CD pipeline**.
@@ -538,7 +538,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 ## 12. Costs (rough, small-shop volume)
 | Item | When | Estimate |
 |---|---|---|
-| Elestio VM, Hetzner Falkenstein | Monthly | about $35 (Elestio's estimate, 8 Dec 2026); more if resized |
+| Elestio VM, Hetzner Nuremberg, 2 CPU / 4 GB | Monthly | about $35 (Elestio's estimate, 8 Dec 2026); more if resized |
 | Elestio PostgreSQL, smallest plan | Monthly | ≈ $11–15 |
 | Selection (Gemini 3.8 Flash via kie.ai) + storage | Per product | about 1–2 cents |
 | Rendering | Per product | ≈ $0 (runs on the VM) |
