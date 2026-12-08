@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 started 8 Dec 2026** (owner's go-ahead): database, Drive sync, library page and fixer built and running locally; 20 mockups prepared now, the rest at the end (§2.2). |
+| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 started 8 Dec 2026** (owner's go-ahead): database, Drive sync, library page and fixer built and running locally; only 20 mockups are prepared and used until everything else is done; the other 336 in Phase 5 (§2.2). |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -95,7 +95,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **Corner shots** (owner, 8 Dec 2026, from the third review, m17): a photo framed on a corner, two walls of similar size meeting in the middle, with no wallpaper on either, papers both walls: the target is the corner. With wallpaper in the photo, the rule above still holds (only where the paper is).
 - **Trusting the key** (8 Dec 2026, after the third review: 21 of 29 good). The old wall left between leaves and flowers (m01, m02, m06, m11) wasn't the image model's fault: it had painted the gaps, but the key was trusted only within 3% of SAM's walls, SAM cuts a plant out as one blob, and the small gaps were dropped as specks. A panel SAM missed (m16) was cut off the same way. Now a keyed area is kept whole when it comes within 3% of SAM's walls or plants, small gaps inside plants are kept, and beyond that reach no key lands on SAM's ceiling or floor. The model also painted over the foot of a wall lamp's arm (m09) and a lantern's bracket (m22): SAM is asked for lamps (an 11th call, $0.005), and inside its lamp masks only key that looks like the wall is kept. A new blocking check, `surfaces_missing`, flags a mockup with fewer surfaces papered than the surfaces call listed. `framed_area` no longer lowers confidence (all three framed rooms it held back were good). Template version 5 (RENDER_ENGINE §3.6, §3.7, §5).
 - **Mural size confirmed** (owner, 8 Dec 2026): a mural always covers the wallpaper area, scaled to the area's height, or its width when the artwork is too narrow, and cropped top or bottom; never stretched (§14 item 7).
-- **Library preparation in two steps** (owner, 8 Dec 2026): 20 mockups now, spread across the library and outside the test set; the rest at the end. The setting `auto_prepare` (prepare new Drive files on each sync) stays off until then; the library page's switch turns it on.
+- **Only 20 mockups until everything else is done** (owner, 8 Dec 2026): 20 mockups, spread across the library and outside the test set, are prepared in Phase 2, and Phases 3 and 4 work with these alone. The other 336 are prepared in Phase 5, once everything else works (about $50). The setting `auto_prepare` (prepare new Drive files on each sync) stays off until then; the library page's switch turns it on.
 - **The admin's gate in practice** (Phase 2, 8 Dec 2026): a mockup is selectable only when it's Ready, approved and still in Drive. Preparing again or fixing by the admin's hand clears their earlier approval and exclusion; an automatic re-preparation (a changed Drive file, a template version bump) keeps an approval if the mockup is still Ready, and keeps an exclusion. A changed Drive file drops its old fix. A fix clears the issues it resolves (RENDER_ENGINE §3.8), so a fixed mockup can become Ready; the admin still approves it. Files gone from Drive are marked, never deleted.
 - **Until Google sign-in (Phase 4)** the whole web app is behind HTTP basic auth (`WEB_PASSWORD`, any user name), and the first `ADMIN_EMAILS` address is recorded on approvals, exclusions and fixes. The API accepts only the web app's server (`INTERNAL_API_TOKEN`).
 - **Jobs** (Phase 2): two RQ queues, `default` (Drive sync; renders from Phase 3) and `prepare`, so a library run never holds up a render; `WORKERS` jobs at a time (2 on the 8 GB server); a `cron` service runs the Drive sync every 15 minutes with RQ's own scheduler. A preparation that dies (out of memory, restart) is marked `failed` by RQ's failure callback, or by the next sync.
@@ -476,14 +476,15 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 ### Phase 2: The mockup library (2 days)
 - Database (Alembic migrations), Drive sync job, template storage in `/data`, admin library page, the three states, and the fixer (corners, brush, ceiling).
 - First deploy to Elestio (pipeline, environment variables, `/data` volume, Postgres).
-- **Owner:** setup B (Elestio, GitHub connection), then goes through the library once.
-- **Done when:** every mockup in "Mockups for Banana" is Ready or Excluded, and the app runs on Elestio.
+- **Owner:** setup B (Elestio, GitHub connection), then goes through the 20 prepared mockups once: approve, fix or exclude.
+- **Done when:** the 20 chosen mockups are each Ready (approved) or Excluded, and the app runs on Elestio. The rest of the library waits for Phase 5 (owner, 8 Dec 2026).
 
 ### Phase 3: Choosing the 10 (1–2 days)
 - Mockup descriptors (cached) and design analysis on upload; slot filling (§6.3); scoring; reasons; library-gaps report.
 - Optional: gap-filling room generation feeding the normal preparation pipeline.
 - **Owner:** confirms the slot plan; judges the picks for 5 designs.
 - **Done when:** the owner keeps at least 8 of 10 picks without swapping.
+- Works on the 20 prepared mockups until Phase 5, so some slots may have no good match (a pet, a kids' room) and the choice of 10 is narrow. The test is repeated on the full library in Phase 5.
 
 ### Phase 4: The app and review flow (3–4 days)
 - Google sign-in with the allowlist and two roles; New product, Progress, Review grid (all actions), History.
@@ -492,6 +493,7 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 - **Done when:** a complete product (upload → review → Save) works end to end without leaving the app, and the files appear correctly in Drive.
 
 ### Phase 5: Launch (1 day)
+- **Prepare the rest of the library** (336 mockups, about $50, 2 at a time on the server), turn `auto_prepare` on, and repeat the Phase 3 selection test on the full library. **Owner:** goes through the new mockups once.
 - Production settings, custom domain, error alerts, a tested database-backup restore, and cleanup of old renders (delete renders and exports 30 days after save; templates kept).
 - `docs/OPS_GUIDE.md`: a one-page guide for ops replacing the ClickUp doc, plus a 30-minute walkthrough script.
 - **Owner:** setup C (domain, sign-in, users); runs 10 real products through both the app and the old process, and compares.
