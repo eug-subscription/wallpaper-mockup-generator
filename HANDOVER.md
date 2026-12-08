@@ -503,7 +503,7 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 
 Everything here needs the owner's identity, payment details or the Funky Design account. **Keys never go into chat or git.**
 
-**Status (7 Dec 2026):** A1–A8 done (A5 is the kie.ai key, A6 the fal.ai key). B9–B10: target and pipeline created 8 Dec 2026 (Nuremberg; §4.2); PostgreSQL still to create.
+**Status (7 Dec 2026):** A1–A8 done (A5 is the kie.ai key, A6 the fal.ai key). B9–B10 done (8 Dec 2026): target and pipeline in Nuremberg (§4.2), live at https://mockup-generator-u48865.vm.elestio.app ("API connected"); PostgreSQL `mockup-generator-db` (Hetzner Nuremberg, host `mockup-generator-db-u48865.vm.elestio.app`, port 25432, firewall: 25432 only from 188.245.216.20) with `DATABASE_URL` set on the pipeline; kie.ai key allows 188.245.216.20; termination protection on both services.
 
 ### A. Before Phase 1 (about 2 hours)
 1. **Confirm decision 6** (§2.1): reply OK or ask for changes.
