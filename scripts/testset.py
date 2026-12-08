@@ -56,6 +56,13 @@ def save_preview(img: np.ndarray, path: Path) -> str:
     return str(path.relative_to(OUT))
 
 
+def save_full(img: np.ndarray, path: Path) -> str:
+    """Full resolution, for zooming to 100% on the review page."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return str(path.relative_to(OUT))
+
+
 def collect(drive: DriveReader, folder_id: str):
     """Rooms (library mockups + benchmark photos) and designs (patterns, murals)."""
     files = drive.list_files(folder_id)
@@ -132,6 +139,7 @@ def run_room(room, index, drive, ai, sam, designs, design_imgs):
     rec["px_per_in"] = round(tpl.px_per_in, 2)
     rec["wall_in"] = [round(tpl.wall_w_in), round(tpl.wall_h_in)]
     rec["plate"] = save_preview(p.plate, d / "plate.jpg")
+    rec["full"] = {"plate": save_full(p.plate, d / "full" / "plate.jpg")}
     rec["checker"] = save_preview(checker_preview(p.plate, tpl), d / "checker.jpg")
     for design in pick_designs(room, index, designs):
         t1 = time.perf_counter()
@@ -143,11 +151,13 @@ def run_room(room, index, drive, ai, sam, designs, design_imgs):
                 "design": design["name"],
                 "matches_benchmark": bool(room.get("em") and room["em"] == design["em"]),
                 "image": save_preview(r.image, d / f"render_{design['kind']}.jpg"),
+                "full": save_full(r.image, d / "full" / f"render_{design['kind']}.jpg"),
                 "placement": r.placement,
                 "qa": result,
                 "render_s": round(time.perf_counter() - t1, 1),
             }
         )
+        rec["full"][design["kind"]] = rec["renders"][-1]["full"]
     rec["total_s"] = round(time.perf_counter() - t0, 1)
     return rec
 
