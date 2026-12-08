@@ -20,7 +20,7 @@
 
 **The 5 needing a fix:**
 
-| Mockup | Why | What to do |
+| Mockup | Why | Likely fix |
 |---|---|---|
 | 253 (bathroom) | The AI mask left a sunlit patch of wall unpapered (`edge_leak`) | Brush wall in over the patch. Tested: it goes to Ready |
 | 35 (bedroom), 175 (kitchen panels) | Old wall showing at an edge (`edge_leak`) | Look at the checkerboard, then brush wall in where it shows |
@@ -71,11 +71,16 @@ Three of the five, plus 348, are clean-plate failures. If any of those look fine
 - **The fal.ai key now allows the server's IP.** It was blocked at first.
 
 ## What I need from you
-1. **Review the 20** on the live site: approve, fix or exclude each one. When every one is approved or excluded, Phase 2 is done.
+1. **Mark the 20 Good or Bad, with a note on the bad ones** (changed 8 Dec 2026, see below). I fix what you mark bad and come back with the next round. When every one is good and approved, or excluded, Phase 2 is done.
 2. **Go-ahead for Phase 3**, after the review.
-3. **Two questions Phase 3 needs answered (HANDOVER §14):**
-   - **Item 9:** is "with a person or pet" one slot, or two?
+3. **One question Phase 3 needs answered (HANDOVER §14):**
+   - ~~Item 9~~: two slots, one with a person and one with a pet (your answer, 8 Dec 2026).
    - **Item 10:** do you accept that décor recolouring isn't in v1?
+
+## Change after your first look (8 Dec 2026)
+Your "Wall colour only" brush on mockup 9's sconce, on the server, left haloes round the branches and round patches where strokes ended. You found the Phase 1 way better: you mark Good or Bad with a note, and I fix (HANDOVER §2.2). So:
+- **Review sheet:** `make review-library` (with `make dev` running) serves the Phase 1 page for the 20 on http://127.0.0.1:8766/contact-sheet.html. It reads the local app, whose 20 match the server's. Marks go to `scripts/out/library/marks.json`.
+- **Your brush fix on mockup 9** stays stored on the server and is replayed on every preparation. I'll reset it when the next round goes to the server.
 
 ## Risks
 - **Only 50% of new mockups came out Ready.** Clean-plate failures are the biggest cause (4 of the 20). Your review will show whether the plate check is too strict.

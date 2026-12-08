@@ -5,7 +5,7 @@ COMPOSE := docker compose -f docker-compose.yml -f docker-compose.local.yml
 NODE_BIN := $(shell ls -d $(HOME)/.nvm/versions/node/v$$(cat .nvmrc).*/bin 2>/dev/null | sort -V | tail -1)
 export PATH := $(if $(NODE_BIN),$(NODE_BIN):)$(PATH)
 
-.PHONY: setup dev down logs test lint format testset review list-mockups demo
+.PHONY: setup dev down logs test lint format testset review review-library list-mockups demo
 
 .env:
 	cp .env.example .env
@@ -43,6 +43,9 @@ testset: .env ## prepare and render the Drive test set (real AI calls, cached); 
 
 review: ## serve the test-set contact sheet with Good/Bad marks on http://127.0.0.1:8765
 	uv run python -m scripts.review
+
+review-library: ## review sheet for the prepared library mockups (needs make dev) on http://127.0.0.1:8766; ARGS="9 35" for some
+	uv run python -m scripts.library_review $(ARGS) && uv run python -m scripts.review library 8766
 
 list-mockups: .env ## list the Drive mockup library and check shapes against the export sizes
 	uv run python -m scripts.list_mockups

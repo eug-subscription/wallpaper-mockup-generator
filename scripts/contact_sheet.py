@@ -1,4 +1,5 @@
-"""Review page for the Phase 1 test set: one room at a time, full resolution, Good/Bad marks saved by `make review`.
+"""Review page for the Phase 1 test set and the library (scripts/library_review.py): one room at a time, full
+resolution, Good/Bad marks saved by `make review`.
 
 The page is built to spot edge problems quickly: images open at full size, click zooms to 100% at that point, the
 zoom and position stay when switching between pattern, mural and plate, and holding Space shows the room without the
@@ -18,6 +19,8 @@ ISSUES = {
     "plate_failed": "AI clean-up or upscale failed",
     "key_failed": "AI wall mask failed its check (old edge method used)",
     "edge_leak": "Old wall may show at the paper's edge",
+    "edge_sliver": "Strip along the paper's edge",
+    "surfaces_missing": "A surface didn't get paper",
     "two_walls": "Several walls, only one papered",
     "scale_unknown": "No way to measure the scale",
     "small_wall": "Little wall visible",
@@ -243,7 +246,7 @@ fetch('marks.json').then(r => r.ok ? r.json() : {}).then(m => { marks = m || {};
 def _caption(r: dict, t: str) -> str:
     m = r.get("metrics", {})
     if t == "original":
-        return "Original from Drive" + (" (ChatGPT result)" if r["group"] == "benchmark" else "")
+        return "Original from Drive" + (" (ChatGPT result)" if r.get("group") == "benchmark" else "")
     if t == "plate":
         kind = {"clean": "cleaned and upscaled to 4K", "upscaled": "upscaled to 4K", "original": "original"}
         check = f" · room unchanged check {m['plate_ssim']}" if "plate_ssim" in m else ""
@@ -266,14 +269,16 @@ def _caption(r: dict, t: str) -> str:
             if q["ok"]
             else ('<span class="bad">QA: ' + html.escape(", ".join(QA.get(i, i) for i in q["reasons"])) + "</span>")
         )
-        p = x["placement"]
-        size = (
-            f"repeat {p['repeat_w_in']} × {p['repeat_h_in']} in, {p['repeats_down_wall']} repeats down the wall"
-            if x["kind"] == "pattern"
-            else f"mural {p['mural_w_in']} × {p['mural_h_in']} in"
-        )
+        p = x.get("placement")
+        size = ""
+        if p:
+            size = " · " + (
+                f"repeat {p['repeat_w_in']} × {p['repeat_h_in']} in, {p['repeats_down_wall']} repeats down the wall"
+                if x["kind"] == "pattern"
+                else f"mural {p['mural_w_in']} × {p['mural_h_in']} in"
+            )
         same = " · same design as the ChatGPT result" if x.get("matches_benchmark") else ""
-        return f"{html.escape(x['design'])} · {size}{same} · {verdict}"
+        return f"{html.escape(x['design'])}{size}{same} · {verdict}"
     return ""
 
 
@@ -308,20 +313,23 @@ def _previous_marks(out: Path) -> tuple[str, dict]:
     return rounds[-1].stem.replace("marks-", ""), json.loads(rounds[-1].read_text())
 
 
-def write_contact_sheet(out: Path, summary: dict, rooms: list[dict]) -> Path:
+def testset_head(summary: dict) -> str:
     by = summary["by_state"]
     run = summary["this_run"]
-    head = (
+    return (
         f"{summary['rooms']} rooms: {by['ready']} ready, {by['needs_fix']} need a fix, {by['excluded']} excluded"
         f"{f', {by["error"]} errors' if by.get('error') else ''} · {summary['renders']} renders, "
         f"{summary['qa_failed']} failed QA · last run {run['rooms']} rooms in {run['seconds']} s, "
         f"about ${run['cost_usd']} of AI calls"
     )
+
+
+def write_contact_sheet(out: Path, head: str, rooms: list[dict], title: str = "Mockup test set: Phase 1") -> Path:
     _, prev = _previous_marks(out)
     data = json.dumps([_room(r, prev) for r in rooms], ensure_ascii=False).replace("</", "<\\/")
-    page = f"""<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><title>Mockup test set</title>
+    page = f"""<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><title>{html.escape(title)}</title>
 <style>{CSS}</style></head><body>
-<header><h1>Mockup test set: Phase 1</h1><span class="sum">{html.escape(head)}</span>
+<header><h1>{html.escape(title)}</h1><span class="sum">{html.escape(head)}</span>
 <span id="progress"></span><span id="status"></span></header>
 <div class="app"><nav><div class="filters"><button data-f="all">All</button><button data-f="unmarked">Unmarked</button>
 <button data-f="bad">Bad</button><button data-f="flagged">Flagged by app</button></div><div id="list"></div></nav>

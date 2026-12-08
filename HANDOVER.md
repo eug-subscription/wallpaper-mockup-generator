@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](docs/reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded); only these 20 are used until Phase 5 (§2.2). Waiting for the owner's review of the 20, then the go-ahead for Phase 3. |
+| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](docs/reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded); only these 20 are used until Phase 5 (§2.2). Waiting for the owner's Good/Bad marks on the 20 (`make review-library`, §2.2), then the go-ahead for Phase 3. |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -69,7 +69,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 | 1 | Google account type | **Personal Gmail** (no Workspace) | No Shared Drives, and a service account can't own files in a normal My Drive. So the **service account only reads** the mockups. **Saving uses a one-off OAuth connection as the Funky Design account** with the `drive.file` scope, picking the output folder in Google Picker. The OAuth app uses the **External** audience and is **published to production**: non-sensitive scopes need no Google review, and production avoids the 7-day refresh-token expiry of Testing mode. See §9. |
 | 2 | Where finished products go | Drive folder **"Auto-Generated Designs + Mockups"** | Inside it, one folder per product named `SKU – Design name`, with `Etsy/` and `Shopify/` subfolders. Files are numbered in listing order: `01-living-room-wide.jpg`, `02-detail.jpg`, and so on. |
 | 3 | Image size and format | **For Etsy and Shopify** | Each approved image is exported twice as an sRGB JPG. **Etsy: mixed shapes, chosen per image (owner, 7 Dec 2026): 4:3 landscape 3000 × 2250, 3:4 portrait 2250 × 3000 or square 2250 × 2250; the first photo is always 4:3. Shopify: 2048 × 2048 (1:1).** See §8. |
-| 4 | What makes a good set of 10 | Wide room, detail, with a person or pet, candid shot, room styles that suit the design (kids' design → kids' room; tropical → Miami-house wall, etc.) | Filled as **slots** in listing order. See §6.3. |
+| 4 | What makes a good set of 10 | Wide room, detail, with a person or pet, candid shot, room styles that suit the design (kids' design → kids' room; tropical → Miami-house wall, etc.) | Filled as **slots** in listing order, with one slot with a person and one with a pet (owner, 8 Dec 2026). See §6.3. |
 | 5 | Default sizes | Max wallpaper width is **28 in**; a square pattern is **28 × 28 in** | The app works in **inches** (cm shown alongside). Pattern repeat defaults to 28 in wide, with height from the design's aspect. Mural height = wall height, or more when the artwork is too narrow to cover the wall's width at that height (8 Dec 2026, §2.2). Ceiling defaults to **8 ft**, cross-checked against furniture. Designs have no fixed print size (owner, 7 Dec 2026), so sizes are optional: these defaults apply unless the user sets a size. |
 | 6 | Mockups the app can't prepare | Owner asked for best practice. **Recommendation approved by the owner, 7 Dec 2026.** | Quality gate at library entry with three states, **Ready / Needs a fix / Excluded**. Only Ready mockups are selectable. Every render gets an automatic QA check. **No AI-only rendering.** See §5.4. |
 | 7 | Who uses it | **Owner first, then ops** | Two roles: **admin** (owner: library, Drive connection, settings, users) and **operator** (ops: upload, review, save). |
@@ -101,6 +101,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **Jobs** (Phase 2): two RQ queues, `default` (Drive sync; renders from Phase 3) and `prepare`, so a library run never holds up a render; `WORKERS` jobs at a time (2 on the 8 GB server); a `cron` service runs the Drive sync every 15 minutes with RQ's own scheduler. A preparation that dies (out of memory, restart) is marked `failed` by RQ's failure callback, or by the next sync.
 - **Approve on real wallpaper** (owner, 8 Dec 2026): every preparation also renders one of the test set's patterns and one of its murals on the mockup (`/data/review_designs/`, filled by `scripts/review_designs.py`), as on the Phase 1 review page; the mockup's page shows them first, with a full-size view and their render QA.
 - **"Wall colour only" brush** (owner, 8 Dec 2026, after mockup 9's tree-branch sconce showed old wall between its branches): a fixer brush that decides the mask by colour inside the stroke, so the wall between a fine object's parts gets paper and the object doesn't (RENDER_ENGINE §3.8).
+- **Mockups are judged with marks and notes, not fixed by hand** (owner, 8 Dec 2026, after trying the "Wall colour only" brush on mockup 9's sconce on the server: haloes round the branches and round patches where strokes ended). As in Phase 1, the owner marks each prepared mockup Good or Bad with a note on a local review sheet (`make review-library`, the Phase 1 page fed from the local app), and Claude fixes the cause in the engine, or makes the fix and checks it, before the next round. The in-app fixer stays, but the owner isn't expected to use it. Approval in the app is still the gate.
 - **Each mockup keeps a record of its model answers** (8 Dec 2026, after the first server run): the shared AI and SAM caches key calls on exact image bytes, and OpenCV's resize differs slightly between the Mac (arm64) and the server (x86_64), so the server missed every cached call and started paying for new plates. Preparation now replays the mockup's own record (`mockups/<id>/record/`), keyed on what was asked and checked against a small fingerprint of the image. A fix or a re-run repeats no model call on any machine, and mockups prepared on the Mac move to the server with their records. RENDER_ENGINE §3.8.
 - **Render memory** (measured 8 Dec 2026 on a 4096 × 4096 plate): one render plus QA peaks at 1.9–2.0 GB and takes about 3 s, so the 8 GB server renders two at a time (10 renders in about 15 s).
 
@@ -315,7 +316,7 @@ On one real mockup (1856 × 2464, frontal wall with a bed, plant, nightstand and
 
 ### 5.4 Quality gate (decision 6, approved 7 Dec 2026)
 - **Ready:** high confidence; the admin approves with one click after a checkerboard preview. Only Ready mockups are selectable.
-- **Needs a fix:** medium confidence. The admin page shows the issue, and a 30-second in-app fixer resolves it: drag the four wall corners, brush wall in or out, or set the ceiling height. No Photoshop.
+- **Needs a fix:** medium confidence. The admin page shows the issue, and a 30-second in-app fixer resolves it: drag the four wall corners, brush wall in or out, or set the ceiling height. No Photoshop. (Since 8 Dec 2026 the owner marks and notes instead, and Claude fixes: §2.2.)
 - **Excluded:** low confidence or unsupported geometry (curved walls; walls one above the other rather than side by side). The reason is shown; the mockup is never picked.
 - **Every render** gets automatic QA. A failure goes back to review with the reason, not to the user as a finished image.
 - **No AI-only rendering** of the design, ever. A mockup that can't be prepared is fixed or excluded.
@@ -479,7 +480,7 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 ### Phase 2: The mockup library (2 days)
 - Database (Alembic migrations), Drive sync job, template storage in `/data`, admin library page, the three states, and the fixer (corners, brush, ceiling).
 - First deploy to Elestio (pipeline, environment variables, `/data` volume, Postgres).
-- **Owner:** setup B (Elestio, GitHub connection), then goes through the 20 prepared mockups once: approve, fix or exclude.
+- **Owner:** setup B (Elestio, GitHub connection), then marks the 20 prepared mockups Good or Bad with notes, round by round, and approves the good ones in the app (§2.2).
 - **Done when:** the 20 chosen mockups are each Ready (approved) or Excluded, and the app runs on Elestio. The rest of the library waits for Phase 5 (owner, 8 Dec 2026).
 
 ### Phase 3: Choosing the 10 (1–2 days)
@@ -605,7 +606,7 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 6. Export JPG quality versus file size (Phase 4).
 7. ~~Mural default size when the user gives none~~ **Confirmed by the owner, 8 Dec 2026:** wall height × the artwork's aspect, or wall width when that's too narrow to cover the wall, cropped top or bottom; never stretched (§2.2).
 8. ~~**Etsy shape versus portrait mockups** (§8).~~ Decided 7 Dec 2026: mixed 4:3, 3:4 and square, first photo 4:3; room photos upscaled to 4K.
-9. **"With human/pet" slot:** the owner wrote it as one item. The plan splits it into one slot with a person and one with a pet (§6.3); confirm, or merge into a single slot and free one for another themed room.
+9. ~~"With human/pet" slot~~ **Confirmed by the owner, 8 Dec 2026:** two slots, one with a person and one with a pet (§6.3).
 10. **Décor recolouring:** the manual prompt allows adjusting furniture and bedding colours to suit the design. It is not in v1 (§15); confirm the owner accepts that.
 11. **Costs are estimates.** SAM 3 on fal.ai is $0.005 per request (fal's model page, 7 Dec 2026). Elestio prices are not checked against its pricing page. kie.ai prices were read from kie.ai/pricing on 7 Dec 2026.
 12. **Starting thresholds** in `docs/RENDER_ENGINE.md` (SSIM, confidence bands, scale tolerance) are untested starting values.

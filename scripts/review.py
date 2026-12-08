@@ -1,15 +1,17 @@
-"""Serve the test-set contact sheet locally and save Good/Bad marks to scripts/out/testset/marks.json.
+"""Serve a contact sheet locally and save Good/Bad marks to its folder's marks.json.
 
-make review     # then open http://127.0.0.1:8765/contact-sheet.html
+make review             # the test set: scripts/out/testset/; then open http://127.0.0.1:8765/contact-sheet.html
+make review-library     # the library mockups: scripts/out/library/ (scripts/library_review.py), on port 8766
 """
 
 import json
+import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parents[1] / "scripts" / "out" / "testset"
-PORT = 8765
+OUT = Path(__file__).resolve().parents[1] / "scripts" / "out" / (sys.argv[1] if len(sys.argv) > 1 else "testset")
+PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
 MAX_BODY = 1_000_000
 
 

@@ -27,7 +27,7 @@ from engine.imaging import decode, resize_long_side
 from engine.prep.pipeline import prepare_mockup
 from engine.prep.segment import FalSam3
 from engine.render import checker_preview, render
-from scripts.contact_sheet import write_contact_sheet
+from scripts.contact_sheet import testset_head, write_contact_sheet
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "scripts" / "out" / "testset"
@@ -213,7 +213,7 @@ def main(argv: list[str]) -> int:
     }
     ordered = sorted(merged.values(), key=lambda r: (r["group"] == "benchmark", r["room"]))
     results_path.write_text(json.dumps({"summary": summary, "rooms": ordered}, indent=1))
-    write_contact_sheet(OUT, summary, ordered)
+    write_contact_sheet(OUT, testset_head(summary), ordered)
     print(json.dumps(summary, indent=1))
     print(f"Contact sheet: {OUT / 'contact-sheet.html'}   Review with marks: make review")
     return 0
