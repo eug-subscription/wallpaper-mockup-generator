@@ -1,10 +1,11 @@
 # Phase 2 report: The mockup library
 
-**8 Dec 2026. Result: built and live; your review of the 20 mockups closes it.**
+**8 Dec 2026, late. Result: reviewed and settled; your approval closes it.**
 - **The library app runs on Elestio** behind a password: https://mockup-generator-u48865.vm.elestio.app
-- **20 mockups are prepared on the server:** 10 Ready, 5 Needs a fix, 5 Excluded.
-- **Scope (your decision, 8 Dec 2026):** we prepare and use only these 20 until everything else is done. The other 336 are a Phase 5 step (HANDOVER §2.2, §10).
-- **Done when** each of the 45 (the 20, plus the test set's 25 since 8 Dec 2026) is Ready and approved, or Excluded. That's your review below.
+- **On the server, identical to the Mac:** of the 45 we worked on, the 28 still in Drive are **25 Ready** (18 for murals, 7 for patterns) and **3 Excluded**. Every Ready one is marked good by you. None is approved yet.
+- **Your Drive change (8 Dec 2026, evening):** the library is now 192 photos in "For murals" (112) and "For patterns" (80). 17 of the 45 were deleted (15 Ready), 141 among them; the app keeps them as "not in Drive" and never uses them.
+- **Done when** the 28 are each Ready and approved, or Excluded. That's your approval, below.
+- **What I need from you:** the four answers and the approval in "Server, and your Drive change" below.
 
 ## Numbers
 
@@ -125,11 +126,31 @@ Checked on the Phase 1 test set after every change: 26 Ready, 1 Needs a fix, 3 E
 - **Your second look:** "much better with flowers", but a small part of the right curtain's edge still wasn't good: the key had bitten up to 20 px into the curtain over about 110 px, a third of the way down, leaving a speck. Two brush strokes along the curtain's own edge (paper on the wall side, none on the curtain side) straightened it; the rest of that edge follows the curtain from rod to bed. Ready, no AI calls. Back on the sheet.
 - 99 tests pass (2 new); lint clean.
 
+## Server, and your Drive change (8 Dec 2026, late)
+**The server now matches the Mac exactly, with 0 AI calls.**
+- Steps, with your OK:
+  1. Copied the 45 mockups' saved AI answers to the server (2.1 GB; all 1,346 files checked).
+  2. Pushed main (8 commits); Elestio rebuilt. The start-up sync re-prepared your 20 that are still in Drive from their records.
+  3. Prepared the 13 test-set photos still in Drive. Re-applied the fixes (19, 194, 243, 253, 332, 348; 9's old brush removed) and excluded 9 and 158 with your notes.
+  4. Compared server and Mac for the 28: the same state, issues and wall masks (largest difference 0.0006% of the papered pixels).
+- **Your Drive change:** the folder ID is the same and the sync already looks inside subfolders, so nothing broke. The 17 deleted mockups are marked "not in Drive": the app keeps them, never selects them, and no longer updates them. That's why 141's page on the live site still shows its morning version; our fixes for it are on the Mac only.
+- **Where the 28 are:**
+  - "For murals", 18 Ready: 19, 25, 26, 31, 38, 67, 175, 194, 195, 211, 243, 253, 268, 277, 283, 297, 308, 348.
+  - "For patterns", 7 Ready: 35, 71, 107, 202, 231, 289, 332; 3 Excluded: 9, 124, 158.
+  - Unprepared: 94 in "For murals", 70 in "For patterns" (164; about $24 in all).
+
+**What I need from you** (HANDOVER §14):
+1. **Approve the 25 Ready** in the app, or tell me to approve them for you (recorded as "claude"). All 25 are marked good by you.
+2. **Folders (item 14):** a photo in "For murals" is used only for murals, and one in "For patterns" only for patterns? I've assumed yes.
+3. **Pattern mockups (item 15):** 7 Ready can't fill a listing of 10. Recommended: prepare the 70 unprepared pattern photos now (about $10, a few hours on the server), and you mark them on the sheet. Or all 164 (about $24).
+4. **Wall art (item 16)** and **décor recolouring (item 10)**, still open.
+5. **The go-ahead for Phase 3**, once 1–3 are settled.
+
 ## Risks
 - **Only 50% of new mockups came out Ready.** Clean-plate failures are the biggest cause (4 of the 20). Your review will show whether the plate check is too strict.
 - **After a brush fix, the edge checks are cleared**, so they won't flag anything you missed. Check the checkerboard before approving.
 - **Shared caches don't carry across machines:** resizes differ slightly between the Mac and the server. The per-mockup record solves this for every prepared mockup. The 2.4 GB cache I copied to the server is no use there and can be deleted. The test set's 25 now have records too, so they move to the server at no cost.
-- **The Phase 3 selection test has 40 Ready mockups to choose from**, not the full library, so the choice is narrower. The test is repeated on the full library in Phase 5.
+- **The Phase 3 selection test has only 25 Ready mockups** (18 for murals, 7 for patterns), so patterns can't fill 10 slots until more are prepared (item 3 above). The test is repeated on the full library in Phase 5.
 - **Renders take about 2 GB each at 4K.** On 8 GB that's 2 to 3 at a time in Phase 4, so 10 renders take about 10 to 15 s. That's fine, but it rules out more parallelism without a leaner render.
 - **kie.ai queues** made fresh preparations take 3 to 14 minutes each. Preparing the 336 in Phase 5 will take about a day, 2 at a time.
 - **`edge_sliver`'s threshold** still rests on one bad room.
@@ -140,9 +161,9 @@ Checked on the Phase 1 test set after every change: 26 Ready, 1 Needs a fix, 3 E
 - **Two Claude sessions share this working tree.** The other one did the Elestio setup and the deploy fix; each keeps to its own area, and HANDOVER is re-read before every edit.
 
 ## Phase 3 plan: Choosing the 10 (1–2 days, HANDOVER §6, §10)
-1. **Mockup descriptors** (cached) for the 45, and a design analysis on upload: kind, style, colours and themes, with the design downscaled to 1024 px for the vision model only.
-2. **Slot filling in listing order** (§6.3): wide room, detail, with a person or pet, candid shot, and rooms that suit the design. Scoring (§6.4): fit, diversity penalties, and a reason for each pick.
-3. **Library-gaps report:** slots or themes the 40 Ready mockups can't fill well.
+1. **Mockup descriptors** (cached) for the prepared mockups, and a design analysis on upload: kind, style, colours and themes, with the design downscaled to 1024 px for the vision model only.
+2. **Slot filling in listing order** (§6.3), from the design's own folder ("For murals" or "For patterns", if you confirm): wide room, detail, with a person or pet, candid shot, and rooms that suit the design. Scoring (§6.4): fit, diversity penalties, and a reason for each pick.
+3. **Library-gaps report:** slots or themes the Ready mockups can't fill well, per folder.
 4. **A small test harness:** 5 designs, each with its 10 picks and reasons on one page, for you to judge.
 
-**Done when** you keep at least 8 of 10 picks without swapping. On 40 mockups, that's a weaker test, repeated in Phase 5.
+**Done when** you keep at least 8 of 10 picks without swapping. On 25 Ready mockups (or about 75 with the pattern photos prepared), that's a weaker test, repeated in Phase 5.
