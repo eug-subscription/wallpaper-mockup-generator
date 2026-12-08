@@ -1,11 +1,11 @@
 # Phase 2 report: The mockup library
 
-**8 Dec 2026, late. Result: reviewed and settled; your approval closes it.**
+**8 Dec 2026, late. Result: done.** You approved 22 of the 25 Ready mockups (checked on the server): 16 for murals, 6 for patterns. 19, 35 and 243 stay Ready but unapproved, so the app never picks them; you'll look at them again at the end. You gave the go-ahead for Phase 3 the same night.
 - **The library app runs on Elestio** behind a password: https://mockup-generator-u48865.vm.elestio.app
-- **On the server, identical to the Mac:** of the 45 we worked on, the 28 still in Drive are **25 Ready** (18 for murals, 7 for patterns) and **3 Excluded**. Every Ready one is marked good by you. None is approved yet.
+- **On the server, identical to the Mac:** of the 45 we worked on, the 28 still in Drive are **22 approved**, 3 Ready but unapproved (19, 35, 243) and **3 Excluded** (9, 124, 158).
 - **Your Drive change (8 Dec 2026, evening):** the library is now 192 photos in "For murals" (112) and "For patterns" (80). 17 of the 45 were deleted (15 Ready), 141 among them. At your request, the app now deletes mockups whose photo has left Drive, so they're gone from the live app too.
-- **Your answers:** murals folder for murals only, patterns folder for patterns only; 7 Ready pattern mockups are enough for the Phase 3 test, the rest in Phase 5; no décor recolouring in v1; framed pictures kept only where you ask. You approve the 25 yourself.
-- **Done when** the 25 Ready are approved (by you, in the app); the 3 Excluded are settled.
+- **Your answers:** murals folder for murals only, patterns folder for patterns only; 7 Ready pattern mockups are enough for the Phase 3 test, the rest in Phase 5; no décor recolouring in v1; framed pictures kept only where you ask. You approve the Ready ones yourself.
+- **Phase 3 works with the 22 approved:** 16 for murals, 6 for patterns (enough for now, your call).
 
 ## Numbers
 
@@ -157,7 +157,7 @@ Following the HeroUI design-taste rules and the HeroUI v3 docs from the Pro MCP:
 - **Only 50% of new mockups came out Ready.** Clean-plate failures are the biggest cause (4 of the 20). Your review will show whether the plate check is too strict.
 - **After a brush fix, the edge checks are cleared**, so they won't flag anything you missed. Check the checkerboard before approving.
 - **Shared caches don't carry across machines:** resizes differ slightly between the Mac and the server. The per-mockup record solves this for every prepared mockup. The 2.4 GB cache I copied to the server is no use there and can be deleted. The test set's 25 now have records too, so they move to the server at no cost.
-- **The Phase 3 selection test has only 25 Ready mockups** (18 for murals, 7 for patterns), so a pattern listing can't have 10 different rooms yet; 7 is enough for the test (your call). The test is repeated on the full library in Phase 5.
+- **The Phase 3 selection test has only 22 approved mockups** (16 for murals, 6 for patterns), so a pattern listing can't have 10 different rooms yet; enough for the test (your call). The test is repeated on the full library in Phase 5.
 - **Renders take about 2 GB each at 4K.** On 8 GB that's 2 to 3 at a time in Phase 4, so 10 renders take about 10 to 15 s. That's fine, but it rules out more parallelism without a leaner render.
 - **kie.ai queues** made fresh preparations take 3 to 14 minutes each. Preparing the 336 in Phase 5 will take about a day, 2 at a time.
 - **`edge_sliver`'s threshold** still rests on one bad room.
@@ -173,4 +173,4 @@ Following the HeroUI design-taste rules and the HeroUI v3 docs from the Pro MCP:
 3. **Library-gaps report:** slots or themes the Ready mockups can't fill well, per folder.
 4. **A small test harness:** 5 designs, each with its 10 picks and reasons on one page, for you to judge.
 
-**Done when** you keep at least 8 of 10 picks without swapping. On 25 Ready mockups (7 for patterns), that's a weaker test, repeated in Phase 5.
+**Done when** you keep at least 8 of 10 picks without swapping. On 22 approved mockups (6 for patterns), that's a weaker test, repeated in Phase 5.
