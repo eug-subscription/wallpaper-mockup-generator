@@ -40,7 +40,9 @@ def review_designs(data_dir: Path) -> dict[str, list[Path]]:
     """The designs each preparation renders for the admin's review, by kind (pattern, mural), sorted by name."""
     root = Path(data_dir) / "review_designs"
     return {
-        kind: sorted(p for p in (root / kind).glob("*") if p.suffix.lower() in DESIGN_SUFFIXES)
+        kind: sorted(
+            p for p in (root / kind).glob("*") if p.suffix.lower() in DESIGN_SUFFIXES and not p.name.startswith(".")
+        )
         for kind in ("pattern", "mural")
     }
 

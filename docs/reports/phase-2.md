@@ -16,7 +16,7 @@
 | Memory | A 4K preparation peaks at about 2.0 to 2.3 GB, and one 4K render plus QA at 1.9 to 2.0 GB (about 3 s). The server is 4 CPU / 8 GB, running 2 jobs at a time |
 | Disk | About 71 MB per prepared mockup (photo, plate, template, previews, record). All 356 would take about 25 GB; 59 GB is free |
 | Spent on AI calls | About $3.50: $3.30 for the 20, and about $0.20 on the server before I stopped it (Risks) |
-| Tests, lint | 90 tests pass (14 new for the library, fixes and record); ruff and ESLint clean |
+| Tests, lint | 93 tests pass (27 new: library, fixes, record, brush, review renders); ruff and ESLint clean |
 
 **The 5 needing a fix:**
 
@@ -24,7 +24,7 @@
 |---|---|---|
 | 253 (bathroom) | The AI mask left a sunlit patch of wall unpapered (`edge_leak`) | Brush wall in over the patch. Tested: it goes to Ready |
 | 35 (bedroom), 175 (kitchen panels) | Old wall showing at an edge (`edge_leak`) | Look at the checkerboard, then brush wall in where it shows |
-| 9 (living room, panel) | Paper looks right; ceiling and floor are out of frame, so the scale is an estimate | Drag the four corners to ceiling and floor, and set the ceiling height |
+| 9 (living room, panel) | Ceiling and floor are out of frame, so the scale is an estimate (10 ft guessed); old wall shows between the branches of the sconce | **Wall colour only** brush over the whole sconce, then set the ceiling height. Tested: crisp branches, paper between them |
 | 348 (window wall) | The clean plate changed the tall artwork beside the window (`plate_changed_room`) | The fixer can't repair a changed room: exclude it |
 
 **The 5 excluded:**
@@ -38,11 +38,13 @@ Three of the five, plus 348, are clean-plate failures. If any of those look fine
 
 ## How to see it
 - **Live:** https://mockup-generator-u48865.vm.elestio.app. Any user name, with the `WEB_PASSWORD` from the pipeline. **To review** lists the Ready mockups waiting for approval and the ones needing a fix; **Not prepared** shows all 356 Drive photos as thumbnails.
+- **A mockup's page** opens on **Pattern**, then Mural, Checkerboard, Plate and Original. The pattern and mural come from the test set's designs, taken in turn, as on the Phase 1 review page. "Open at full size" shows the 4K render, and the side panel shows each render's QA result.
 - **Locally:** `make dev` → http://localhost:3000 (the same 20, plus m01 from the test run).
 - **Approving and fixing** (HANDOVER §5.4):
   - **Approve** a good Ready mockup. Only Ready, approved mockups are ever used.
   - **Open fixer** on a bad one:
     - brush wall in or out;
+    - **Wall colour only**: paint over a lamp, plant or other fine object, with some wall around it, and the wall between its parts gets paper while the object doesn't;
     - drag the four corners to the wall's ceiling and floor;
     - set the ceiling height.
 
@@ -56,11 +58,12 @@ Three of the five, plus 348, are clean-plate failures. If any of those look fine
   - each writes the template and previews to `/data/mockups/<id>/`;
   - a job that dies (out of memory, a restart) is marked Failed;
   - a separate `prepare` queue keeps the library from holding up renders.
-- **The fixer** (RENDER_ENGINE §3.8): corners, brush in and out, ceiling height. A fix is stored and replayed whenever the mockup is prepared, and it clears the issues it resolves, so a fixed mockup can become Ready; you still approve it.
+- **The fixer** (RENDER_ENGINE §3.8): corners, brush in and out, a "wall colour only" brush for fine objects, and ceiling height. A fix is stored and replayed whenever the mockup is prepared, and it clears the issues it resolves, so a fixed mockup can become Ready; you still approve it.
+- **Review renders:** every preparation also renders a test-set pattern and mural on the mockup, with render QA, so you approve on real wallpaper (your request). The designs are in `/data/review_designs/`, filled by `scripts/review_designs.py`.
 - **Each mockup keeps a record of its model answers**, so a fix or a re-run repeats no model call and changes only what it should. That's also how the 20 moved from your Mac to the server identically.
 - **Library page** (HeroUI): tabs by state, approve, exclude, prepare (one, or the next N), sync now, and the auto-prepare switch. There's a detail page with checkerboard, plate and original views, issues in plain English, and facts in inches and cm.
 - **Deploy:** the Docker Compose pipeline, `./data` on the VM, the managed Postgres, and the web app behind HTTP basic auth (`WEB_PASSWORD`) until Google sign-in (Phase 4). The API accepts only the web app's server.
-- **Decisions recorded** in HANDOVER §2.2: only 20 mockups until Phase 5; the admin's gate in practice; basic auth until sign-in; jobs and queues; render memory; the per-mockup record.
+- **Decisions recorded** in HANDOVER §2.2: only 20 mockups until Phase 5; the admin's gate in practice; basic auth until sign-in; jobs and queues; render memory; the per-mockup record; review renders; the "wall colour only" brush.
 
 ## Deploy notes
 - **The first deploy failed:** the start-up script kept `HOME=/root`, which broke SSL connections to Postgres. Fixed by the other session in a38df05.
