@@ -4,6 +4,7 @@ the admin's fixes, and the API's gate. Runs on SQLite; production is Postgres (s
 import hashlib
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 from alembic import command
@@ -304,3 +305,37 @@ def test_thumbnail_before_preparation(client, env):
     # preparing reuses the downloaded original, and the grid then shows the checkerboard
     assert _prepare(mid, data_dir) == "ready"
     assert client.get("/mockups").json()["mockups"][0]["thumb"] == "thumb.jpg"
+
+
+class CountingSegmenter:
+    def __init__(self):
+        self.inner, self.asked = StoredSegmenter(ROOT / "tests/fixtures/demo_sam"), 0
+
+    def segment_many(self, image, prompts):
+        self.asked += len(prompts)
+        return self.inner.segment_many(image, prompts)
+
+
+def test_record_replays_model_answers(env):
+    from engine.prep.record import Record, RecordedSegmenter
+
+    plate = cv2.imread(str(ROOT / "reference" / "demo_mockup.png"))
+    sam = CountingSegmenter()
+    rec = RecordedSegmenter(sam, Record(env / "record"))
+    first = rec.segment_many(plate, ["wall", "floor"])
+    assert sam.asked == 2
+    # the same photo, a level off here and there (another CPU's resize): replayed, not asked again
+    noisy = np.clip(plate.astype(np.int16) + np.random.default_rng(0).integers(-1, 2, plate.shape), 0, 255)
+    again = rec.segment_many(noisy.astype(np.uint8), ["wall", "floor", "ceiling"])
+    assert sam.asked == 3  # only "ceiling" was new
+    assert np.array_equal(first["wall"][0].mask, again["wall"][0].mask)
+    # a different image: asked again
+    rec.segment_many(255 - plate, ["wall"])
+    assert sam.asked == 4
+
+
+def test_prepare_twice_asks_nothing_new(prepared):
+    mid, data_dir = prepared
+    sam = CountingSegmenter()
+    prepare_one(mid, drive=FakeDrive(), sam=sam, ai=None, data_dir=data_dir)
+    assert sam.asked == 0

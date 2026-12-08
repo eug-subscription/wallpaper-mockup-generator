@@ -24,6 +24,7 @@ from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir
 from engine.imaging import decode, resize_long_side
 from engine.prep.fix import Fix
 from engine.prep.pipeline import prepare_mockup
+from engine.prep.record import Record, RecordedAI, RecordedSegmenter
 from engine.render import checker_preview
 from engine.template import TEMPLATE_VERSION
 
@@ -211,7 +212,10 @@ def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path) -> str:
     directory = mockup_dir(data_dir, mockup_id)
     try:
         original = decode(fetch_original(drive, directory, file_id, md5, name).read_bytes())
-        p = prepare_mockup(original, sam, ai=ai, upscale=True, fix=fix)
+        # replay this mockup's own AI and SAM answers, so a fix or a re-run changes only what it should
+        record = Record(directory / "record")
+        recorded_ai = RecordedAI(ai, record) if ai is not None else None
+        p = prepare_mockup(original, RecordedSegmenter(sam, record), ai=recorded_ai, upscale=True, fix=fix)
         _write_outputs(directory, original, p)
     except Exception as e:
         log.exception("prepare failed for mockup %s", mockup_id)
@@ -233,5 +237,12 @@ def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path) -> str:
         m.width, m.height = original.shape[1], original.shape[0]
         m.prepared_at = now()
         state = m.state
-    log.info("prepared mockup %s: %s in %.1f s", mockup_id, state, time.perf_counter() - t0)
+    log.info(
+        "prepared mockup %s: %s in %.1f s (record: %d replayed, %d asked)",
+        mockup_id,
+        state,
+        time.perf_counter() - t0,
+        record.hits,
+        record.misses,
+    )
     return state
