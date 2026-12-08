@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). Phase 1 in progress. First test-set review: most rooms bad (rough edges, stretched murals); fixed (RENDER_ENGINE §7). Second review (8 Dec): 1 of 28 good. The main problem is still edges round objects in front of the wall; also which walls get paper, and a colour cast. 20 of the bad rooms were Ready, so state and QA don't catch these yet. Marks in `scripts/out/testset/marks-round2.json`. |
+| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). Phase 1 in progress. Second review: 1 of 28 good (edges round objects; which walls; colour cast). Round 3, ready for the owner's review: key-colour wall matte, every wallpapered surface papered (several walls), neutral light map, edge-leak check, a new review page (`make review`). Test set: 23 Ready, 4 Needs a fix, 3 Excluded; 0 renders fail QA. Round-2 marks in `scripts/out/testset/marks-round2.json`. |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
