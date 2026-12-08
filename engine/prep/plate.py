@@ -17,6 +17,7 @@ VERIFY_SIDE = 384
 VERIFY_MIN_SSIM = 0.85  # start values, calibrated on the test set
 VERIFY_MIN_TILE = 0.45
 VERIFY_MAX_SHIFT = 2.0  # px at VERIFY_SIDE
+SHAPE_TOLERANCE = 0.01  # a reply whose aspect ratio differs more is another framing
 TILE = 24
 
 UPSCALE_PROMPT = (
@@ -41,6 +42,12 @@ def plate_size(h: int, w: int, max_side: int = PLATE_MAX_SIDE) -> tuple[int, int
     """(width, height) of the plate: the original's shape with the long side at max_side."""
     k = max_side / max(h, w)
     return round(w * k), round(h * k)
+
+
+def same_shape(a: np.ndarray, b: np.ndarray) -> bool:
+    """Whether two images have the same aspect ratio. The image model sometimes returns a reframed 16:9 photo
+    whatever the input's shape (mockups 348, 158, 194); squeezed back to the photo's shape, it can't be used."""
+    return abs(a.shape[1] * b.shape[0] / (a.shape[0] * b.shape[1]) - 1) <= SHAPE_TOLERANCE
 
 
 @dataclass

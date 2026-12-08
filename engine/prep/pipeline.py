@@ -23,6 +23,8 @@ from engine.prep.mask import (
     colour_brush,
     edge_leak,
     edge_sliver,
+    edge_unmix,
+    fill_haze,
     foliage_zone,
     snap_edges,
     snap_objects,
@@ -30,7 +32,7 @@ from engine.prep.mask import (
     wall_alpha,
     wall_colour,
 )
-from engine.prep.plate import UPSCALE_PROMPT, clean_prompt, plate_size, restore_colours, verify
+from engine.prep.plate import UPSCALE_PROMPT, clean_prompt, plate_size, restore_colours, same_shape, verify
 from engine.prep.segment import Mask
 from engine.template import Plane, Template
 
@@ -53,9 +55,11 @@ PLANE_MIN_IMAGE = 0.02  # ... and this share of the image
 PLANE_OVERLAP = 0.5  # walls overlapping this much across the image are one plane (side by side only, in v1)
 SAM_ERROR = 0.005  # SAM's outline is this far off at most (share of the long side): its wall, shrunk by it, is sure
 LEAK_MAX = 0.0005  # old wall showing at the paper's edge over this share of the image: edge_leak (needs a fix)
+DIVIDER_IN = 8.0  # in a framed area, plain strips narrower than this between the paper are mouldings and stiles
 SLIVER_MAX = 0.15  # edge_sliver over this needs a fix (round 4: the one bad room 0.21, every good room 0.094 or less)
 RUN_MIN_COL = 0.02  # surface_runs: a column has paper when this share of its height is papered ...
 RUN_MIN_W = 0.01  # ... and a run of such columns is a surface when it's this share of the width
+PLATE_ASKS = 3  # the plate is asked for at most this often: a reply in another shape doesn't count as a try
 
 # Confidence: start at 1 and subtract per issue (start values, calibrated on the test set). RENDER_ENGINE §3.7.
 PENALTY = {
@@ -170,6 +174,9 @@ def _key(
         except AIError as e:
             log.warning("key edit failed: %s", e)
             continue
+        if not same_shape(keyed, plate):  # reframed (see plate.same_shape): ask again
+            log.warning("key reply came back %dx%d, another shape", *keyed.shape[1::-1])
+            continue
         keyed = cv2.resize(keyed, (plate.shape[1], plate.shape[0]), interpolation=cv2.INTER_AREA)
         a = key.key_alpha(keyed, colour, walls, plants, others)
         c = key.check(plate, keyed, a, walls | plants)
@@ -186,6 +193,19 @@ def _key(
             metrics["key_overpaint"] = round(removed, 5)
             return a
     return None
+
+
+def ask_plate(ai: AIProvider, original: np.ndarray, instruction: str, variant: int) -> tuple[np.ndarray | None, int]:
+    """The image model's plate at plate size, asked from attempt `variant` on, and the next attempt's number.
+    A reply in another shape is thrown away and asked again, up to PLATE_ASKS attempts in all; None if none fits."""
+    while variant < PLATE_ASKS:
+        out = ai.edit_image(original, instruction, "4K", variant=variant)
+        variant += 1
+        if same_shape(out, original):
+            H0, W0 = original.shape[:2]
+            return cv2.resize(out, plate_size(H0, W0), interpolation=cv2.INTER_AREA), variant
+        log.warning("plate reply %d came back %dx%d, another shape: asking again", variant - 1, *out.shape[1::-1])
+    return None, variant
 
 
 def split_planes(paper: np.ndarray, walls: list[Mask]) -> list[np.ndarray]:
@@ -302,6 +322,9 @@ def prepare_mockup(
             c, s = score(["not_a_room"])
             return Prepared(None, original, s, c, ["not_a_room"], descriptor)
         descriptor = {**descriptor, **_surfaces(ai, original, descriptor)}
+        if fix and fix.surfaces:  # the owner's words for where the paper goes
+            s = fix.surfaces
+            descriptor |= {"paper_on": s["paper_on"], "paper_surfaces": s["surfaces"], "paper_walls": s["walls"]}
         if descriptor.get("framed_area", "none") != "none":
             issues.append("framed_area")
     target_wall = descriptor.get("target_wall", "the main wall")
@@ -312,12 +335,13 @@ def prepare_mockup(
     needs_clean = bool(set(descriptor.get("wall_has", [])) & describe.NEEDS_CLEAN)
     many = descriptor.get("paper_surfaces", 1) > 1
     edited = None
+    variant = 0
     instruction = clean_prompt(paper_on if many else target_wall) if needs_clean else UPSCALE_PROMPT
     if ai is not None and (needs_clean or upscale):
         try:
-            edited = cv2.resize(
-                ai.edit_image(original, instruction, "4K"), plate_size(H0, W0), interpolation=cv2.INTER_AREA
-            )
+            edited, variant = ask_plate(ai, original, instruction, variant)
+            if edited is None:  # every reply reframed the room
+                issues.append("plate_changed_room")
         except AIError as e:
             log.warning("plate edit failed: %s", e)
             issues.append("plate_failed")
@@ -372,14 +396,11 @@ def prepare_mockup(
         v = verify(original, edited, keep)
         if not v.ok and ai is not None:
             try:
-                retry = cv2.resize(
-                    ai.edit_image(original, instruction, "4K", variant=1),
-                    plate_size(H0, W0),
-                    interpolation=cv2.INTER_AREA,
-                )
-                v2 = verify(original, retry, keep)
-                if v2.ok or v2.ssim > v.ssim:
-                    edited, v = retry, v2
+                retry, variant = ask_plate(ai, original, instruction, variant)
+                if retry is not None:
+                    v2 = verify(original, retry, keep)
+                    if v2.ok or v2.ssim > v.ssim:
+                        edited, v = retry, v2
             except AIError as e:
                 log.warning("plate retry failed: %s", e)
         metrics["plate_ssim"], metrics["plate_worst_tile"], metrics["plate_shift"] = v.ssim, v.worst_tile, v.shift_px
@@ -464,6 +485,16 @@ def prepare_mockup(
             seam = (_span(groups[a])[1] + _span(groups[b])[0]) / 2 * k
             plane_map[:, cols >= seam] = b
 
+    # wall for certain: SAM's walls being papered, shrunk by its own error, away from other surfaces and objects
+    paper_s = np.logical_or.reduce(groups)
+    papered = _union([m for m in walls if (m.mask & paper_s).sum() >= 0.2 * m.mask.sum()], 0.0, shape)
+    r = max(1, round(SAM_ERROR * max(sh, sw)))
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
+    others = protect | ceiling_m | floor_m
+    others |= _union(seg.get(FOLIAGE, []) + seg.get(WAINSCOT, []), PROTECT_MIN_SCORE, shape)
+    sure_wall = cv2.erode(papered.astype(np.uint8), disk) & ~cv2.dilate(others.astype(np.uint8), disk).astype(bool)
+    sure_p = upsample(sure_wall.astype(bool), (pw, ph))
+
     # protected objects at plate size; the matte
     gray = cv2.cvtColor(plate, cv2.COLOR_BGR2GRAY).astype(np.float32)
     curtains = upsample(_union(seg["curtain"], PROTECT_MIN_SCORE, shape), (pw, ph))
@@ -471,6 +502,11 @@ def prepare_mockup(
     if keyed is not None:
         alpha = key.refine(plate, keyed)
         del keyed
+        alpha, hazed = fill_haze(plate, alpha, sure_p)
+        metrics["haze_filled"] = round(hazed, 5)
+        _, B = wall_colour(plate, alpha)
+        alpha, unmixed = edge_unmix(plate, alpha, B)
+        metrics["edge_unmixed"] = round(unmixed, 5)
         if wall_zone is not None:
             alpha = colour_brush(plate, alpha, wall_zone)
         inner, B = wall_colour(plate, alpha)
@@ -526,13 +562,6 @@ def prepare_mockup(
 
     # QA on the matte: old wall left unpapered where SAM is sure there's wall, within the wallpaper area of each
     # plane (outside it, wall left plain is on purpose: a frame's moulding, the next wall)
-    paper_s = np.logical_or.reduce(groups)
-    papered = _union([m for m in walls if (m.mask & paper_s).sum() >= 0.2 * m.mask.sum()], 0.0, shape)
-    r = max(1, round(SAM_ERROR * max(sh, sw)))
-    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
-    others = protect | ceiling_m | floor_m
-    others |= _union(seg.get(FOLIAGE, []) + seg.get(WAINSCOT, []), PROTECT_MIN_SCORE, shape)
-    sure_wall = cv2.erode(papered.astype(np.uint8), disk) & ~cv2.dilate(others.astype(np.uint8), disk).astype(bool)
     area = np.zeros((ph, pw), np.uint8)
     for pl_ in planes:
         a = pl_.area_in
@@ -542,7 +571,9 @@ def prepare_mockup(
         cv2.fillConvexPoly(area, np.round(quad).astype(np.int32), 1)
     rp = max(1, round(SAM_ERROR * max(ph, pw)))
     area = cv2.erode(area, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rp + 1,) * 2)).astype(bool)
-    leak = edge_leak(plate, alpha, B, upsample(sure_wall.astype(bool), (pw, ph)) & area)
+    panels = descriptor.get("framed_area", "none") not in ("none", "wainscot_above")  # strips between frames
+    divider = DIVIDER_IN * planes[0].px_per_in if panels else 0.0
+    leak = edge_leak(plate, alpha, B, sure_p & area, divider)
     metrics["edge_sliver"] = round(edge_sliver(plate, alpha, B, area), 4)
     metrics["edge_leak"] = round(leak, 5)
     if leak > LEAK_MAX:

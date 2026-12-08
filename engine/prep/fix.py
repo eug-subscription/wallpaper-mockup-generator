@@ -8,6 +8,11 @@ A fix is stored as JSON on the mockup and replayed every time it's prepared, so 
   plate's long side, "points": [[x, y], ...] as shares}`. `add` and `remove` change the wall mask before it's refined
   (§3.6); `wall` ("wall colour only") decides the finished mask by colour inside the stroke, after it's refined, so
   the wall between a fine object's parts gets paper and the object doesn't (mask.colour_brush).
+- `surfaces`: where the paper goes, in the owner's words, replacing the vision model's answer (§3.1):
+  `{"paper_on": "...", "surfaces": n, "walls": n}` (mockups 141, 194, 53). Only the key-colour call is asked again,
+  and the clean plate too when it covers several surfaces.
+- `accept`: issues the owner has judged fine on the renders, such as a plate check tripped by a reflection that
+  rightly changed with the wallpaper (mockup 332). Only issues about how the result looks (ACCEPTABLE).
 
 Coordinates are shares, not pixels, so a fix applies at any plate size.
 A fix stands for the admin's judgement on what it changed, so it clears the issues of that kind (CLEARS).
@@ -31,6 +36,7 @@ CLEARS = {
     },
     "ceiling_in": {"ceiling_estimated", "scale_uncertain"},
 }
+ACCEPTABLE = {"plate_changed_room", "key_failed", "surfaces_missing", "edge_leak", "edge_sliver"}
 MIN_CEILING_IN, MAX_CEILING_IN = 60.0, 300.0  # 5 ft to 25 ft
 
 
@@ -39,12 +45,20 @@ class Fix:
     corners: list[list[float]] | None = None
     ceiling_in: float | None = None
     strokes: list[dict] = field(default_factory=list)
+    accept: list[str] = field(default_factory=list)
+    surfaces: dict | None = None
 
     @classmethod
     def from_json(cls, data: dict | None) -> Fix | None:
         if not data:
             return None
-        fix = cls(data.get("corners"), data.get("ceiling_in"), list(data.get("strokes") or []))
+        fix = cls(
+            data.get("corners"),
+            data.get("ceiling_in"),
+            list(data.get("strokes") or []),
+            list(data.get("accept") or []),
+            data.get("surfaces"),
+        )
         return fix if fix.kinds() else None
 
     def to_json(self) -> dict:
@@ -55,13 +69,17 @@ class Fix:
             out["ceiling_in"] = round(float(self.ceiling_in), 2)
         if self.strokes:
             out["strokes"] = self.strokes
+        if self.accept:
+            out["accept"] = sorted(set(self.accept))
+        if self.surfaces:
+            out["surfaces"] = self.surfaces
         return out
 
     def kinds(self) -> list[str]:
-        return [k for k in ("corners", "ceiling_in", "strokes") if getattr(self, k)]
+        return [k for k in ("corners", "ceiling_in", "strokes", "accept", "surfaces") if getattr(self, k)]
 
     def cleared(self) -> set[str]:
-        return set().union(*(CLEARS[k] for k in self.kinds()))
+        return set(self.accept).union(*(CLEARS[k] for k in self.kinds() if k in CLEARS))
 
     def corners_px(self, size: tuple[int, int]) -> np.ndarray | None:
         """Corners in pixels of an image of size (w, h)."""
@@ -117,4 +135,14 @@ def validate(data: dict) -> dict:
         pts = s.get("points") or []
         if not pts or any(len(p) != 2 or not -0.1 <= float(p[0]) <= 1.1 or not -0.1 <= float(p[1]) <= 1.1 for p in pts):
             raise ValueError("strokes: points are [x, y] shares of the image")
-    return Fix(corners, ceiling, list(data.get("strokes") or [])).to_json()
+    accept = list(data.get("accept") or [])
+    if set(accept) - ACCEPTABLE:
+        raise ValueError(f"accept: only {', '.join(sorted(ACCEPTABLE))}")
+    surfaces = data.get("surfaces")
+    if surfaces is not None:
+        text = str(surfaces.get("paper_on") or "").strip()
+        n, walls = int(surfaces.get("surfaces") or 1), int(surfaces.get("walls") or 1)
+        if not 0 < len(text) <= 300 or not 1 <= n <= 8 or not 1 <= walls <= min(n, 3):
+            raise ValueError("surfaces: paper_on in words (up to 300 characters), 1-8 surfaces on 1-3 walls")
+        surfaces = {"paper_on": text, "surfaces": n, "walls": walls}
+    return Fix(corners, ceiling, list(data.get("strokes") or []), accept, surfaces).to_json()

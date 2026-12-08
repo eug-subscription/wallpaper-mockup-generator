@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 # Bump when preparation changes, so old templates can be re-prepared.
-TEMPLATE_VERSION = 5
+TEMPLATE_VERSION = 6
 
 
 @dataclass

@@ -318,6 +318,64 @@ def colour_brush(plate: np.ndarray, alpha: np.ndarray, zone: np.ndarray) -> np.n
     return out
 
 
+HAZE_EDGE = 2.0  # levels per px (after a light blur): steeper than this, the photo has an edge here
+HAZE_NEAR = 0.003  # share of the long side: plain wall has no edge this close (12 px at 4K)
+HAZE_HOLE = 0.1  # a patch of plain wall with paper below this somewhere in it has a hole: not haze
+HAZE_BARE = 0.01  # share of the long side: the paper's own edge (bare wall this close) keeps its soft alpha
+
+
+def fill_haze(plate: np.ndarray, alpha: np.ndarray, sure: np.ndarray) -> tuple[np.ndarray, float]:
+    """Half paper on plain wall made whole. The key model sometimes paints the key as a thin haze (round a sun patch,
+    where removed frames were: mockups 71, 253), and half paper lets the old wall show through like smoke. Inside
+    `sure` (plate size: wall for certain, away from SAM's objects), half-papered pixels with no edge in the photo
+    nearby become paper; an object's edge is never smooth, so it keeps its soft alpha. A patch with a hole in it (no
+    key at all: mockup 253's sunlit wall) is left as it is, for edge_leak to flag, and so is the paper's own edge
+    (round a low-contrast corner, b-EM321), where edge_sliver judges it. Returns (alpha, share filled)."""
+    if not (sure & (alpha > 0.02) & (alpha < 0.98)).any():
+        return alpha, 0.0
+    g = cv2.GaussianBlur(cv2.cvtColor(plate, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 2)
+    steep = cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1)) > 8 * HAZE_EDGE
+    edge = cv2.dilate(steep.astype(np.uint8), _disk(max(1, round(HAZE_NEAR * max(alpha.shape))))).astype(bool)
+    plain = sure & ~edge & (alpha < 0.98)
+    _, labels = cv2.connectedComponents(plain.astype(np.uint8), connectivity=8)
+    holed = np.unique(labels[plain & (alpha < HAZE_HOLE)])
+    near_bare = cv2.dilate((alpha < HAZE_HOLE).astype(np.uint8), _disk(round(HAZE_BARE * max(alpha.shape))))
+    fill_ = plain & (alpha > 0.02) & ~np.isin(labels, holed) & ~near_bare.astype(bool)
+    out = alpha.copy()
+    out[fill_] = 1.0
+    return out, float(fill_.mean())
+
+
+UNMIX_BAND = 0.005  # share of the long side either side of the paper's edge (20 px at 4K)
+UNMIX_CONTRAST = (12.0, 24.0)  # wall vs object colour (Lab, lightness weighted): below, the alpha stands; above, colour
+UNMIX_LIGHT = 0.35  # lightness counts this much, so a shadow on the wall reads as wall and a dark object by its hue
+
+
+def edge_unmix(plate: np.ndarray, alpha: np.ndarray, B: np.ndarray) -> tuple[np.ndarray, float]:
+    """The paper's edge round objects that differ clearly from the wall, by colour: each pixel's share of wall is
+    where its colour lies between the object's (carried in from the object's own pixels) and the wall's (B). The
+    guided filter blurs a fuzzy edge, so fur, hair and fringes kept a halo of old wall (mockup 71's bear); where wall
+    and object are alike (silver on beige, white on cream) the alpha stands. Returns (alpha, share changed)."""
+    r = max(2, round(UNMIX_BAND * max(alpha.shape)))
+    paper = alpha > 0.5
+    d = _disk(r)
+    near = cv2.dilate(paper.astype(np.uint8), d).astype(bool) & cv2.dilate((~paper).astype(np.uint8), d).astype(bool)
+    if not near.any():
+        return alpha, 0.0
+    lab = lab_of(plate.astype(np.float32))
+    F = fill(lab, (alpha < 0.02) & ~near, [r, 4 * r, 16 * r])
+    k = np.float32([UNMIX_LIGHT, 1, 1])
+    i_, w_, f_ = lab[near] * k, lab_of(B[near][None])[0] * k, F[near] * k
+    v = w_ - f_
+    n2 = (v * v).sum(1)
+    au = np.clip(((i_ - f_) * v).sum(1) / np.maximum(n2, 1e-6), 0, 1)
+    lo, hi = UNMIX_CONTRAST
+    c = np.clip((np.sqrt(n2) - lo) / (hi - lo), 0, 1)
+    out = alpha.copy()
+    out[near] = alpha[near] + c * (au - alpha[near])
+    return out, float((np.abs(out - alpha) > 0.1).mean())
+
+
 def wall_colour(plate: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(sure, B): the pixels that are wall for certain, and the local wall colour (BGR 0-255) everywhere."""
     long = max(alpha.shape)
@@ -333,11 +391,14 @@ LEAK_WHOLE = 0.03  # ... up to this share: bigger is a whole wall left plain on 
 LEAK_NEAR = 0.01  # and only next to the paper (share of the long side)
 
 
-def edge_leak(plate: np.ndarray, alpha: np.ndarray, B: np.ndarray, sure_wall: np.ndarray) -> float:
+def edge_leak(
+    plate: np.ndarray, alpha: np.ndarray, B: np.ndarray, sure_wall: np.ndarray, divider_px: float = 0.0
+) -> float:
     """Share of the image where old wall would still show: unpapered (alpha < 0.1), inside what SAM is sure is wall
     (`sure_wall`, plate size: its wall masks shrunk by its own error, away from other surfaces and objects), with the
     wall's own colour, in patches next to the paper, big enough to see but smaller than a whole wall. A check on the
-    matte, whatever made it (QA, RENDER_ENGINE §5)."""
+    matte, whatever made it (QA, RENDER_ENGINE §5). Patches narrower than `divider_px` (plate px; set for framed
+    areas) are the mouldings and stiles between panels, left plain on purpose (mockups 35, 175)."""
     s = 1024 / max(alpha.shape)  # judged at 1024 px: patches, not single pixels
     size = (max(1, round(alpha.shape[1] * s)), max(1, round(alpha.shape[0] * s)))
     small = lambda x: cv2.resize(x, size, interpolation=cv2.INTER_AREA)  # noqa: E731
@@ -353,6 +414,12 @@ def edge_leak(plate: np.ndarray, alpha: np.ndarray, B: np.ndarray, sure_wall: np
     areas = stats[:, cv2.CC_STAT_AREA]
     leak = touching & (areas >= LEAK_MIN * total) & (areas <= LEAK_WHOLE * total)
     leak[0] = False
+    if divider_px > 0:
+        for c in np.flatnonzero(leak):
+            x, y, w, h = stats[c, :4]
+            comp = (labels[y : y + h, x : x + w] == c).astype(np.uint8)
+            width = 2 * float(cv2.distanceTransform(np.pad(comp, 1), cv2.DIST_L2, 3).max())
+            leak[c] = width >= divider_px * s
     return float(areas[leak].sum() / total)
 
 

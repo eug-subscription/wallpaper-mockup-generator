@@ -223,3 +223,49 @@ def test_edge_leak_counts_old_wall_next_to_the_paper_only():
     plain[:, 300:] = 0  # the right half left plain on purpose: a whole wall, not a leak
     plain[obj] = 0
     assert edge_leak(plate, plain, B, sure) == 0
+
+
+def test_ask_plate_skips_a_reply_in_another_shape():
+    from engine.prep.pipeline import PLATE_ASKS, ask_plate
+
+    photo = np.zeros((300, 200, 3), np.uint8)  # portrait 2:3
+
+    class AI:
+        def __init__(self, shapes):
+            self.shapes, self.asked = shapes, []
+
+        def edit_image(self, image, instruction, size="4K", variant=0):
+            self.asked.append(variant)
+            h, w = self.shapes[variant]
+            return np.full((h, w, 3), variant, np.uint8)
+
+    ai = AI({0: (720, 1280), 1: (600, 400)})  # first a reframed 16:9 photo, then the photo's own shape
+    plate, nxt = ask_plate(ai, photo, "clean", 0)
+    assert ai.asked == [0, 1] and nxt == 2
+    assert plate is not None and plate[0, 0, 0] == 1
+    assert plate.shape[:2] == (4096, 2731)  # plate size: the photo's shape at 4K
+
+    ai = AI(dict.fromkeys(range(PLATE_ASKS), (720, 1280)))
+    assert ask_plate(ai, photo, "clean", 0) == (None, PLATE_ASKS) and len(ai.asked) == PLATE_ASKS
+
+
+def test_edge_unmix_fixes_a_halo_on_high_contrast_edges_only():
+    from engine.prep.mask import edge_unmix, wall_colour
+
+    h = w = 1200  # the band scales with the image: 6 px either side of the paper's edge here
+    yy, xx = np.mgrid[:h, :w]
+    dist = np.hypot(yy - 600, xx - 600)
+    true_wall = np.clip((dist - 300) / 4, 0, 1).astype(np.float32)  # a soft-edged disc, 4 px of fur
+    wall, brown = np.float32([200, 225, 235]), np.float32([30, 50, 90])  # BGR: cream wall, brown object
+    img = (true_wall[..., None] * wall + (1 - true_wall[..., None]) * brown).astype(np.uint8)
+    alpha = np.clip((dist - 306) / 4, 0, 1).astype(np.float32)  # the key's edge too far out: a halo of old wall
+    _, B = wall_colour(img, alpha)
+    out, changed = edge_unmix(img, alpha, B)
+    ring = (dist > 304) & (dist < 308)
+    before, after = np.abs(alpha[ring] - true_wall[ring]).mean(), np.abs(out[ring] - true_wall[ring]).mean()
+    assert changed > 0 and after < 0.5 * before
+    silver = np.float32([185, 205, 215])  # near the wall's colour: the alpha stands
+    img2 = (true_wall[..., None] * wall + (1 - true_wall[..., None]) * silver).astype(np.uint8)
+    _, B2 = wall_colour(img2, alpha)
+    out2, _ = edge_unmix(img2, alpha, B2)
+    assert np.abs(out2 - alpha).max() < 0.05

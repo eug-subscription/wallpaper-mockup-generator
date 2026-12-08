@@ -190,6 +190,8 @@ class Fix(BaseModel):
     corners: list[list[float]] | None = None
     ceiling_in: float | None = None
     strokes: list[dict[str, Any]] = []
+    accept: list[str] = []  # issues the owner has judged fine on the renders (engine/prep/fix.py)
+    surfaces: dict[str, Any] | None = None  # where the paper goes, in the owner's words
     reset: bool = False  # drop every earlier fix first
 
 
@@ -207,6 +209,8 @@ def fix(mockup_id: int, body: Fix, db: Db, user: User) -> dict:
         "corners": body.corners or old.get("corners"),
         "ceiling_in": body.ceiling_in or old.get("ceiling_in"),
         "strokes": list(old.get("strokes") or []) + body.strokes,
+        "accept": sorted(set(old.get("accept") or []) | set(body.accept)),
+        "surfaces": body.surfaces or old.get("surfaces"),
     }
     try:
         m.fix_json = validate(merged) or None

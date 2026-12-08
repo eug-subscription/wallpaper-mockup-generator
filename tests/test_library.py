@@ -187,6 +187,14 @@ def test_fix_clears_its_issues():
     assert Fix.from_json({}) is None
 
 
+def test_fix_accepts_only_what_the_owner_judged():
+    fix = Fix.from_json({"accept": ["plate_changed_room"]})
+    assert fix.kinds() == ["accept"] and fix.cleared() == {"plate_changed_room"}
+    assert validate({"accept": ["plate_changed_room", "plate_changed_room"]}) == {"accept": ["plate_changed_room"]}
+    with pytest.raises(ValueError):
+        validate({"accept": ["not_a_room"]})  # what the photo is can't be accepted away
+
+
 def test_fix_brush_raster_order():
     fix = Fix(
         strokes=[
@@ -379,3 +387,11 @@ def test_prepare_renders_review_designs(env):
     with dbmod.session() as s:
         review = s.get(Mockup, mid).metrics_json["review"]
     assert [r["kind"] for r in review] == ["pattern", "mural"]
+
+
+def test_fix_surfaces_in_the_owners_words():
+    data = {"surfaces": {"paper_on": " the whole back wall ", "surfaces": 1, "walls": 1}}
+    assert validate(data) == {"surfaces": {"paper_on": "the whole back wall", "surfaces": 1, "walls": 1}}
+    assert Fix.from_json(validate(data)).kinds() == ["surfaces"] and not Fix.from_json(validate(data)).cleared()
+    with pytest.raises(ValueError):
+        validate({"surfaces": {"paper_on": "", "surfaces": 1, "walls": 1}})
