@@ -11,7 +11,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     data_dir: Path = Path("/data")
+    database_url: str = "postgresql://mockups:mockups@postgres:5432/mockups"
     redis_url: str = "redis://redis:6379/0"
+    internal_api_token: SecretStr = SecretStr("")  # web -> api
     mockups_folder_id: str = ""
     testset_folder_id: str = ""
     # Service-account key: base64 JSON in production, a file locally (secrets/drive-sa.json).

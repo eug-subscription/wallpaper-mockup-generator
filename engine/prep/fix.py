@@ -1,0 +1,109 @@
+"""Manual fix inputs from the admin's fixer (RENDER_ENGINE §3.8).
+
+A fix is stored as JSON on the mockup and replayed every time it's prepared, so it survives re-preparation:
+- `corners`: the main wall's four corners, ceiling to floor (TL, TR, BR, BL), as shares of the plate's width and
+  height. They replace the detected geometry (§3.4).
+- `ceiling_in`: the ceiling height, replacing the 8 ft default and the vision model's estimate (§3.5).
+- `strokes`: brush strokes, painted in order: `{"mode": "add" | "remove", "r": radius as a share of the plate's long
+  side, "points": [[x, y], ...] as shares}`. They change the wall mask before it's refined (§3.6).
+
+Coordinates are shares, not pixels, so a fix applies at any plate size.
+A fix stands for the admin's judgement on what it changed, so it clears the issues of that kind (CLEARS).
+"""
+
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+
+# The issues each kind of fix resolves: the admin has set that part by hand and checked it on the preview.
+CLEARS = {
+    "strokes": {"key_failed", "edge_leak", "edge_sliver", "surfaces_missing", "weak_wall_mask"},
+    "corners": {
+        "geometry_implausible",
+        "low_line_support",
+        "ceiling_not_visible",
+        "floor_not_visible",
+        "scale_unknown",
+        "scale_uncertain",
+    },
+    "ceiling_in": {"ceiling_estimated", "scale_uncertain"},
+}
+MIN_CEILING_IN, MAX_CEILING_IN = 60.0, 300.0  # 5 ft to 25 ft
+
+
+@dataclass
+class Fix:
+    corners: list[list[float]] | None = None
+    ceiling_in: float | None = None
+    strokes: list[dict] = field(default_factory=list)
+
+    @classmethod
+    def from_json(cls, data: dict | None) -> Fix | None:
+        if not data:
+            return None
+        fix = cls(data.get("corners"), data.get("ceiling_in"), list(data.get("strokes") or []))
+        return fix if fix.kinds() else None
+
+    def to_json(self) -> dict:
+        out: dict = {}
+        if self.corners:
+            out["corners"] = [[round(float(x), 5), round(float(y), 5)] for x, y in self.corners]
+        if self.ceiling_in:
+            out["ceiling_in"] = round(float(self.ceiling_in), 2)
+        if self.strokes:
+            out["strokes"] = self.strokes
+        return out
+
+    def kinds(self) -> list[str]:
+        return [k for k in ("corners", "ceiling_in", "strokes") if getattr(self, k)]
+
+    def cleared(self) -> set[str]:
+        return set().union(*(CLEARS[k] for k in self.kinds()))
+
+    def corners_px(self, size: tuple[int, int]) -> np.ndarray | None:
+        """Corners in pixels of an image of size (w, h)."""
+        if not self.corners:
+            return None
+        w, h = size
+        return np.float32([[x * w, y * h] for x, y in self.corners])
+
+    def brush(self, size: tuple[int, int]) -> np.ndarray | None:
+        """Strokes rasterised at size (w, h): int8, 1 = add, -1 = remove, 0 = untouched; later strokes win."""
+        if not self.strokes:
+            return None
+        w, h = size
+        out = np.zeros((h, w), np.int8)
+        for s in self.strokes:
+            value = 1 if s["mode"] == "add" else -1
+            r = max(1, round(float(s["r"]) * max(w, h)))
+            pts = np.round(np.float32(s["points"]) * [w, h]).astype(np.int32)
+            if len(pts) == 1:
+                cv2.circle(out, tuple(int(v) for v in pts[0]), r, value, -1, cv2.LINE_8)
+            else:
+                cv2.polylines(out, [pts], False, value, 2 * r, cv2.LINE_8)
+                for p in (pts[0], pts[-1]):  # round caps
+                    cv2.circle(out, tuple(int(v) for v in p), r, value, -1, cv2.LINE_8)
+        return out
+
+
+def validate(data: dict) -> dict:
+    """Check a fix from the API; returns it normalised. Raises ValueError with a readable reason."""
+    corners = data.get("corners")
+    if corners is not None:
+        if len(corners) != 4 or any(len(c) != 2 for c in corners):
+            raise ValueError("corners: four [x, y] points (TL, TR, BR, BL)")
+        if any(not -0.5 <= float(v) <= 1.5 for c in corners for v in c):
+            raise ValueError("corners: shares of the image, within half an image of it")
+    ceiling = data.get("ceiling_in")
+    if ceiling is not None and not MIN_CEILING_IN <= float(ceiling) <= MAX_CEILING_IN:
+        raise ValueError(f"ceiling_in: between {MIN_CEILING_IN:g} and {MAX_CEILING_IN:g} inches")
+    for s in data.get("strokes") or []:
+        if s.get("mode") not in ("add", "remove"):
+            raise ValueError("strokes: mode is add or remove")
+        if not 0 < float(s.get("r", 0)) <= 0.2:
+            raise ValueError("strokes: r is a share of the long side, up to 0.2")
+        pts = s.get("points") or []
+        if not pts or any(len(p) != 2 or not -0.1 <= float(p[0]) <= 1.1 or not -0.1 <= float(p[1]) <= 1.1 for p in pts):
+            raise ValueError("strokes: points are [x, y] shares of the image")
+    return Fix(corners, ceiling, list(data.get("strokes") or [])).to_json()

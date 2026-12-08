@@ -1,0 +1,288 @@
+"""Phase 2 library: migrations, Drive sync, preparation into DATA_DIR (offline, with the demo's stored SAM masks),
+the admin's fixes, and the API's gate. Runs on SQLite; production is Postgres (same SQLAlchemy model)."""
+
+import hashlib
+from pathlib import Path
+
+import numpy as np
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+
+from api import db as dbmod
+from api import queue
+from api.library import prepare_one, reap_stale, sync_listing
+from api.main import app
+from api.models import Base, Mockup
+from api.settings import get_settings
+from engine.prep.fix import Fix, validate
+from engine.prep.segment import StoredSegmenter
+from engine.template import TEMPLATE_VERSION, Template
+
+ROOT = Path(__file__).resolve().parents[1]
+DEMO = (ROOT / "reference" / "demo_mockup.png").read_bytes()
+DEMO_MD5 = hashlib.md5(DEMO).hexdigest()
+TOKEN = "test-token"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'app.db'}")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("INTERNAL_API_TOKEN", TOKEN)
+    for f in (get_settings, dbmod.get_engine, dbmod._sessions):
+        f.cache_clear()
+    Base.metadata.create_all(dbmod.get_engine())
+    yield tmp_path
+    dbmod.get_engine().dispose()
+    for f in (get_settings, dbmod.get_engine, dbmod._sessions):
+        f.cache_clear()
+
+
+def listing(*files):
+    return [
+        {"id": i, "path": name, "md5Checksum": md5, "mimeType": "image/png", "imageMediaMetadata": {"width": 10}}
+        for i, name, md5 in files
+    ]
+
+
+class FakeDrive:
+    def __init__(self, data=DEMO):
+        self.data, self.downloads = data, 0
+
+    def download(self, file_id):
+        self.downloads += 1
+        return self.data
+
+
+def add(**kw) -> int:
+    with dbmod.session() as s:
+        m = Mockup(
+            drive_file_id=kw.pop("drive_file_id", "f1"),
+            drive_md5=kw.pop("drive_md5", DEMO_MD5),
+            name=kw.pop("name", "room.png"),
+            issues_json=[],
+            descriptor_json={},
+            metrics_json={},
+            **kw,
+        )
+        s.add(m)
+        s.flush()
+        return m.id
+
+
+def test_migration_matches_models(tmp_path):
+    cfg = Config(str(ROOT / "api" / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{tmp_path / 'm.db'}")
+    cfg.attributes["configure_logger"] = False
+    command.upgrade(cfg, "head")
+    command.check(cfg)  # raises if the models and the migrations differ
+    command.downgrade(cfg, "base")
+
+
+def test_sync_records_new_changed_removed(env):
+    with dbmod.session() as s:
+        r = sync_listing(s, listing(("a", "A.png", "1"), ("b", "B.png", "2")), auto_prepare=False)
+    assert (r.new, r.to_prepare) == (2, [])
+    with dbmod.session() as s:
+        a = s.query(Mockup).filter_by(drive_file_id="a").one()
+        a.state, a.template_dir, a.template_version = "ready", "mockups/1", TEMPLATE_VERSION
+        a.approved_at, a.fix_json = a.created_at, {"ceiling_in": 100}
+    with dbmod.session() as s:  # a changed, b gone, c new
+        r = sync_listing(s, listing(("a", "A2.png", "9"), ("c", "C.png", "3")), auto_prepare=True)
+    assert (r.new, r.changed, r.renamed, r.removed) == (1, 1, 1, 1)
+    with dbmod.session() as s:
+        a = s.query(Mockup).filter_by(drive_file_id="a").one()
+        assert (a.state, a.approved_at, a.fix_json) == ("new", None, None)
+        assert not s.query(Mockup).filter_by(drive_file_id="b").one().in_drive
+        c = s.query(Mockup).filter_by(drive_file_id="c").one()
+        assert sorted(r.to_prepare) == sorted([a.id, c.id])  # a was prepared before; c by auto_prepare
+    with dbmod.session() as s:  # b comes back
+        r = sync_listing(s, listing(("a", "A2.png", "9"), ("b", "B.png", "2"), ("c", "C.png", "3")), False)
+    assert r.restored == 1
+
+
+def test_sync_reprepares_older_templates(env):
+    old = add(drive_file_id="a", drive_md5="1", state="ready", template_dir="x", template_version=TEMPLATE_VERSION - 1)
+    add(drive_file_id="b", drive_md5="2", state="ready", template_dir="y", template_version=TEMPLATE_VERSION)
+    with dbmod.session() as s:
+        r = sync_listing(s, listing(("a", "room.png", "1"), ("b", "room.png", "2")), auto_prepare=False)
+    assert r.to_prepare == [old]
+
+
+def test_reap_stale(env):
+    lost, waiting = add(drive_file_id="a", state="preparing"), add(drive_file_id="b", state="preparing")
+    with dbmod.session() as s:
+        assert reap_stale(s, lambda mid: "queued" if mid == waiting else None) == 1
+    with dbmod.session() as s:
+        assert s.get(Mockup, lost).state == "failed"
+        assert s.get(Mockup, waiting).state == "preparing"
+
+
+def _prepare(mid, data_dir):
+    sam = StoredSegmenter(ROOT / "tests/fixtures/demo_sam")
+    return prepare_one(mid, drive=FakeDrive(), sam=sam, ai=None, data_dir=data_dir)
+
+
+@pytest.fixture
+def prepared(env):
+    mid = add()
+    data_dir = env / "data"
+    assert _prepare(mid, data_dir) == "ready"
+    return mid, data_dir
+
+
+def test_prepare_writes_template_and_previews(prepared):
+    mid, data_dir = prepared
+    d = data_dir / "mockups" / str(mid)
+    for f in ("original.png", "plate.png", "template.npz", "meta.json", "preview_checker.jpg", "thumb.jpg"):
+        assert (d / f).is_file(), f
+    with dbmod.session() as s:
+        m = s.get(Mockup, mid)
+        assert m.template_version == TEMPLATE_VERSION and m.template_dir == f"mockups/{mid}"
+        assert len(m.metrics_json["wall_corners"]) == 4
+    assert Template.load(d).px_per_in == pytest.approx(18.2, abs=0.2)
+
+
+def test_fix_ceiling_rescales(prepared):
+    mid, data_dir = prepared
+    with dbmod.session() as s:
+        s.get(Mockup, mid).fix_json = {"ceiling_in": 120}
+    _prepare(mid, data_dir)
+    tpl = Template.load(data_dir / "mockups" / str(mid))
+    assert tpl.wall_h_in == 120
+    assert tpl.px_per_in == pytest.approx(18.2 * 96 / 120, abs=0.2)
+
+
+def test_fix_brush_removes_wall(prepared):
+    mid, data_dir = prepared
+    with dbmod.session() as s:  # remove a disc of open wall (x 400, y 600 of 1856 × 2464)
+        s.get(Mockup, mid).fix_json = {"strokes": [{"mode": "remove", "r": 0.02, "points": [[400 / 1856, 600 / 2464]]}]}
+    _prepare(mid, data_dir)
+    tpl = Template.load(data_dir / "mockups" / str(mid))
+    assert tpl.alpha[600, 400] == 0
+    assert tpl.alpha[1000, 400] == 1
+
+
+def test_fix_corners_replace_geometry(prepared):
+    mid, data_dir = prepared
+    corners = [[0.05, 0.08], [0.95, 0.08], [0.95, 0.78], [0.05, 0.78]]
+    with dbmod.session() as s:
+        s.get(Mockup, mid).fix_json = {"corners": corners}
+    _prepare(mid, data_dir)
+    with dbmod.session() as s:
+        m = s.get(Mockup, mid)
+        assert m.metrics_json["scale_source"] == "corners"
+        assert m.metrics_json["wall_corners"][0] == pytest.approx([0.05 * 1856, 0.08 * 2464], abs=1)
+    tpl = Template.load(data_dir / "mockups" / str(mid))
+    assert tpl.px_per_in == pytest.approx(0.70 * 2464 / 96, rel=0.01)
+
+
+def test_fix_clears_its_issues():
+    fix = Fix.from_json({"strokes": [{"mode": "add", "r": 0.01, "points": [[0.5, 0.5]]}]})
+    assert {"key_failed", "edge_sliver"} <= fix.cleared()
+    assert "plate_changed_room" not in fix.cleared()
+    assert Fix.from_json({}) is None
+
+
+def test_fix_brush_raster_order():
+    fix = Fix(
+        strokes=[
+            {"mode": "add", "r": 0.1, "points": [[0.5, 0.5]]},
+            {"mode": "remove", "r": 0.05, "points": [[0.5, 0.5]]},
+        ]
+    )
+    b = fix.brush((100, 100))
+    assert b[50, 50] == -1 and b[50, 42] == 1 and b[0, 0] == 0
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"corners": [[0, 0], [1, 0], [1, 1]]},
+        {"ceiling_in": 20},
+        {"strokes": [{"mode": "paint", "r": 0.01, "points": [[0.5, 0.5]]}]},
+        {"strokes": [{"mode": "add", "r": 0.5, "points": [[0.5, 0.5]]}]},
+    ],
+)
+def test_fix_validation(bad):
+    with pytest.raises(ValueError):
+        validate(bad)
+
+
+@pytest.fixture
+def client(env, monkeypatch):
+    queued = []
+    monkeypatch.setattr(queue, "enqueue_prepare", lambda ids: queued.extend(ids) or list(ids))
+    monkeypatch.setattr(queue, "job_status", lambda job_id: "queued")
+    c = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": "Owner@Example.com"})
+    c.queued = queued
+    return c
+
+
+def test_api_needs_token(env):
+    assert TestClient(app).get("/mockups").status_code == 401
+    assert TestClient(app).get("/health").status_code == 200
+
+
+def test_api_approve_only_ready(client):
+    ready, fix = add(drive_file_id="a", state="ready"), add(drive_file_id="b", state="needs_fix")
+    assert client.post(f"/mockups/{fix}/approve").status_code == 409
+    r = client.post(f"/mockups/{ready}/approve")
+    assert r.status_code == 200 and r.json()["selectable"]
+    with dbmod.session() as s:
+        assert s.get(Mockup, ready).approved_by == "owner@example.com"
+    counts = client.get("/mockups").json()["counts"]
+    assert counts["approved"] == 1 and counts["all"] == 2
+
+
+def test_api_exclude_then_prepare_clears_it(client):
+    mid = add(state="ready", template_dir="mockups/1")
+    assert client.post(f"/mockups/{mid}/exclude", json={"reason": "not our style"}).json()["state"] == "excluded"
+    r = client.post(f"/mockups/{mid}/prepare")
+    assert r.json()["state"] == "preparing" and not r.json()["excluded_by_admin"]
+    assert client.queued == [mid]
+
+
+def test_api_fix_merges_and_queues(client):
+    mid = add(state="needs_fix", template_dir="mockups/1")
+    stroke = {"mode": "add", "r": 0.01, "points": [[0.5, 0.5]]}
+    assert client.post(f"/mockups/{mid}/fix", json={"ceiling_in": 108, "strokes": [stroke]}).status_code == 200
+    with dbmod.session() as s:
+        s.get(Mockup, mid).state = "needs_fix"
+    assert client.post(f"/mockups/{mid}/fix", json={"strokes": [stroke]}).status_code == 200
+    with dbmod.session() as s:
+        m = s.get(Mockup, mid)
+        assert m.fix_json["ceiling_in"] == 108 and len(m.fix_json["strokes"]) == 2
+        assert m.fixed_by == "owner@example.com"
+    assert client.post(f"/mockups/{mid}/fix", json={"ceiling_in": 70}).status_code == 409  # still preparing
+    with dbmod.session() as s:
+        s.get(Mockup, mid).state = "needs_fix"
+    assert client.post(f"/mockups/{mid}/fix", json={"ceiling_in": 5}).status_code == 422
+
+
+def test_api_prepare_next_new(client):
+    ids = [add(drive_file_id=c, name=f"{c}.png", state="new") for c in "cab"]
+    add(drive_file_id="d", name="d.png", state="ready")
+    r = client.post("/mockups/prepare", json={"limit": 2})
+    assert r.json()["queued"] == sorted([ids[1], ids[2]])  # a and b, by name
+
+
+def test_api_settings(client):
+    assert client.get("/settings").json()["auto_prepare"] is False
+    assert client.put("/settings", json={"auto_prepare": True}).json()["auto_prepare"] is True
+
+
+def test_preview_files_served(client, prepared):
+    mid, _ = prepared
+    r = client.get(f"/mockups/{mid}/files/thumb.jpg")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert client.get(f"/mockups/{mid}/files/meta.json").status_code == 404
+    d = client.get(f"/mockups/{mid}").json()
+    assert d["plate_size"] == [1856, 2464] and len(d["corners"]) == 4
+    assert np.allclose(
+        d["corners"][0],
+        [d["metrics"]["wall_corners"][0][0] / 1856, d["metrics"]["wall_corners"][0][1] / 2464],
+        atol=1e-3,
+    )

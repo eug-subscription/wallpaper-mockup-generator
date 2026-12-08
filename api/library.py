@@ -1,0 +1,212 @@
+"""The mockup library: Drive sync, preparation into templates, and the admin's gate (HANDOVER §4.6, §5.4).
+
+Used by the API (approve, exclude, fix, queue work) and the worker (sync and prepare jobs). Nothing here writes to
+Drive: the service account only reads (CLAUDE.md non-negotiable 3).
+"""
+
+import hashlib
+import logging
+import os
+import shutil
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from api.db import session
+from api.models import DEFAULT_SETTINGS, Mockup, Setting, now
+from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir
+from engine.imaging import decode, resize_long_side
+from engine.prep.fix import Fix
+from engine.prep.pipeline import prepare_mockup
+from engine.render import checker_preview
+from engine.template import TEMPLATE_VERSION
+
+log = logging.getLogger(__name__)
+
+PREPARED = ("ready", "needs_fix", "excluded")  # states with a finished preparation
+
+
+def get_setting(db: Session, key: str):
+    row = db.get(Setting, key)
+    return row.value_json if row is not None else DEFAULT_SETTINGS[key]
+
+
+@dataclass
+class SyncResult:
+    listed: int = 0
+    new: int = 0
+    changed: int = 0
+    renamed: int = 0
+    removed: int = 0
+    restored: int = 0
+    to_prepare: list[int] = field(default_factory=list)
+
+    def counts(self) -> dict:
+        return {k: v for k, v in self.__dict__.items() if k != "to_prepare"} | {"to_prepare": len(self.to_prepare)}
+
+
+def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResult:
+    """Bring the mockups table in line with a Drive listing (DriveReader.list_files). Returns what to prepare:
+    new files when auto_prepare is on; changed files and templates of an older version when they'd been prepared."""
+    r = SyncResult()
+    images = [f for f in files if f.get("mimeType", "").startswith("image/")]
+    r.listed = len(images)
+    known = {m.drive_file_id: m for m in db.scalars(select(Mockup))}
+    seen = set()
+    for f in images:
+        seen.add(f["id"])
+        meta = f.get("imageMediaMetadata") or {}
+        m = known.get(f["id"])
+        if m is None:
+            m = Mockup(
+                drive_file_id=f["id"],
+                drive_md5=f.get("md5Checksum", ""),
+                name=f["path"],
+                width=meta.get("width"),
+                height=meta.get("height"),
+                state="new",
+                issues_json=[],
+                descriptor_json={},
+                metrics_json={},
+            )
+            db.add(m)
+            r.new += 1
+            continue
+        if not m.in_drive:
+            m.in_drive = True
+            r.restored += 1
+        if m.name != f["path"]:
+            m.name = f["path"]
+            r.renamed += 1
+        if m.drive_md5 != f.get("md5Checksum", "") and f.get("md5Checksum"):
+            # a new photo under the same file: its old fix, approval and template no longer apply
+            m.drive_md5 = f["md5Checksum"]
+            m.width, m.height = meta.get("width"), meta.get("height")
+            was_prepared = m.state in PREPARED or m.template_dir is not None
+            m.state = "new"
+            m.fix_json = m.fixed_by = m.fixed_at = None
+            m.approved_by = m.approved_at = None
+            r.changed += 1
+            if was_prepared:
+                db.flush()
+                r.to_prepare.append(m.id)
+    for m in known.values():
+        if m.drive_file_id not in seen and m.in_drive:
+            m.in_drive = False
+            r.removed += 1
+    db.flush()
+    if auto_prepare:
+        r.to_prepare += list(db.scalars(select(Mockup.id).where(Mockup.state == "new", Mockup.in_drive)))
+    older = select(Mockup.id).where(
+        Mockup.state.in_(PREPARED), Mockup.template_version < TEMPLATE_VERSION, Mockup.in_drive
+    )
+    r.to_prepare += list(db.scalars(older))
+    r.to_prepare = sorted(set(r.to_prepare))
+    return r
+
+
+def reap_stale(db: Session, status_of: Callable[[int], str | None]) -> int:
+    """Mockups left in 'preparing' whose job is gone or failed (a worker restart, or out of memory) -> failed."""
+    n = 0
+    for m in db.scalars(select(Mockup).where(Mockup.state == "preparing")):
+        if status_of(m.id) in (None, "failed", "stopped", "canceled"):
+            m.state = "failed"
+            m.error = "Preparation stopped unexpectedly (the worker restarted or ran out of memory). Prepare again."
+            n += 1
+    return n
+
+
+def _md5(path: Path) -> str:
+    h = hashlib.md5()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch_original(drive, directory: Path, file_id: str, md5: str, name: str) -> Path:
+    """The Drive file in the mockup's folder, downloaded only when missing or changed (checked by md5)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"original{Path(name).suffix.lower() or '.img'}"
+    if path.is_file() and (not md5 or _md5(path) == md5):
+        return path
+    data = drive.download(file_id)
+    if md5 and hashlib.md5(data).hexdigest() != md5:
+        raise ValueError("the downloaded file doesn't match Drive's checksum")
+    for old in directory.glob("original.*"):
+        old.unlink()
+    path.write_bytes(data)
+    return path
+
+
+def _jpg(path: Path, img: np.ndarray, side: int, quality: int = 88) -> None:
+    cv2.imwrite(str(path), resize_long_side(img, side), [cv2.IMWRITE_JPEG_QUALITY, quality])
+
+
+def _write_outputs(directory: Path, original: np.ndarray, p) -> None:
+    """Template, plate and previews into a temporary folder, then moved in, so a failed run leaves the old ones."""
+    tmp = directory / ".new"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    _jpg(tmp / "preview_original.jpg", original, PREVIEW_SIDE)
+    if p.template is not None:
+        p.template.save(tmp)
+        cv2.imwrite(str(tmp / "plate.png"), p.plate, [cv2.IMWRITE_PNG_COMPRESSION, 3])
+        _jpg(tmp / "preview_plate.jpg", p.plate, PREVIEW_SIDE)
+        checker = checker_preview(p.plate, p.template)
+        _jpg(tmp / "preview_checker.jpg", checker, PREVIEW_SIDE)
+        _jpg(tmp / "thumb.jpg", checker, THUMB_SIDE, 82)
+        alpha = np.round(p.template.alpha * 255).astype(np.uint8)
+        cv2.imwrite(str(tmp / "preview_mask.png"), resize_long_side(alpha, PREVIEW_SIDE))
+    else:  # not a room, or no wall: only the photo to show
+        _jpg(tmp / "thumb.jpg", original, THUMB_SIDE, 82)
+    for stale in ("plate.png", "template.npz", "meta.json", *PREVIEWS):
+        if not (tmp / stale).exists():
+            (directory / stale).unlink(missing_ok=True)
+    for f in tmp.iterdir():
+        os.replace(f, directory / f.name)
+    tmp.rmdir()
+
+
+def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path) -> str:
+    """Prepare one mockup into its template (RENDER_ENGINE §3), replaying the admin's fix. Returns the new state."""
+    t0 = time.perf_counter()
+    with session() as db:
+        m = db.get(Mockup, mockup_id)
+        if m is None:
+            raise LookupError(f"mockup {mockup_id} not found")
+        m.state, m.error = "preparing", None
+        file_id, md5, name, fix = m.drive_file_id, m.drive_md5, m.name, Fix.from_json(m.fix_json)
+    directory = mockup_dir(data_dir, mockup_id)
+    try:
+        original = decode(fetch_original(drive, directory, file_id, md5, name).read_bytes())
+        p = prepare_mockup(original, sam, ai=ai, upscale=True, fix=fix)
+        _write_outputs(directory, original, p)
+    except Exception as e:
+        log.exception("prepare failed for mockup %s", mockup_id)
+        with session() as db:
+            m = db.get(Mockup, mockup_id)
+            m.state, m.error = "failed", f"{type(e).__name__}: {e}"[:2000]
+        raise
+    with session() as db:
+        m = db.get(Mockup, mockup_id)
+        m.state = "excluded" if m.excluded_by else p.state  # the admin's exclusion stands
+        if m.state != "ready":
+            m.approved_by = m.approved_at = None
+        m.confidence, m.issues_json = p.confidence, p.issues
+        m.descriptor_json, m.metrics_json = p.descriptor, p.metrics
+        m.plate_kind = p.template.plate_kind if p.template is not None else "original"
+        m.template_dir = str(directory.relative_to(data_dir))
+        m.thumb_path = str((directory / "thumb.jpg").relative_to(data_dir))
+        m.template_version = TEMPLATE_VERSION
+        m.width, m.height = original.shape[1], original.shape[0]
+        m.prepared_at = now()
+        state = m.state
+    log.info("prepared mockup %s: %s in %.1f s", mockup_id, state, time.perf_counter() - t0)
+    return state

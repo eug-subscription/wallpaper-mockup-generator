@@ -100,6 +100,42 @@ def _through(point: tuple[float, float], other: Line, horizon: float) -> Line:
     return Line(float(k), float(py - k * px), 0.0)
 
 
+def _width_in(wall_h_in: float, xL: float, xR: float, hL: float, hR: float, H: int, W: int) -> float:
+    """Width along the wall, with depth from the projected height (h ∝ 1/Z) and an assumed focal length."""
+    f, cx = FOCAL * max(H, W), W / 2
+    return wall_h_in * float(np.hypot((xR - cx) / hR - (xL - cx) / hL, f / hR - f / hL))
+
+
+def from_corners(corners: np.ndarray, wall_h_in: float, shape: tuple[int, int]) -> WallGeometry:
+    """The wall plane from four corners set by the admin (TL, TR, BR, BL: ceiling to floor, in pixels of an image of
+    `shape`), replacing the detected lines (RENDER_ENGINE §3.8). `wall_h_in` is the ceiling height."""
+    H, W = shape
+    c = np.float32(corners)
+    issues: list[str] = []
+    xL, xR = float(c[0, 0] + c[3, 0]) / 2, float(c[1, 0] + c[2, 0]) / 2
+    hL, hR = float(c[3, 1] - c[0, 1]), float(c[2, 1] - c[1, 1])
+    if xR - xL < 1 or min(hL, hR) <= 0 or max(hL, hR) / min(hL, hR) > 4:
+        issues.append("geometry_implausible")
+        hL = hR = max(hL, hR, 1.0)
+    top = Line(float((c[1, 1] - c[0, 1]) / max(xR - xL, 1)), 0.0, 1.0)
+    top.b = float(c[0, 1] - top.k * xL)
+    bottom = Line(float((c[2, 1] - c[3, 1]) / max(xR - xL, 1)), 0.0, 1.0)
+    bottom.b = float(c[3, 1] - bottom.k * xL)
+    xc = (xL + xR) / 2
+    return WallGeometry(
+        corners=c,
+        wall_w_in=_width_in(wall_h_in, xL, xR, hL, hR, H, W),
+        wall_h_in=wall_h_in,
+        px_per_in=float((bottom.y(xc) - top.y(xc)) / wall_h_in),
+        px_per_in_max=float(max(hL, hR) / wall_h_in),
+        top=top,
+        bottom=bottom,
+        scale_source="corners",
+        issues=issues,
+        metrics={"ceiling_in": round(wall_h_in, 1)},
+    )
+
+
 def wall_geometry(
     target: np.ndarray,
     walls: np.ndarray,
@@ -108,12 +144,14 @@ def wall_geometry(
     ceiling_estimate_in: float | None = None,
     visible_width_estimate_in: float | None = None,
     corner: tuple[float, float, float] | None = None,
+    ceiling_in: float | None = None,
 ) -> WallGeometry:
     """Wall plane and scale. `target` is the wallpaper area, `walls` all wall masks; all H×W bool.
 
     `corner` (x, ceiling y, floor y), for a second wall: where it meets the main wall, whose height there is known.
     A line out of frame is then drawn through the corner so the two lines meet on the horizon (taken as the image's
     middle row), and scale comes from the shared ceiling height.
+    `ceiling_in`, the admin's ceiling height (fixer), replaces both the 8 ft default and the vision model's estimate.
     """
     H, W = target.shape
     issues: list[str] = []
@@ -143,11 +181,14 @@ def wall_geometry(
     metrics["top_support"] = round(top.support, 2) if top else 0.0
     metrics["bottom_support"] = round(bottom.support, 2) if bottom else 0.0
 
-    # ceiling height: 8 ft unless the vision model's estimate differs by more than the tolerance
-    ceiling_in = DEFAULT_CEILING_IN
-    if ceiling_estimate_in and abs(ceiling_estimate_in / DEFAULT_CEILING_IN - 1) > CEILING_TOLERANCE:
-        ceiling_in = float(ceiling_estimate_in)
-        issues.append("ceiling_estimated")
+    # ceiling height: the admin's, else 8 ft unless the vision model's estimate differs by more than the tolerance
+    if ceiling_in:
+        ceiling_in = float(ceiling_in)
+    else:
+        ceiling_in = DEFAULT_CEILING_IN
+        if ceiling_estimate_in and abs(ceiling_estimate_in / DEFAULT_CEILING_IN - 1) > CEILING_TOLERANCE:
+            ceiling_in = float(ceiling_estimate_in)
+            issues.append("ceiling_estimated")
     metrics["ceiling_in"] = round(ceiling_in, 1)
 
     target_w_px = xR - xL
@@ -190,9 +231,7 @@ def wall_geometry(
     if min(hL, hR) <= 0 or max(hL, hR) / min(hL, hR) > 4:
         issues.append("geometry_implausible")
         hL = hR = max(hL, hR, 1.0)
-    # width along the wall, with depth from the projected height (h ∝ 1/Z) and an assumed focal length
-    f, cx = FOCAL * max(H, W), W / 2
-    wall_w_in = wall_h_in * float(np.hypot((xR - cx) / hR - (xL - cx) / hL, f / hR - f / hL))
+    wall_w_in = _width_in(wall_h_in, xL, xR, hL, hR, H, W)
     xc = (xL + xR) / 2
     px_per_in = (bottom.y(xc) - top.y(xc)) / wall_h_in
     if scale_source == "ceiling" and est_ppi:

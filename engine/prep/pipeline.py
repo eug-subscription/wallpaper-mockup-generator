@@ -4,6 +4,8 @@ describe and surfaces (vision model) -> plate (clean plate or 4K upscale, verifi
 matte (image model, verified) -> wall planes, geometry and scale -> wall colour, light map -> confidence. Without a
 verified key, the colour matte (straight edges, band matting, foliage) is used instead and the mockup needs a fix.
 Any step that needs a network service is passed in, so the golden test can run offline with stored masks.
+The admin's fix (engine/prep/fix.py), if any, is applied at the stage it affects: brush strokes to the wall mask
+before it's refined, corners to the main wall's geometry, the ceiling height to the scale (RENDER_ENGINE §3.8).
 """
 
 import logging
@@ -14,7 +16,8 @@ import numpy as np
 
 from engine.ai.base import AIError, AIProvider
 from engine.prep import describe, key
-from engine.prep.geometry import WallGeometry, wall_geometry
+from engine.prep.fix import Fix
+from engine.prep.geometry import WallGeometry, from_corners, wall_geometry
 from engine.prep.light import light_map
 from engine.prep.mask import (
     edge_leak,
@@ -282,9 +285,12 @@ def prepare_mockup(
     segmenter: Segmenter,
     ai: AIProvider | None = None,
     upscale: bool = True,
+    fix: Fix | None = None,
 ) -> Prepared:
-    """Prepare a BGR uint8 room photo. Without `ai` there's no description, no plate edit and no key (golden test)."""
+    """Prepare a BGR uint8 room photo. Without `ai` there's no description, no plate edit and no key (golden test).
+    `fix`: the admin's corners, ceiling height and brush strokes (RENDER_ENGINE §3.8)."""
     issues: list[str] = []
+    fix_issues: list[str] = []  # raised by the fix itself (implausible corners); never cleared by it
     metrics: dict = {}
     H0, W0 = original.shape[:2]
 
@@ -396,6 +402,9 @@ def prepare_mockup(
         del walls_p, plants_p, others_p, lamps_p
         if keyed is None:
             issues.append("key_failed")
+    brush = fix.brush((pw, ph)) if fix else None
+    if keyed is not None and brush is not None:  # the admin's strokes, before the planes and the refine
+        keyed = np.where(brush > 0, 1.0, np.where(brush < 0, 0.0, keyed)).astype(np.float32)
     if keyed is None and descriptor.get("paper_walls", 1) > 1:
         issues.append("two_walls")  # the colour matte papers one wall only
     metrics["matte"] = "key" if keyed is not None else "colour"
@@ -414,18 +423,28 @@ def prepare_mockup(
     ceiling_m = _union(seg["ceiling"], SURFACE_MIN_SCORE, shape)
     floor_m = _union(seg["floor"], SURFACE_MIN_SCORE, shape) & ~protect
     ceiling_est = descriptor.get("ceiling_height_in")
-    g = wall_geometry(groups[0], edges_, ceiling_m, floor_m, ceiling_est, descriptor.get("visible_wall_width_in"))
-    geoms = [g]
+    ceiling_fix = fix.ceiling_in if fix else None
+    g = wall_geometry(
+        groups[0], edges_, ceiling_m, floor_m, ceiling_est, descriptor.get("visible_wall_width_in"), None, ceiling_fix
+    )
     issues += g.issues
     metrics.update(g.metrics, scale_source=g.scale_source)
     for line in (g.top, g.bottom):
         if line is not None and 0 < line.support < 0.3:
             issues.append("low_line_support")
+    if fix and fix.corners:  # the admin's corners replace the detected lines
+        g = from_corners(fix.corners_px((sw, sh)), g.metrics["ceiling_in"], (sh, sw))
+        fix_issues += g.issues
+        metrics.update(g.metrics, scale_source=g.scale_source)
+    geoms = [g]
+    metrics["wall_corners"] = np.round(g.corners * k, 1).tolist()  # main wall, ceiling to floor, plate px (fixer)
     m0, m1 = _span(groups[0])
     for extra in groups[1:]:
         e0, e1 = _span(extra)
         xc = (m1 + e0) / 2 if (e0 + e1) > (m0 + m1) else (e1 + m0) / 2
-        ge = wall_geometry(extra, edges_, ceiling_m, floor_m, ceiling_est, None, (xc, g.top.y(xc), g.bottom.y(xc)))
+        ge = wall_geometry(
+            extra, edges_, ceiling_m, floor_m, ceiling_est, None, (xc, g.top.y(xc), g.bottom.y(xc)), ceiling_fix
+        )
         issues += [i for i in ge.issues if i in ("geometry_implausible", "scale_unknown")]
         geoms.append(ge)
     metrics["planes"] = len(groups)
@@ -461,6 +480,8 @@ def prepare_mockup(
         core = upsample(target, (pw, ph)) & ~protect_p
         core, override, snapped = snap_edges(core, gray, protect_p)
         metrics["snapped_edges"] = snapped
+        if brush is not None:  # the admin's strokes, before band matting
+            core = (core | (brush > 0)) & ~(brush < 0)
         paper_p = core
 
     # each plane, grown to hold its wallpaper area; origins on the unfolded wall, left to right, ceilings level
@@ -527,6 +548,10 @@ def prepare_mockup(
     if papered < descriptor.get("paper_surfaces", 1) or len(planes) < descriptor.get("paper_walls", 1):
         issues.append("surfaces_missing")
 
+    if fix:  # the admin has set those parts by hand and checked them on the preview
+        metrics["fix"] = fix.kinds()
+        metrics["issues_cleared"] = sorted(set(issues) & fix.cleared())
+        issues = [i for i in issues if i not in fix.cleared()] + fix_issues
     confidence, state = score(issues)
     issues = sorted(set(issues))
     main = planes[0]
