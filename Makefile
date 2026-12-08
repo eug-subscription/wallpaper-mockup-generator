@@ -9,6 +9,7 @@ export PATH := $(if $(NODE_BIN),$(NODE_BIN):)$(PATH)
 
 .env:
 	cp .env.example .env
+	sed -i.bak "s/^INTERNAL_API_TOKEN=$$/INTERNAL_API_TOKEN=$$(openssl rand -hex 32)/" .env && rm .env.bak
 
 setup: .env ## install local tools: Python packages (uv) and web packages (pnpm)
 	uv sync

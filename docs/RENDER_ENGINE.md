@@ -20,7 +20,10 @@ Numbers marked *(start value)* are starting points to calibrate on the test set 
 | `plate.png` | The room image actually used (original, clean plate or upscaled) |
 | `template.npz` | `alpha` (H×W uint8, soft wall mask × 255), `protect` (uint8: mirrors, windows, doors, frames, curtains), `B` (half-size H×W×3 float16, local wall colour, sRGB 0–255), `S` (half-size H×W×3 float16, linear light map). B and S are smooth, so half size loses nothing; they're restored to full size on load. This keeps a 4K template to a few MB |
 | `meta.json` | `template_version` (5), plate size, `corners_px` (4×2: TL, TR, BR, BL of the wall plane), `wall_w_in`, `wall_h_in`, `px_per_in` (at wall centre), `px_per_in_max` (nearest point), `area_in` (wallpaper area on the wall plane: x0, y0, x1, y1), `plate_kind`, `state`, `confidence`, `issues[]`, `descriptor`, `metrics`; with several walls, `extra_planes` (the same plane fields each) and `origin_in` (where each plane sits on the unfolded wall), plus `plane_map` in the npz (which plane each pixel belongs to). To add in Phase 4: `safe_zone` for export crops |
-| `preview_checker.jpg` | Checkerboard (12 in squares) rendered on the wall, for the admin gate |
+| `preview_checker.jpg` | Checkerboard (12 in squares) rendered on the wall, 1600 px, for the admin gate; `thumb.jpg` is the same at 640 px for the library grid |
+| `preview_plate.jpg`, `preview_original.jpg`, `preview_mask.png` | 1600 px previews for the fixer and the detail page (the mask is alpha × 255) |
+
+The database row (HANDOVER §4.4) holds the state, which can differ from `meta.json`'s: an admin's exclusion stands when the mockup is prepared again. AI and SAM results are cached by content hash in `/data/cache/ai` and `/data/cache/sam3`, so re-preparing repeats no paid call whose input is unchanged. A 4K mockup takes about 34 MB (the PNG plate 20 MB, the template 9 MB).
 
 ## 3. Preparation pipeline (once per mockup)
 
@@ -92,10 +95,12 @@ Start at 1 and subtract per issue *(start values, `engine/prep/pipeline.py`)*: `
 States: ≥ 0.8 and no blocking issue → proposed **Ready** (the admin still clicks approve); 0.5–0.8 → **Needs a fix**; < 0.5 or unsupported geometry → **Excluded**.
 
 ### 3.8 Manual fix inputs (admin fixer)
-- Four corners dragged by the admin replace 3.4.
-- Brush strokes add to or remove from the core mask before 3.6.
-- Ceiling height replaces the default in 3.5.
-Re-run from the affected stage and store `fixed_by` and `fixed_at`.
+Implemented in `engine/prep/fix.py` (Phase 2, 8 Dec 2026). A fix is stored as JSON on the mockup (`fix_json`, with `fixed_by` and `fixed_at`) and replayed every time the mockup is prepared, so it survives re-preparation. Coordinates are shares of the plate's width and height, so a fix applies at any plate size.
+- **Corners:** four corners dragged by the admin (TL, TR, BR, BL: where the wall meets the ceiling and the floor, possibly outside the photo) replace the main wall's detected lines in 3.4 (`geometry.from_corners`). Its height is the ceiling height; its width comes from the same angled-wall maths. Other walls keep their own geometry, drawn from the corner they share with the main wall. The fixer starts from the detected corners (`metrics.wall_corners`).
+- **Brush strokes** (`add` or `remove`, a radius and a polyline, painted in order) change the wall mask before it's refined: the key-colour alpha before the planes are split and the guided filter snaps the edge onto the plate (3.6 step 4), or the colour matte's core before band matting.
+- **Ceiling height** replaces both the 8 ft default and the vision model's estimate in 3.5, for every wall.
+- **Re-run:** the whole preparation runs again with the fix. Every model call is cached by its input, so it costs nothing and takes about 40 s; only the stages after the fix produce anything new.
+- **Issues a fix resolves.** A fix stands for the admin's judgement on what it changed, so it clears the issues of that kind (`fix.CLEARS`): brush strokes clear `key_failed`, `edge_leak`, `edge_sliver`, `surfaces_missing` and `weak_wall_mask`; corners clear `geometry_implausible`, `low_line_support`, `ceiling_not_visible`, `floor_not_visible`, `scale_unknown` and `scale_uncertain`; a ceiling height clears `ceiling_estimated` and `scale_uncertain`. Implausible corners raise `geometry_implausible` again. The fixer can't resolve `plate_changed_room`, `two_walls`, `not_a_room` or `no_wall`: those stay, so the mockup stays out of Ready. The resolved issues are kept in `metrics.issues_cleared`. Confidence and state are then scored as usual (3.7), and the admin still approves.
 
 ## 4. Render (per design and mockup)
 
