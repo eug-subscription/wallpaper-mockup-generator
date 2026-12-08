@@ -184,7 +184,7 @@ export function DetailView({ m }: { m: MockupDetail }) {
             <section className="flex flex-col gap-1 text-sm">
               <h2 className="font-semibold">Review designs</h2>
               {review.map((r) => (
-                <p key={r.kind}>
+                <p key={r.kind} className="break-all">
                   <span className="capitalize">{r.kind}</span>: {r.design}
                   {r.qa_ok ? (
                     <span className="text-success"> · QA passed</span>
