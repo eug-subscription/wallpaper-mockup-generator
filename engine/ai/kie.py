@@ -105,22 +105,23 @@ class KieProvider:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             (self.cache_dir / f"{key}{suffix}").write_bytes(data)
 
-    # ---------- describe ----------
+    # ---------- describe, ask ----------
     def describe(self, image: np.ndarray, prompt: str, schema: dict) -> dict:
         jpg = encode(resize_long_side(image, DESCRIBE_MAX_SIDE), ".jpg", 90)
         key = content_hash("describe", ",".join(self.vision_models), prompt, json.dumps(schema, sort_keys=True), jpg)
+        content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": data_uri(jpg)}}]
+        return self._chat(key, content, schema)
+
+    def ask(self, prompt: str, schema: dict) -> dict:
+        key = content_hash("ask", ",".join(self.vision_models), prompt, json.dumps(schema, sort_keys=True))
+        return self._chat(key, [{"type": "text", "text": prompt}], schema)
+
+    def _chat(self, key: str, content: list[dict], schema: dict) -> dict:
+        """One chat completion answering as JSON, cached under `key`; the vision models are tried in order."""
         if cached := self._cache_get(key, ".json"):
             return json.loads(cached)
         body = {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": data_uri(jpg)}},
-                    ],
-                }
-            ],
+            "messages": [{"role": "user", "content": content}],
             "stream": False,
             "response_format": {
                 "type": "json_schema",
@@ -139,7 +140,7 @@ class KieProvider:
                 continue
             self._cache_put(key, ".json", json.dumps(result).encode())
             return result
-        raise AIError("describe failed on every model: " + "; ".join(errors))
+        raise AIError("chat failed on every model: " + "; ".join(errors))
 
     # ---------- edit_image ----------
     def edit_image(self, image: np.ndarray, instruction: str, size: str = "4K", variant: int = 0) -> np.ndarray:

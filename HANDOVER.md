@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](docs/reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded). Owner's review on the Good/Bad sheet (§2.2): round 1 13 of 20 good; **round 2 17 of 19 good** (9 and 158 excluded; 124 not a room). The owner added the test set's 25 to the library (§2.2). Round 3 and 4: 141's soft edges and curtain fixed (a per-mockup `sharp_edges` option, §2.2), then marked good. **The owner then cut the Drive library to 192 photos in two folders, "For murals" (112) and "For patterns" (80) (§2.2); 17 of the 45 were deleted.** Mockups gone from Drive are now deleted from the app. **Phase 2 done (8 Dec 2026): of the 28 left, identical on the server and the Mac, the owner approved 22 (16 for murals, 6 for patterns); 19, 35 and 243 stay Ready but unapproved, left for the end (§2.2); 3 Excluded (9, 124, 158).** **Phase 3 (Choosing the 10) started on the owner's go-ahead, 8 Dec 2026.** |
+| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](docs/reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded). Owner's review on the Good/Bad sheet (§2.2): round 1 13 of 20 good; **round 2 17 of 19 good** (9 and 158 excluded; 124 not a room). The owner added the test set's 25 to the library (§2.2). Round 3 and 4: 141's soft edges and curtain fixed (a per-mockup `sharp_edges` option, §2.2), then marked good. **The owner then cut the Drive library to 192 photos in two folders, "For murals" (112) and "For patterns" (80) (§2.2); 17 of the 45 were deleted.** Mockups gone from Drive are now deleted from the app. **Phase 2 done (8 Dec 2026): of the 28 left, identical on the server and the Mac, the owner approved 22 (16 for murals, 6 for patterns); 19, 35 and 243 stay Ready but unapproved, left for the end (§2.2); 3 Excluded (9, 124, 158).** **Phase 3 (Choosing the 10) built and run on 5 test designs, locally ([report](docs/reports/phase-3.md), 9 Dec 2026); next: the owner's Keep/Swap marks, then pushing it live.** |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -99,6 +99,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **The Drive library cut to 192 photos, split by design kind** (owner, 8 Dec 2026, evening): the mockup folder now holds two subfolders, "For murals" (112 photos) and "For patterns" (80); the top level is empty. The owner deleted the rest, including 17 of the 45 (15 of them Ready and marked good: 53, 88, 98, 104, 106, 139, 141, 178, 213, 220, 261, 272, 279, 301, 315; and 48, 165). The folder ID is unchanged and the sync lists subfolders, so nothing broke, and a mockup's name now starts with its folder. The owner then asked for the deleted ones to go from the app altogether (see "The admin's gate in practice"). **28 of the 45 remain: 25 Ready (18 in "For murals", 7 in "For patterns") and 3 Excluded (9, 124, 158, all patterns).** 164 photos are unprepared (94 in "For murals", 70 in "For patterns"; about $24 to prepare at $0.145 each) and were Phase 5's job. **Confirmed by the owner the same night:** a photo in "For murals" is used only for mural designs, and one in "For patterns" only for pattern designs (Phase 3 picks from the design's own folder). The 7 Ready pattern mockups are enough for the Phase 3 test; the other 164 photos are prepared in Phase 5, as planned. The owner approves the Ready mockups in the app himself. No décor recolouring in v1 (§14 item 10). Wall art: framed pictures are kept only where the owner asks (141, 243); elsewhere the clean plate removes them, as now.
 - **Phase 2 closed with 22 approved** (owner, 8 Dec 2026, late): the owner approved 22 of the 25 Ready (16 for murals, 6 for patterns) and left 19, 35 and 243 Ready but unapproved, to look at again at the end (Phase 5): "we have enough mockups for now". Unapproved mockups are never selected, so Phase 3 picks from the 22.
 - **The admin's gate in practice** (Phase 2, 8 Dec 2026): a mockup is selectable only when it's Ready, approved and still in Drive. Preparing again or fixing by the admin's hand clears their earlier approval and exclusion; an automatic re-preparation (a changed Drive file, a template version bump) keeps an approval if the mockup is still Ready, and keeps an exclusion. A changed Drive file drops its old fix. A fix clears the issues it resolves (RENDER_ENGINE §3.8), so a fixed mockup can become Ready; the admin still approves it. A mockup whose photo is gone from Drive is deleted from the app at the next sync, with its files (owner, 8 Dec 2026; until then they were only marked); an empty listing deletes nothing, and a mockup still preparing waits for the following sync.
+- **Choosing the 10, as built** (Phase 3, 9 Dec 2026; HANDOVER §6): each room is described once from its plate, so the old wallpaper's themes and colours don't count (a third call at preparation, kept in the descriptor and the record; mockups prepared earlier are described when first chosen from, about $0.001 each). A design is described from a copy at most 1024 px on the long side, which is all `POST /choose` accepts; one text-only call then rates every room in the design's folder against it. Code adds palette and light terms, fills the slots in listing order, keeps a room that's the only one with a person, a pet or a candid look for that slot, and lets one detail slot be a close-up crop of a wide pick. The model garbles enums and colour lists at times, so code maps its words (§6.1). The test sheet renders at the plate preview's size (1600 px), since a 4K render needs 2 GB and the owner's Mac was swapping.
 - **Until Google sign-in (Phase 4)** the whole web app is behind HTTP basic auth (`WEB_PASSWORD`, any user name), and the first `ADMIN_EMAILS` address is recorded on approvals, exclusions and fixes. The API accepts only the web app's server (`INTERNAL_API_TOKEN`).
 - **Jobs** (Phase 2): two RQ queues, `default` (Drive sync; renders from Phase 3) and `prepare`, so a library run never holds up a render; `WORKERS` jobs at a time (2 on the 8 GB server); a `cron` service runs the Drive sync every 15 minutes with RQ's own scheduler. A preparation that dies (out of memory, restart) is marked `failed` by RQ's failure callback, or by the next sync.
 - **Approve on real wallpaper** (owner, 8 Dec 2026): every preparation also renders one of the test set's patterns and one of its murals on the mockup (`/data/review_designs/`, filled by `scripts/review_designs.py`), as on the Phase 1 review page; the mockup's page shows them first, with a full-size view and their render QA.
@@ -221,6 +222,7 @@ POST /products                   {design_id, sku, name} -> product; enqueues sel
 GET  /products?status=&q=        history
 GET  /products/{id}              product + renders + exports
 GET  /renders/{id}/alternatives  next 5 mockups for this slot
+POST /choose                     {kind, image: base64, at most 1024 px} -> design descriptor + 10 picks   (Phase 3)
 POST /renders/{id}/approve | /reject
 POST /renders/{id}/swap          {mockup_id}
 POST /renders/{id}/adjust        {offset_in:{x,y}} | {repeat_in} | {crop:{platform,x,y,w,h}}
@@ -236,7 +238,7 @@ POST /mockups/{id}/fix           {corners?:[[x,y]x4], ceiling_in?, strokes?:[{mo
                                  shares of the plate; corners and ceiling replace, strokes add; then re-prepare
 POST /mockups/prepare            {ids} or {limit}: the next new mockups by name
 POST /mockups/sync               pull from Drive now (also runs every 15 min)
-GET  /library/gaps               slots or themes the library can't fill well
+GET  /library/gaps               slots or themes the library can't fill well, per folder        (built in Phase 3)
 GET|PUT /settings                admin
 GET|POST|DELETE /users           admin
 POST /drive/connection           {refresh_token, folder_id, google_email}   (from the web OAuth flow)
@@ -280,7 +282,7 @@ GOOGLE_CLOUD_PROJECT_NUMBER=   # Picker appId
 ### 4.8 AI provider interface
 All vision- and image-model calls go through one interface in `engine/ai/`. No other module calls a model provider directly.
 - `describe(image, schema) -> JSON`: mockup and design descriptors, preparation hints, clean-plate checks.
-- `rate(design_descriptor, mockup_descriptors) -> scores`: style and theme scores for selection (§6.4).
+- `ask(prompt, schema) -> JSON`: text only. Rating rooms against a design's descriptor (§6.4) is built on it in `engine/choose.py` (Phase 3; the first cut named it `rate`).
 - `edit_image(image, instruction, size) -> image`: clean plates and upscaling. Room photos only, never the design.
 - `generate_image(prompt, size) -> image`: gap-filling rooms (§6.5).
 
@@ -337,22 +339,21 @@ On one real mockup (1856 × 2464, frontal wall with a bed, plant, nightstand and
 ## 6. Choosing the 10
 
 ### 6.1 Mockup descriptor (made once per mockup by the vision model; JSON)
+The room descriptor (Phase 3, `engine/choose.py`), described from the **plate**, the room as the listing shows it, so the old wallpaper's themes and colours don't count. It's made at the end of preparation, kept in the mockup's descriptor as `room` and in its record (RENDER_ENGINE §3.1), and made on first use for mockups prepared before Phase 3.
 ```json
 {
   "room_type": "bedroom|living|dining|kids|nursery|office|hall|bathroom|kitchen|other",
   "style": ["japandi","boho","coastal","tropical","scandi","mid-century","modern","traditional", "..."],
-  "theme_tags": ["kids","tropical","miami","beach","botanical","luxury","..."],
+  "theme_tags": ["kids","tropical","beach","botanical","luxury","cosy","..."],
   "palette_hex": ["#c9cfc6","#b98a5a","..."],
   "light": "warm|neutral|cool",
   "shot_type": "wide|medium|detail",
   "candid": true,
   "people": 0, "pets": ["dog"],
-  "wall_type": "full|accent|panel|arch|headboard|niche",
-  "fits": {"mural": true, "pattern": true},
-  "visible_wall_ratio": 0.42,
-  "notes": "leaning arched mirror on right; bed left"
+  "summary": "cosy scandi living room, beige sofa, cat asleep on the rug"
 }
 ```
+The vision model doesn't always keep to the enums or the colour format (8 Dec 2026: "dining_room", "medium_shot", "natural daylight", several colours and stray text in one entry), so code maps its words onto them. The first-cut fields `fits` and `wall_type` aren't needed: the Drive folder says mural or pattern (§2.2), and the wall's share of the photo is in the template's metrics.
 
 ### 6.2 Design descriptor (per upload; JSON)
 ```json
@@ -363,10 +364,10 @@ On one real mockup (1856 × 2464, frontal wall with a bed, plant, nightstand and
   "theme_tags": ["floral","romantic"],
   "audience": "adult|kids|any",
   "palette_hex": ["#f4b8a4","#e0553f","#8fa79e"],
-  "mood": ["soft","calm"],
-  "scale_hint": "large-scale|small-scale"
+  "mood": ["soft","calm"]
 }
 ```
+The chat model gets a copy of the design at most 1024 px on the long side (CLAUDE.md non-negotiable 1); `POST /choose` refuses anything larger, so the full design never reaches selection. The kind comes from the user, not the model.
 
 ### 6.3 Slots (decision 4), in listing order
 | Slot | What | Notes |
@@ -379,17 +380,19 @@ On one real mockup (1856 × 2464, frontal wall with a bed, plant, nightstand and
 | 7 | Candid moment | |
 | 8–10 | Rooms themed to the design | Kids' design → kids' room or nursery; tropical → Miami-style or coastal wall; and so on |
 
-Constraints: no mockup twice; no more than 3 of one room type; the mural or pattern fit must be true; kids' rooms only when the design's audience is kids or any. If no Ready mockup fits a slot, use the next best, mark the slot `gap` and record it in the library-gaps report.
+Constraints: no mockup twice; no more than 3 of one room type; picks come from the design's own folder ("For murals" or "For patterns", §2.2); only selectable mockups (Ready, approved, in Drive); kids' rooms only when the design's audience is kids or any. If no Ready mockup fits a slot, use the next best, mark the slot `gap` and record it in the library-gaps report.
+
+As built (Phase 3): a room that is the only one with a person, a pet or a candid look is kept for that slot rather than taken earlier (a gap never takes it either). Slot 1 prefers landscape and square photos (it's cropped 4:3 for Etsy, §8). When no detail shot is left, one detail slot is a close-up crop of the wide room in slot 1 or 2 (`crop: "detail"`; Phase 4 renders the crop). A folder with fewer than 10 rooms leaves the last slots empty, marked `gap`.
 
 ### 6.4 Scoring
 1. Hard filters: state Ready, `fits[kind]`, audience.
-2. Score: style and theme match (vision model rates each candidate 0–1 against the design descriptor, batched over a short list), palette harmony (ΔE between palettes, preferring contrast that suits the wall colour), and light suitability.
-3. Fill the slots greedily in order, with diversity penalties.
+2. Score: style and theme match (the chat model rates every candidate 0–1 against the design descriptor in one text-only call, with a reason and whether the room is themed to the design), palette harmony (each design colour's nearest room colour, ΔE, 1 at a match falling to 0 at ΔE 50), and light suitability (a warm design in warm light, a cool one in cool light). Weights 0.7, 0.2 and 0.1 (Phase 3 starting values).
+3. Fill the slots greedily in order, with diversity penalties (0.15 per earlier pick of the same room type).
 4. Write a one-line reason per pick for the UI.
-5. Cache descriptors; only the design-side calls run per product.
+5. Cache descriptors; only the design-side calls run per product: one description and one rating, both cached by content.
 
 ### 6.5 Library gaps
-`GET /library/gaps` lists slots and themes with too few Ready mockups (e.g. "pets: 0", "tropical: 1"). Optional, Phase 3: generate empty rooms with Nano Banana (through the AI provider interface, §4.8) from a prompt (e.g. *"bright Miami living room, plain feature wall, dog on sofa, natural light, photo"*). They join the library through the same preparation and quality gate. The design is still placed by code, so fidelity is unaffected.
+`GET /library/gaps` lists, per folder, slots and themes with too few selectable mockups (e.g. "pets: 0", "tropical: 1"), from the rooms described so far (built in Phase 3; per-product gaps are recorded once products exist, Phase 4). Optional, Phase 3: generate empty rooms with Nano Banana (through the AI provider interface, §4.8) from a prompt (e.g. *"bright Miami living room, plain feature wall, dog on sofa, natural light, photo"*). They join the library through the same preparation and quality gate. The design is still placed by code, so fidelity is unaffected.
 
 ---
 

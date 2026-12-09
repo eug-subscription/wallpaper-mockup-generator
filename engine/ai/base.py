@@ -2,7 +2,8 @@
 
 Rules (CLAUDE.md non-negotiable 1): `edit_image` only ever receives room photos, never a design file.
 `describe` may receive a design, downscaled to at most 1024 px on the long side, for description only.
-`rate` and `generate_image` arrive with Phase 3, where they are used.
+`ask` is text only: rating rooms against a design's description (engine/choose.py). `generate_image` (gap-filling
+rooms, §6.5) arrives when it's used.
 """
 
 from typing import Protocol
@@ -17,6 +18,10 @@ class AIError(RuntimeError):
 class AIProvider(Protocol):
     def describe(self, image: np.ndarray, prompt: str, schema: dict) -> dict:
         """Answer `prompt` about a BGR image as JSON matching `schema`."""
+        ...
+
+    def ask(self, prompt: str, schema: dict) -> dict:
+        """Answer a text-only `prompt` as JSON matching `schema`."""
         ...
 
     def edit_image(self, image: np.ndarray, instruction: str, size: str = "4K", variant: int = 0) -> np.ndarray:

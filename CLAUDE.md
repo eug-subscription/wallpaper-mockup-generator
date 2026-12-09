@@ -52,6 +52,7 @@ make lint           # ruff check, ruff format --check, eslint (make format fixes
 make testset        # prepare + render the Drive test set (real AI calls, cached); ARGS="m03 m11" for some rooms
 make review         # contact sheet with Good/Bad marks on http://127.0.0.1:8765 (saves marks.json)
 make review-library # the same for the prepared library mockups (needs make dev) on http://127.0.0.1:8766
+make choose-review  # the 10 picks for the 5 test designs, rendered, Keep/Swap marks on http://127.0.0.1:8767 (needs make dev)
 make list-mockups   # Drive library listing + export-shape check
 make demo           # prepare the demo offline (stored SAM masks) and render it into scripts/out/
 ```

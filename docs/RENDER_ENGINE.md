@@ -41,6 +41,8 @@ It runs on Gemini 3.6 Flash, with 3.8 Flash as a fallback (3.8 is often paused o
 
 A second, small call (`SURFACES_PROMPT`) says where the wallpaper goes (owner, 8 Dec 2026): every surface that has wallpaper or a mural in the photo, on every wall, otherwise the target wall; inside a frame or above wainscoting, only there. A corner shot (`geometry` "corner": two walls of similar size meeting in the middle) with no wallpaper on either papers both walls, in the main description's words for the target (owner, 8 Dec 2026). It returns the surfaces in words (`paper_on`) and how many surfaces and walls that is. It's a separate call so the main descriptor stays cached.
 
+A third call, once the plate is written, describes the room for choosing the 10 (Phase 3, HANDOVER §6.1): the room around the wall, from the plate, so the old wallpaper's themes and colours don't count. It's kept in the descriptor as `room` and in the record, so preparing again replays it. If it fails, preparation carries on and the mockup is described when it's first chosen from. Prompt and schema: `engine/choose.py`.
+
 ### 3.2 Plate
 One image-model call per mockup (Nano Banana 2.1 at 4K via the AI provider interface; kie.ai by default) does both jobs. The result is downloaded immediately (kie.ai deletes generated files after 14 days) and resized to the original's shape with a 4096 px long side.
 - **Clean plate**, if the target wall has wallpaper, a mural, art, text or logos: the model repaints *only that wall* (with several surfaces to paper, all of them, as `paper_on` lists them) as plain matte paint in a light warm neutral, keeping everything else (prompt: `engine/prep/plate.py`).

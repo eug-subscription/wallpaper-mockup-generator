@@ -1,15 +1,18 @@
 """REST API (HANDOVER §4.5). Phase 2: the mockup library (list, previews, approve, exclude, prepare, fix, sync).
+Phase 3: choosing the 10 for a design, and the library-gaps report.
 
 Every route but /health needs `Authorization: Bearer <INTERNAL_API_TOKEN>`: only the web app's server calls the API.
 The web app passes the acting user in `X-User-Email`; it's recorded on approvals, exclusions and fixes. Roles are
 checked from Phase 4, when sign-in arrives.
 """
 
+import base64
+import binascii
 import hmac
 import json
 from collections import Counter
 from collections.abc import Iterator
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -17,11 +20,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import queue
+from api import choose, queue
 from api.db import session
 from api.models import DEFAULT_SETTINGS, Mockup, Setting, now
 from api.settings import get_settings
 from api.storage import PREVIEWS, mockup_dir, thumb_name
+from engine.ai import AIError
+from engine.imaging import decode
 from engine.prep.fix import validate
 
 app = FastAPI(title="Mockup Generator API")
@@ -265,6 +270,31 @@ def put_settings(body: SettingsUpdate, db: Db) -> dict:
             row.value_json = value
     db.flush()
     return get_settings_(db)
+
+
+class Choose(BaseModel):
+    kind: Literal["mural", "pattern"]
+    image: str = Field(description="the design as a base64 JPEG or PNG, at most 1024 px on the long side")
+
+
+@router.post("/choose")
+def choose_(body: Choose, db: Db) -> dict:
+    """The 10 picks for a design, in listing order (HANDOVER §6). Describes rooms not described yet (paid, once)."""
+    try:
+        image = decode(base64.b64decode(body.image, validate=True))
+    except (binascii.Error, ValueError) as e:
+        raise HTTPException(422, "image is not a base64 JPEG or PNG") from e
+    try:
+        return choose.choose_for(db, image, body.kind, choose.ai_provider(), get_settings().data_dir)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except AIError as e:
+        raise HTTPException(502, f"the vision model failed: {e}") from e
+
+
+@router.get("/library/gaps")
+def library_gaps(db: Db) -> dict:
+    return choose.gaps(db)
 
 
 app.include_router(router)
