@@ -2,7 +2,7 @@
 
 Internal app for Funky Designs. Upload a wallpaper design and get 10 room mockups, with the design placed pixel-exact and at true scale. Review them, then save Etsy and Shopify versions to Google Drive.
 
-Start with [PLAN.md](PLAN.md). The full plan is in [HANDOVER.md](HANDOVER.md), working rules are in [CLAUDE.md](CLAUDE.md), and phase reports are in [docs/reports/](docs/reports/).
+Start with [PLAN.md](PLAN.md). The full plan is in [docs/HANDOVER.md](docs/HANDOVER.md), working rules are in [CLAUDE.md](CLAUDE.md), and phase reports are in [docs/reports/](docs/reports/).
 
 ## Run it locally
 

@@ -4,7 +4,7 @@ This repo builds the **Mockup Generator** for the Funky Designs wallpaper shop: 
 
 ## Read in this order
 1. `CLAUDE.md`: working rules and non-negotiables.
-2. `HANDOVER.md`: the full plan and the source of truth (context, decisions, architecture, data model, phases, owner setup, risks, open items).
+2. `docs/HANDOVER.md`: the full plan and the source of truth (context, decisions, architecture, data model, phases, owner setup, risks, open items).
 3. `docs/RENDER_ENGINE.md`: before touching `engine/`.
 4. `docs/MANUAL_PROCESS.md`: the current ChatGPT process and what each of its rules requires of the app.
 5. `reference/`: the working demo script and its input and output images (first golden test).
@@ -27,9 +27,9 @@ This repo builds the **Mockup Generator** for the Funky Designs wallpaper shop: 
 | 4 | App: sign-in, upload, review grid, exports, Drive connection, Save | A product works end to end |
 | 5 | Launch: domain, alerts, backup restore test, ops guide | Team stops using the ChatGPT process |
 
-Details for every phase are in `HANDOVER.md` §10. Open questions for the owner are in §14.
+Details for every phase are in `docs/HANDOVER.md` §10. Open questions for the owner are in §14.
 
 ## First instruction
-"Read CLAUDE.md and HANDOVER.md, then do Phase 0."
+"Read CLAUDE.md and docs/HANDOVER.md, then do Phase 0."
 
 Progress is tracked on the plan page (owner-only): https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD

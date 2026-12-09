@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (9 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](docs/reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded). Owner's review on the Good/Bad sheet (§2.2): round 1 13 of 20 good; **round 2 17 of 19 good** (9 and 158 excluded; 124 not a room). The owner added the test set's 25 to the library (§2.2). Round 3 and 4: 141's soft edges and curtain fixed (a per-mockup `sharp_edges` option, §2.2), then marked good. **The owner then cut the Drive library to 192 photos in two folders, "For murals" (112) and "For patterns" (80) (§2.2); 17 of the 45 were deleted.** Mockups gone from Drive are now deleted from the app. **Phase 2 done (8 Dec 2026): of the 28 left, identical on the server and the Mac, the owner approved 22 (16 for murals, 6 for patterns); 19, 35 and 243 stay Ready but unapproved, left for the end (§2.2); 3 Excluded (9, 124, 158).** **Phase 3 done ([report](docs/reports/phase-3.md), 9 Dec 2026): the owner kept all 42 picks on 5 test designs in round 2 (10 of 10 on each mural design; bar 8 of 10), after round 1's 36 of 41 and its fixes (§2.2). Pushed and live (9 Dec 2026, 2be4c8d); the 22 approved mockups' room descriptions copied from the Mac's records (0 AI calls; identical to the Mac). ** **Phase 4 started 9 Dec 2026 with the owner's go-ahead, without Google sign-in (owner, §2.2): built, tested, and **live since 9 Dec 2026** (446a73b, with the owner's OK; migration 0002 ran; the library unchanged). A real product ran locally from upload to review (2 AI calls, under 1 cent of the $0.10 approved). Google setup done (9 Dec 2026, §11 step 12): Drive connected on the live app as the Funky Design account, output folder "Auto-Generated Designs + Mockups" picked. **Phase 4 done ([report](docs/reports/phase-4.md), 9 Dec 2026):** the owner's first real product on the live app went from upload to Save (56 s to review, Save 1 min 32 s), and its 20 files are in Drive at the right sizes. Waiting on the owner's go-ahead for Phase 5.** |
+| **Status (9 Dec 2026)** | Phase 0 done ([report](reports/phase-0.md)). **Phase 1 done ([report](reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded). Owner's review on the Good/Bad sheet (§2.2): round 1 13 of 20 good; **round 2 17 of 19 good** (9 and 158 excluded; 124 not a room). The owner added the test set's 25 to the library (§2.2). Round 3 and 4: 141's soft edges and curtain fixed (a per-mockup `sharp_edges` option, §2.2), then marked good. **The owner then cut the Drive library to 192 photos in two folders, "For murals" (112) and "For patterns" (80) (§2.2); 17 of the 45 were deleted.** Mockups gone from Drive are now deleted from the app. **Phase 2 done (8 Dec 2026): of the 28 left, identical on the server and the Mac, the owner approved 22 (16 for murals, 6 for patterns); 19, 35 and 243 stay Ready but unapproved, left for the end (§2.2); 3 Excluded (9, 124, 158).** **Phase 3 done ([report](reports/phase-3.md), 9 Dec 2026): the owner kept all 42 picks on 5 test designs in round 2 (10 of 10 on each mural design; bar 8 of 10), after round 1's 36 of 41 and its fixes (§2.2). Pushed and live (9 Dec 2026, 2be4c8d); the 22 approved mockups' room descriptions copied from the Mac's records (0 AI calls; identical to the Mac). ** **Phase 4 started 9 Dec 2026 with the owner's go-ahead, without Google sign-in (owner, §2.2): built, tested, and **live since 9 Dec 2026** (446a73b, with the owner's OK; migration 0002 ran; the library unchanged). A real product ran locally from upload to review (2 AI calls, under 1 cent of the $0.10 approved). Google setup done (9 Dec 2026, §11 step 12): Drive connected on the live app as the Funky Design account, output folder "Auto-Generated Designs + Mockups" picked. **Phase 4 done ([report](reports/phase-4.md), 9 Dec 2026):** the owner's first real product on the live app went from upload to Save (56 s to review, Save 1 min 32 s), and its 20 files are in Drive at the right sizes. Waiting on the owner's go-ahead for Phase 5.** |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -16,7 +16,7 @@ This file is the single source of truth: context, decisions, architecture, phase
 | File | What it is | Put it at |
 |---|---|---|
 | `PLAN.md` | One-screen summary and reading order | repo root |
-| `HANDOVER.md` | This file: full context and plan | repo root |
+| `docs/HANDOVER.md` | This file: full context and plan | `docs/` |
 | `CLAUDE.md` | Working rules for the coding agent | repo root |
 | `docs/RENDER_ENGINE.md` | Technical spec for mockup preparation and rendering, with lessons from the demo | `docs/` |
 | `docs/MANUAL_PROCESS.md` | Today's ChatGPT process and prompt, mapped rule by rule to app requirements | `docs/` |
@@ -24,7 +24,7 @@ This file is the single source of truth: context, decisions, architecture, phase
 | `reference/demo_mockup.png`, `demo_design.jpg`, `demo_result.jpg` | Demo inputs and output; the first golden test case | `reference/` |
 
 **To start:** create the repo (setup step A2), copy this pack into it, open Claude Code in the repo and say:
-*"Read CLAUDE.md and HANDOVER.md, then do Phase 0."*
+*"Read CLAUDE.md and docs/HANDOVER.md, then do Phase 0."*
 
 ---
 
@@ -192,8 +192,8 @@ ONCE PER MOCKUP (background, seconds)
 ### 4.3 Repo layout (proposed)
 ```
 wallpaper-mockup-generator/
-  PLAN.md  CLAUDE.md  HANDOVER.md  README.md
-  docs/            RENDER_ENGINE.md  MANUAL_PROCESS.md  reports/phase-N.md  decisions.md
+  PLAN.md  CLAUDE.md  README.md
+  docs/            HANDOVER.md  RENDER_ENGINE.md  MANUAL_PROCESS.md  reports/phase-N.md  decisions.md
   reference/       wall_mockup_demo.py  demo_mockup.png  demo_design.jpg  demo_result.jpg
   api/             FastAPI app, SQLAlchemy models, Alembic migrations, Drive client, auth checks
   engine/          Python package: prep/ (plate, segment, geometry, scale, light, alpha, confidence,
@@ -558,7 +558,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
    - Install the current LTS of Node.js, Python 3.12+ and Docker Desktop.
    - On GitHub, create a **private** repo `wallpaper-mockup-generator`, clone it and open it in Antigravity.
    - Copy this pack into it (paths as in §0).
-   - Start Claude Code: *"Read CLAUDE.md and HANDOVER.md, then do Phase 0."* Phase 0 sets up `.gitignore` first.
+   - Start Claude Code: *"Read CLAUDE.md and docs/HANDOVER.md, then do Phase 0."* Phase 0 sets up `.gitignore` first.
 3. **Google Cloud project (15 min)**
    - console.cloud.google.com → New project `mockup-generator` (created as `wallpaper-mock-ups-generator`).
    - **Billing** → link a billing account. **Budgets & alerts** → $30 a month, alerts at 50%, 90% and 100%.

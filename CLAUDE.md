@@ -3,7 +3,7 @@
 Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design, AI picks 10 matching room mockups, code places the design on each wall pixel-exact and at true scale, the user reviews, and approved images are saved to Google Drive as Etsy and Shopify versions.
 
 **Read before doing anything:**
-1. `HANDOVER.md`: context, decisions, architecture, phases, setup. It's the source of truth.
+1. `docs/HANDOVER.md`: context, decisions, architecture, phases, setup. It's the source of truth.
 2. `docs/RENDER_ENGINE.md`: before touching anything in `engine/`.
 3. `docs/MANUAL_PROCESS.md`: why the rules below exist.
 
