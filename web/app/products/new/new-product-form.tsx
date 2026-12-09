@@ -3,7 +3,7 @@ import { Picture } from "@gravity-ui/icons";
 import { DropZone, Segment } from "@heroui-pro/react";
 import { Alert, Button, Card, Description, Input, Label, NumberField, TextField, Tooltip } from "@heroui/react";
 import { useRouter } from "next/navigation";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, startTransition, useState } from "react";
 import { MURAL_HEIGHT_IN, inCm, resolutionWarning } from "@/lib/units";
 
 type Kind = "pattern" | "mural";
@@ -16,7 +16,14 @@ function nameFrom(file: string): string {
     .trim();
 }
 
+// Next keeps this page alive in the background (cacheComponents), state and all, so after an upload the form starts
+// again empty: a new key, applied with the navigation so the old form doesn't flash empty first.
 export function NewProductForm() {
+  const [round, setRound] = useState(0);
+  return <Form key={round} onUploaded={() => setRound((n) => n + 1)} />;
+}
+
+function Form({ onUploaded }: { onUploaded: () => void }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -25,6 +32,7 @@ export function NewProductForm() {
   const [repeat, setRepeat] = useState(28);
   const [sku, setSku] = useState("");
   const [name, setName] = useState("");
+  const [ownName, setOwnName] = useState(false); // typed by the user; otherwise the name follows the file
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,7 +47,7 @@ export function NewProductForm() {
     setPreview(url);
     setSize(null);
     setError(null);
-    if (!name) setName(nameFrom(f.name));
+    if (!ownName) setName(nameFrom(f.name));
   };
 
   const drop = async (e: DropEvent) => {
@@ -72,7 +80,10 @@ export function NewProductForm() {
       const res = await fetch("/api/products", { method: "POST", body: form });
       const body = (await res.json()) as { id?: number; error?: string };
       if (!res.ok || !body.id) throw new Error(body.error ?? `Upload failed (${res.status}).`);
-      router.push(`/products/${body.id}`);
+      startTransition(() => {
+        router.push(`/products/${body.id}`);
+        onUploaded();
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed.");
       setSending(false);
@@ -174,7 +185,15 @@ export function NewProductForm() {
             <Label>SKU</Label>
             <Input placeholder="EM325" />
           </TextField>
-          <TextField variant="secondary" value={name} onChange={setName} isRequired>
+          <TextField
+            variant="secondary"
+            value={name}
+            onChange={(v) => {
+              setName(v);
+              setOwnName(v.trim() !== "");
+            }}
+            isRequired
+          >
             <Label>Design name</Label>
             <Input placeholder="Tropical leaves mural" />
             <Description>
