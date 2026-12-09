@@ -162,7 +162,7 @@ def write_sheet(results: list[dict], gaps: dict) -> Path:
     sections = []
     for d in results:
         de = d["design"]
-        about = ", ".join(de["style"] + de["theme_tags"])
+        about = ", ".join(dict.fromkeys(de["style"] + de["theme_tags"]))
         sections.append(f"""<section><div class="head"><img src="{d["thumb"]}"><div>
 <h2>{html.escape(d["name"])}</h2><p>{d["kind"].capitalize()} · picks from {html.escape(d["folder"])} \
 ({d["rooms"]} approved rooms) · for {de["audience"]}</p><p>{html.escape(de["subject"])}: {html.escape(about)}</p>
