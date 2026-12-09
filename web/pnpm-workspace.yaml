@@ -1,4 +1,7 @@
 allowBuilds:
+  '@heroui-pro/react': true  # downloads the licensed Pro components (HEROUI_AUTH_TOKEN)
+  heroui-pro: true
+  '@zowe/secrets-for-zowe-sdk': false  # the Pro CLI's OS keychain helper: not needed
   sharp: false
   unrs-resolver: false
 minimumReleaseAgeExclude:

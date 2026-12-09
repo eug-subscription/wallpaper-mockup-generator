@@ -18,7 +18,10 @@ x-python: &python
 
 services:
   web:
-    build: ./web
+    build:
+      context: ./web
+      secrets:
+        - heroui_auth_token  # HeroUI Pro's CI/CD token, for the install step only
     environment:
       API_URL: http://api:8000
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
@@ -87,3 +90,7 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+
+secrets:
+  heroui_auth_token:
+    environment: HEROUI_AUTH_TOKEN

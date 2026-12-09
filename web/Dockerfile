@@ -5,7 +5,10 @@ WORKDIR /app
 
 FROM base AS build
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+# HeroUI Pro's postinstall downloads the licensed components with the CI/CD token (HEROUI_AUTH_TOKEN), given as a
+# build secret: it's never written to a layer or the image. This layer is cached while the lockfile is unchanged,
+# so ordinary deploys don't count against HeroUI's daily download limit.
+RUN --mount=type=secret,id=heroui_auth_token,env=HEROUI_AUTH_TOKEN pnpm install --frozen-lockfile
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build

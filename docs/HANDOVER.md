@@ -117,6 +117,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
   - **Audit log:** product, render, mockup and Drive actions, with who and when.
 - **Resolution warning** (Phase 4, 9 Dec 2026; §7.2): calibrated on the 22 approved rooms, the nearest wall needs up to 38.5 px of design per inch at export size (median 19.7) and a close-up enlarged to 3000 px up to 92. So New product warns below **40 px per inch** (renders look soft) and notes below **90** (close-ups a little soft). A pattern's px per inch is its width over the repeat; a mural's is its height over 96 in. The test designs are low: EM321 has 17, EM319 64.
 - **Export JPEG quality** (Phase 4, 9 Dec 2026; §8, §14 item 6): at quality 88, half of a mural's 3000 × 2250 Etsy exports were over Etsy's 1 MB guideline (median 1.0, largest 1.8 MB). Etsy files now take the highest of 88, 85, 82 and 80 that fits 1 MB (else 80); Shopify stays at 88. One setting each in `engine/exports.py`.
+- **HeroUI Pro** (owner, 9 Dec 2026; one licence): `@heroui-pro/react` added alongside HeroUI v3 (OSS), with its styles in `globals.css`. The web image's install step downloads the licensed components with the **CI/CD token** (`HEROUI_AUTH_TOKEN`, in `.env` locally and on Elestio), passed as a Docker build secret, so it's never stored in the image; the install layer is cached while the lockfile is unchanged, so ordinary deploys don't count against HeroUI's daily download limit. The personal token stays with the owner (the CLI login, and the HeroUI MCP and skills in Claude Code). pnpm allows only the Pro packages' install scripts (`web/pnpm-workspace.yaml`).
 - **Jobs** (Phase 2): two RQ queues, `default` (Drive sync; renders from Phase 3) and `prepare`, so a library run never holds up a render; `WORKERS` jobs at a time (2 on the 8 GB server); a `cron` service runs the Drive sync every 15 minutes with RQ's own scheduler. A preparation that dies (out of memory, restart) is marked `failed` by RQ's failure callback, or by the next sync.
 - **Approve on real wallpaper** (owner, 8 Dec 2026): every preparation also renders one of the test set's patterns and one of its murals on the mockup (`/data/review_designs/`, filled by `scripts/review_designs.py`), as on the Phase 1 review page; the mockup's page shows them first, with a full-size view and their render QA.
 - **"Wall colour only" brush** (owner, 8 Dec 2026, after mockup 9's tree-branch sconce showed old wall between its branches): a fixer brush that decides the mask by colour inside the stroke, so the wall between a fine object's parts gets paper and the object doesn't (RENDER_ENGINE §3.8).
@@ -138,7 +139,7 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **Hosting on Elestio:** one VM (CI/CD target) deployed from GitHub, plus managed PostgreSQL.
 - **Google Cloud** is used only for Drive access, Google sign-in and the Picker API (since 7 Dec 2026, §2.2). Nothing is hosted there.
 - **SAM 3 via fal.ai** for wall segmentation (Roboflow until 7 Dec 2026, §2.2). **kie.ai** for vision (a Gemini Flash chat model) and for room-photo edits (Nano Banana); it replaced the direct Gemini API on 7 Dec 2026 (§2.2).
-- **Web:** Next.js + HeroUI v3 (the owner's stack). **API and engine:** Python, FastAPI and OpenCV.
+- **Web:** Next.js + HeroUI v3, with HeroUI Pro since 9 Dec 2026 (the owner's stack). **API and engine:** Python, FastAPI and OpenCV.
 - **Built** by Claude Code in the owner's Antigravity IDE, because the owner's machine can reach all the external services.
 
 ---
@@ -201,7 +202,7 @@ wallpaper-mockup-generator/
                    describe), render/ (mural, pattern, light, composite), exports/, qa/,
                    ai/ (provider interface: kie, google; §4.8)
   worker/          RQ job definitions (import engine + api services)
-  web/             Next.js app (App Router, TypeScript strict, HeroUI v3, Auth.js)
+  web/             Next.js app (App Router, TypeScript strict, HeroUI v3 + Pro, Auth.js)
   tests/           unit tests, golden tests, fixtures
   scripts/         testset runner, contact-sheet builder, one-off tools
   docker-compose.yml  docker-compose.local.yml (local: postgres)  .env.example  Makefile
@@ -300,6 +301,7 @@ AUTH_GOOGLE_ID=
 AUTH_GOOGLE_SECRET=
 GOOGLE_PICKER_API_KEY=         # browser API key restricted to the Picker API and the app's domain
 GOOGLE_CLOUD_PROJECT_NUMBER=   # Picker appId
+HEROUI_AUTH_TOKEN=             # HeroUI Pro's CI/CD token: a build secret for the web image only
 ```
 
 ### 4.8 AI provider interface
