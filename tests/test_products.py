@@ -196,10 +196,14 @@ def test_design_preview(app_env):
 
 
 def test_resolution_warning():
-    # worded in the file's pixels against the size needed. Patterns: 40 px per inch at the repeat, 90 for close-ups.
-    w = products.resolution("pattern", 900, 900, 28)["warning"]
-    assert w == "Renders will look soft: the design is 900 px wide, and this repeat needs at least 1120 px."
-    assert products.resolution("pattern", 2520, 2520, 28)["warning"] is None
+    # worded in the file's pixels against the size needed. Patterns: 32 px per inch at the repeat, 43 for close-ups.
+    w = products.resolution("pattern", 800, 800, 28)["warning"]
+    assert w == "Renders will look soft: the design is 800 px wide, and this repeat needs at least 896 px."
+    w = products.resolution("pattern", 1000, 1000, 28)["warning"]
+    assert w == (
+        "Close-ups will look a little soft (room shots are fine): the design is 1000 px wide; 1204 px keeps them sharp."
+    )
+    assert products.resolution("pattern", 1792, 2688, 28)["warning"] is None  # 342: 64 px per inch
     # murals: on a typical mural wall (128 × 100 in), 17 px per inch for room shots and 26 for close-ups
     w = products.resolution("mural", 2400, 1600, 28)["warning"]
     assert w == "Renders will look soft: the design is 1600 px high, and a mural needs at least 1700 px."

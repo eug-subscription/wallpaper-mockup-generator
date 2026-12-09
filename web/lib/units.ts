@@ -6,8 +6,8 @@ export function inCm(inches: number, digits = 1): string {
 
 // Resolution warning thresholds, as api/products.py (which explains the calibration, 9 Dec 2026). Patterns: design
 // px per inch at the repeat. Murals: px per inch when the mural covers a typical mural wall (128 × 100 in).
-export const MIN_PPI = 40;
-export const CLOSE_UP_PPI = 90;
+export const PATTERN_ROOM_PPI = 32;
+export const PATTERN_CLOSE_UP_PPI = 43;
 export const MURAL_WALL_IN = [128, 100] as const;
 export const MURAL_ROOM_PPI = 17;
 export const MURAL_CLOSE_UP_PPI = 26;
@@ -17,7 +17,7 @@ export function resolutionWarning(kind: "pattern" | "mural", size: [number, numb
   const [w, h] = size;
   const [px, side, inches, low, close] =
     kind === "pattern"
-      ? [w, "wide", repeatIn, MIN_PPI, CLOSE_UP_PPI]
+      ? [w, "wide", repeatIn, PATTERN_ROOM_PPI, PATTERN_CLOSE_UP_PPI]
       : [h, "high", Math.max(MURAL_WALL_IN[1], (MURAL_WALL_IN[0] * h) / w), MURAL_ROOM_PPI, MURAL_CLOSE_UP_PPI];
   const ppi = px / inches;
   if (ppi < low) {
