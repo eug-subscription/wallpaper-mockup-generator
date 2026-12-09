@@ -1,32 +1,39 @@
 # Phase 3 report: Choosing the 10
 
-**9 Dec 2026. Result: built, and run on 5 test designs on the Mac. Waiting for your Keep/Swap marks.** For each design, the app now picks up to 10 approved rooms from the design's own folder, in listing order, with a one-line reason per pick. Nothing is live yet: it's committed on the Mac, not pushed.
+**9 Dec 2026. Result: done. You kept all 42 picks in round 2: 10 of 10 on each of the three mural designs (the bar is 8 of 10), and every room the two pattern designs got.** For each design, the app picks up to 10 approved rooms from the design's own folder, in listing order, with a one-line reason per pick. Nothing is live yet: it's committed on the Mac, not pushed.
 
 ## Numbers
 
-| Design | Folder (approved rooms) | Slots filled | Gaps (next best, or empty) |
+| Round | Murals: kept of 10 | Patterns | All |
 |---|---|---|---|
-| EM321 tropical leaves mural | For murals (16) | 10 (9 rooms + a close-up) | 1: slot 4 |
-| EM324 alcohol-ink mural | For murals (16) | 10 (9 rooms + a close-up) | 4: slots 4, 8–10 |
-| Product497 horse and rider mural | For murals (16) | 10 (9 rooms + a close-up) | 2: slots 4, 10 |
-| EM319 botanical pattern | For patterns (6) | 5 | slot 6 is the only real fit; 5 slots empty |
-| EM323 kids' dogs pattern | For patterns (6) | 6 | slots 3 and 6 are real fits; 4 slots empty |
+| Round 1 | 9, 9, 7 | 5 of 5, 6 of 6 | 36 of 41 |
+| **Round 2** | **10, 10, 10** | **6 of 6, 6 of 6** | **42 of 42** |
+
+Round 2's picks, and where no approved room fitted the slot well (`gap`: the next best room instead):
+
+| Design | Folder (approved rooms) | Slots filled | Slots marked gap |
+|---|---|---|---|
+| EM321 tropical leaves mural | For murals (16) | 10 (9 rooms + a close-up) | 3: slots 4, 6, 10 |
+| EM324 alcohol-ink mural | For murals (16) | 10 (9 rooms + a close-up) | 6: slots 4, 6–10 |
+| Product497 horse and rider mural | For murals (16; 12 wide enough for it) | 10 rooms, no close-up | 7: slots 3–6, 8–10 |
+| EM319 botanical pattern | For patterns (6) | 6 | all but slot 6; slots 7–10 empty |
+| EM323 kids' dogs pattern | For patterns (6) | 6 | all; slots 7–10 empty |
 
 | What | Result |
 |---|---|
-| Spent on AI calls | About $0.05, under the $0.10 you approved: 22 room descriptions, 5 design descriptions, and 11 to 14 rating calls while I fixed two clean-up bugs. Estimated from token counts; kie.ai doesn't report chat costs per call |
+| Spent on AI calls | About $0.08 at most, under the $0.10 you approved: 22 room descriptions, design descriptions and rating calls over two rounds and three fixes. Estimated from token counts; kie.ai doesn't report chat costs per call |
 | Per product, from now on | 2 calls (describe the design, rate the rooms), well under 1 cent |
 | Per new mockup | 1 extra call at preparation (the room description), about $0.001 |
-| Tests, lint | 110 tests pass (11 new); ruff and ESLint clean |
+| Tests, lint | 116 tests pass (17 new); ruff and ESLint clean |
 
 **The library-gaps report** (`GET /library/gaps`):
-- **For murals** is short of **detail shots: 0** (a set needs 2). It has 8 wide rooms, but **only one room each with a person (195), a pet (26) and a candid look (38)**, so those three appear in every mural listing.
+- **For murals** has 8 wide rooms but **no detail shots** (a set needs 2), and **only one room each with a person (195), a pet (26) and a candid look (38)**. Most "gap" slots above come from this.
 - **For patterns:** 6 rooms, so a set of 10 can't be filled. It has 1 wide room, 1 detail shot and 0 with a person. Phase 5 prepares the other 70 patterns.
 
 ## How to see it
-- **The sheet:** http://127.0.0.1:8767/contact-sheet.html is serving now on the Mac. Each design shows its 10 picks in listing order: slot, room, reason, and a **gap** chip where no approved room fits that slot. Mark each pick **Keep** or **Swap**, with a note on what you'd rather have. Marks save to `scripts/out/choose/marks.json`.
-- To serve it again later: `uv run python -m scripts.review choose 8767`. To pick and render again (free from cache, about 10 minutes): `make choose-review`, which needs `make dev`.
-- The renders on the sheet are at preview size (1600 px), because your Mac was short of memory. A 4K render took 90 s against about 3 s on the server. Placement and scale are the same as at full size.
+- **The sheet:** `uv run python -m scripts.review choose 8767`, then http://127.0.0.1:8767/contact-sheet.html. It shows each design's picks in listing order: slot, room, reason, and a **gap** chip where no approved room fits that slot. Your marks are saved in `scripts/out/choose/marks-round1.json` and `marks-round2.json`, with the picks they judged in `results-round1.json` and `results-round2.json`.
+- **To pick and render again:** `make choose-review`, which needs `make dev`. It's free from cache and takes about 10 minutes.
+- **The renders on the sheet are at preview size (1600 px),** because your Mac was short of memory: a 4K render took 90 s against about 3 s on the server. Placement and scale are the same as at full size.
 
 ## What was built
 - **A room description per mockup,** taken from its plate (the room as the listing shows it, old wallpaper removed). It gives room type, styles, themes, colours, light, wide/medium/detail, people, pets and candid. It's made once and kept, and new preparations make it automatically. The descriptions stored in Phase 2 described the old wallpaper, so I didn't use them.
@@ -36,18 +43,17 @@
   - At most 3 rooms of one type, and no room twice.
   - Kids' rooms only for designs for kids or for anyone.
   - Slot 1 prefers landscape photos, since Etsy crops it to 4:3.
-  - A room that's the only one with a person, a pet or a candid look is kept for that slot.
-  - With no detail shot left, slot 3 is a close-up crop of slot 1's wall.
+  - A room fills a slot only when the AI rates it at least 0.6 of 1 for the design; otherwise the slot gets the next best room, marked gap (round 1, below).
+  - A room that's the only suitable one with a person, a pet or a candid look is kept for that slot.
+  - With no detail shot left, slot 3 is a close-up crop of slot 1's wall, with some furniture or floor at its lower edge.
+  - A mural with a main subject (a figure, an animal, a building) skips walls that would show less than 60% of it, and gets no close-up.
 - **API:** `POST /choose` (design copy and kind, returns the picks) and `GET /library/gaps`. Phase 4's New product flow will call the same code.
 - **Clean-up of the model's answers:** it ignores the lists of allowed words at times ("dining_room", "medium_shot") and garbles colour lists ("#082c35乱18858a乱43ccbf"), so code maps its words. The first run lost most colours this way. It's fixed and covered by tests.
 
 ## What I need from you
-1. **Mark the sheet** (link above). The phase is done when you keep at least 8 of 10 picks on the mural designs. Pattern listings can't reach 10 rooms until Phase 5, so judge those on the rooms they do get.
-2. **Two slot-plan questions.** Your marks may answer them:
-   - **Person, pet and candid slots:** in "For murals" there's one room each (195, 26, 38), so every mural listing gets the same three, even where the AI rates them a poor match ("Cosy Scandi living room with pets does not suit luxury abstract art."). Keep them always, or fill them only when the room suits the design and otherwise use the next best room?
-   - **Close-ups:** neither folder has real detail shots of the murals, so slot 3 is a crop of the middle of slot 1's wall (wallpaper only). Is that what you want, or should the crop include some furniture at the edge?
-3. **OK to push** when you're happy. The deploy adds the picker and the gaps report to the server, and preparation starts describing rooms. Nothing changes for your 22 approved mockups.
-4. **OK to copy the 22 room descriptions to the server** (two small files per mockup, free). Otherwise the server describes them itself on first use, for about $0.02.
+1. **OK to push.** The deploy adds the picker and the gaps report to the server, and preparation starts describing rooms. Nothing changes for your 22 approved mockups.
+2. **OK to copy the 22 room descriptions to the server** (two small files per mockup, free). Otherwise the server describes them itself on first use, for about $0.02.
+3. **The go-ahead for Phase 4** (below).
 
 ## Round 1 of your review (9 Dec 2026)
 **You kept 36 of 41 picks.** On the murals that was 9, 9 and 7 of 10, so two of the three designs pass the 8-of-10 bar. You kept every room the two pattern designs got.
@@ -70,6 +76,16 @@
 - **A bug fix:** the AI's rating had overwritten the combined score, so the colour and light match never counted. Some picks move because of it.
 - Your round-1 marks are saved in `scripts/out/choose/marks-round1.json`, and the round-1 picks in `results-round1.json`.
 
+**Two more fixes before round 2,** both found in a quick pass that picked rooms without rendering:
+- **The AI counted the banana-leaf mural as having a main subject,** which would have cost it its close-up and some rooms. The instruction now limits a main subject to figures, animals and buildings, not leaves, flowers, landscapes or abstract art.
+- **The 0.6 bar now applies to every slot,** not only person, pet and candid. The patterns folder's only wide room (rated 0.38, "too formal") had become the kids' dog pattern's hero, ahead of a kids' room rated 0.77.
+
+## Round 2 of your review (9 Dec 2026)
+**You kept all 42 picks**, with no swaps:
+- The new close-ups, with the sofa and sconces under the mural, were kept on both abstract murals.
+- The horse and rider mural kept all 10, now without the walls that cut its head.
+- The kids' dog pattern kept its new hero, the kids' room #71.
+
 ## Decisions I took (recorded in HANDOVER §2.2 and §6)
 - I used new room descriptions from the plate rather than the Phase 2 ones (above).
 - `rate` in the AI provider became a general text-only `ask` call; the rating prompt lives with the picking code.
@@ -77,9 +93,10 @@
 - I didn't build gap-filling AI rooms (optional in the plan). The gaps report shows where they'd help: murals need detail shots, patterns need almost everything, but Phase 5's 164 photos come first.
 
 ## Risks
-- **The test is narrow.** With 16 mural rooms, the three mural listings share 5 of their 9 rooms (268, 175, 195, 26, 38). Phase 5 repeats the test on the full library.
-- **The weights and the 0.15 same-room-type penalty are starting values,** untested against your judgement until you mark the sheet.
-- **The model's descriptions vary.** For example, it now calls 71 (gingham bedding, teddy bear) a kids' room, so adult designs don't get it. Your swap notes will show where it's wrong; the fix is the prompt, or a per-mockup override.
+- **The test is narrow.** With 16 mural rooms, the three mural listings share most of their rooms (268, 175, 253, 211 and 283 are in all three). Phase 5 repeats the test on the full library.
+- **The weights, the 0.6 bar, the 60% mural share and the 0.15 same-room-type penalty are starting values.** They passed your two rounds on 5 designs and 22 rooms, not yet on the full library.
+- **The model's descriptions vary.** For example, it now calls 71 (gingham bedding, teddy bear) a kids' room, so designs for adults only don't get it. If that's wrong, the fix is the prompt, or a per-mockup override.
+- **Many slots are "gap"** (up to 7 of 10 on the horse mural): the next best room, which you kept, rather than one that fits the slot. Phase 5's 164 photos should fill most of them.
 - **Only one detail shot is in the library** (in "For patterns"). Until Phase 5, slot 3 is a crop and slot 4 is the next best room.
 
 ## Next phase: Phase 4, the app and review flow (3–4 days, HANDOVER §10)
