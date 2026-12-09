@@ -2,9 +2,9 @@
 // A slot's tools (swap, move or scale, crops), opened from its card or from the image viewer, and the helpers both use.
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from "@gravity-ui/icons";
 import { Segment } from "@heroui-pro/react";
-import { Button, Kbd, Label, Modal, NumberField, Tooltip } from "@heroui/react";
+import { Button, Chip, Kbd, Label, Modal, NumberField, Tooltip } from "@heroui/react";
 import { useRouter } from "next/navigation";
-import { type ComponentProps, useRef, useState, useTransition } from "react";
+import { type ComponentProps, type ReactNode, useRef, useState, useTransition } from "react";
 import { roomLabel } from "@/lib/product-display";
 import { previewUrl, type ActionResult, type Box, type EtsyShape, type RenderView } from "@/lib/types";
 import { inCm } from "@/lib/units";
@@ -26,7 +26,7 @@ export function useAction() {
       if (r.ok) then?.();
       router.refresh();
     });
-  return { pending, error, run };
+  return { pending, error, run, clearError: () => setError(null) };
 }
 
 // An icon-only button, named by its tooltip, with its key if it has one.
@@ -43,6 +43,41 @@ export function Tool({ label, k, ...props }: { label: string; k?: string } & Com
         )}
       </Tooltip.Content>
     </Tooltip>
+  );
+}
+
+// A tooltip on something that isn't a button (a chip, an icon), reachable by keyboard through Tooltip.Trigger.
+export function Hover({ tip, label, children }: { tip: ReactNode; label: string; children: ReactNode }) {
+  return (
+    <Tooltip delay={300}>
+      <Tooltip.Trigger aria-label={label} className="inline-flex rounded-full">
+        {children}
+      </Tooltip.Trigger>
+      {/* whole words: the tooltip's own wrapping breaks anywhere, which suits only short labels */}
+      <Tooltip.Content className="max-w-xs break-normal">{tip}</Tooltip.Content>
+    </Tooltip>
+  );
+}
+
+// A slot's chips, explained on hover: the listing's first photo, and a slot no approved room fitted well ("gap").
+export function SlotChips({ r, chipClass }: { r: RenderView; chipClass?: string }) {
+  return (
+    <>
+      {r.lead && (
+        <Hover label="First photo" tip="The listing's first photo. Its Etsy crop is always 4:3.">
+          <Chip size="sm" variant="soft" className={chipClass}>
+            First photo
+          </Chip>
+        </Hover>
+      )}
+      {r.gap && (
+        <Hover label="Next best" tip={`No approved room fitted “${r.label}” well, so this is the next best room.`}>
+          <Chip size="sm" variant="soft" color="warning" className={chipClass}>
+            Next best
+          </Chip>
+        </Hover>
+      )}
+    </>
   );
 }
 

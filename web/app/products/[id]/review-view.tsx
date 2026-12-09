@@ -10,14 +10,14 @@ import {
 } from "@gravity-ui/icons";
 import { ActionBar, Loader, TextShimmer } from "@heroui-pro/react";
 import { Alert, Breadcrumbs, Button, Card, Chip, Modal, Separator, Skeleton, Tooltip } from "@heroui/react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
 import { DECISION_COLOR, PRODUCT_COLOR, PRODUCT_LABEL, QA_LABEL, RENDER_LABEL, roomLabel } from "@/lib/product-display";
 import { previewUrl, type DriveStatus, type ProductDetail, type RenderView } from "@/lib/types";
 import { inCm } from "@/lib/units";
 import { approveAll, decide, requestFull, saveToDrive } from "../actions";
 import { SlotMedia } from "./slot-media";
-import { BUSY, Tool, ToolDialog, type ToolName, useAction } from "./slot-tools";
+import { BUSY, Hover, SlotChips, Tool, ToolDialog, type ToolName, useAction } from "./slot-tools";
 import { Viewer } from "./viewer";
 
 const SLOTS = 10;
@@ -238,19 +238,6 @@ function Elapsed({ since }: { since: string }) {
   );
 }
 
-// A tooltip on something that isn't a button (a chip, an icon), reachable by keyboard through Tooltip.Trigger.
-function Hover({ tip, label, children }: { tip: ReactNode; label: string; children: ReactNode }) {
-  return (
-    <Tooltip delay={300}>
-      <Tooltip.Trigger aria-label={label} className="inline-flex rounded-full">
-        {children}
-      </Tooltip.Trigger>
-      {/* whole words: the tooltip's own wrapping breaks anywhere, which suits only short labels */}
-      <Tooltip.Content className="max-w-xs break-normal">{tip}</Tooltip.Content>
-    </Tooltip>
-  );
-}
-
 // One line of text, with the whole of it on hover when it doesn't fit.
 function OneLine({ text }: { text: string }) {
   const ref = useRef<HTMLParagraphElement>(null);
@@ -368,20 +355,7 @@ function SlotCard({
       >
         {(r.lead || r.gap) && (
           <div className="absolute top-3 left-3 flex gap-1.5">
-            {r.lead && (
-              <Hover label="First photo" tip="The listing's first photo. Its Etsy crop is always 4:3.">
-                <Chip size="sm" variant="soft" className="bg-background/75 backdrop-blur-md">
-                  First photo
-                </Chip>
-              </Hover>
-            )}
-            {r.gap && (
-              <Hover label="Gap" tip="No approved room fitted this slot well, so it holds the next best room.">
-                <Chip size="sm" variant="soft" color="warning" className="bg-background/75 backdrop-blur-md">
-                  Gap
-                </Chip>
-              </Hover>
-            )}
+            <SlotChips r={r} chipClass="bg-background/75 backdrop-blur-md" />
           </div>
         )}
         {!r.preview && !busy && (

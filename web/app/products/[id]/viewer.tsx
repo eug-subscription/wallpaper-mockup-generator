@@ -14,13 +14,14 @@ import {
   Plus,
   Xmark,
 } from "@gravity-ui/icons";
-import { Button, Chip, Kbd, Modal, Separator, Spinner, ToggleButton, Tooltip } from "@heroui/react";
+import { Segment } from "@heroui-pro/react";
+import { Button, Chip, Kbd, Modal, Separator, Spinner, Tooltip } from "@heroui/react";
 import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { DECISION_COLOR, QA_LABEL, roomLabel } from "@/lib/product-display";
 import { previewUrl, type RenderView } from "@/lib/types";
 import { decide, requestFull } from "../actions";
 import { frameAspect } from "./slot-media";
-import { BUSY, hole, inFrame, Tool, type ToolName, useAction } from "./slot-tools";
+import { BUSY, hole, inFrame, SlotChips, Tool, type ToolName, useAction } from "./slot-tools";
 
 type Frame = "etsy" | "shopify";
 type Zoom = { s: number; x: number; y: number }; // scale over the fitted size; offset of the image's centre, px
@@ -48,6 +49,7 @@ export function Viewer(props: Props) {
   const slots = renders.filter((r) => r.status !== "empty");
   const i = slots.findIndex((r) => r.id === id);
   const r = slots[i];
+  const [frame, setFrame] = useState<Frame | null>(null); // kept while stepping through the slots
   return (
     <Modal.Backdrop isOpen onOpenChange={(open) => !open && onClose()} className="bg-black">
       <Modal.Container size="full">
@@ -57,12 +59,14 @@ export function Viewer(props: Props) {
           className="dark viewer-dark h-dvh max-h-none w-full max-w-none gap-0 rounded-none bg-background p-0 text-foreground shadow-none"
         >
           {r && (
+            // not keyed by slot: the controls stay mounted, so focus stays where it was while stepping
             <SlotView
-              key={r.id}
               {...props}
               r={r}
               index={i}
               count={slots.length}
+              frame={frame}
+              onFrame={setFrame}
               prev={i > 0 ? () => onShow(slots[i - 1].id) : undefined}
               next={i < slots.length - 1 ? () => onShow(slots[i + 1].id) : undefined}
             />
@@ -82,20 +86,38 @@ function SlotView({
   editable,
   paused,
   waitingFull,
+  frame,
+  onFrame,
   prev,
   next,
   onTool,
   onWaitFull,
-}: Props & { r: RenderView; index: number; count: number; prev?: () => void; next?: () => void }) {
-  const { pending, error, run } = useAction();
+}: Props & {
+  r: RenderView;
+  index: number;
+  count: number;
+  frame: Frame | null;
+  onFrame: (f: Frame | null) => void;
+  prev?: () => void;
+  next?: () => void;
+}) {
+  const { pending, error, run, clearError } = useAction();
   const stage = useRef<HTMLDivElement>(null);
   const size = useSize(stage);
   const [z, setZ] = useState(FIT);
-  const [frame, setFrame] = useState<Frame | null>(null);
   const [previewW, setPreviewW] = useState(0);
   const [fullReady, setFullReady] = useState<string | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const asked = useRef<number | null>(null); // the render version full size was asked for
+  const asked = useRef<string | null>(null); // the render (id and version) full size was asked for
+  // a new slot: fit, its own preview and full size, no error from the last one
+  const [slot, setSlot] = useState(r.id);
+  if (slot !== r.id) {
+    setSlot(r.id);
+    setZ(FIT);
+    setPreviewW(0);
+    setFullReady(null);
+    clearError();
+  }
 
   const busy = BUSY.has(r.status);
   const shown = r.status === "done" || r.status === "qa_failed";
@@ -151,8 +173,11 @@ function SlotView({
   useEffect(() => {
     if (paused) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest("input, textarea")) return;
+      const t = e.target as HTMLElement;
+      if (e.metaKey || e.ctrlKey || e.altKey || t.closest("input, textarea")) return;
       const k = e.key.toLowerCase();
+      // the view control moves by arrows too: they're its own once it has focus (a click hands focus back, below)
+      if (k.startsWith("arrow") && t.closest("[role=radiogroup]")) return;
       if (k === "arrowleft") prev?.();
       else if (k === "arrowright") next?.();
       else if (k === "a" && editable && r.status === "done" && !pending) approve();
@@ -163,9 +188,10 @@ function SlotView({
       else if (k === "1") zoom(() => actual);
       else return;
       e.preventDefault();
+      e.stopPropagation();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   });
 
   // shown larger than the preview's own pixels: load the full-size render, asking for it once if there's none yet
@@ -175,8 +201,8 @@ function SlotView({
   useEffect(() => {
     if (!needFull) return;
     if (!fullSrc) {
-      if (asked.current !== r.version && shown && !busy && !waitingFull.includes(r.id)) {
-        asked.current = r.version;
+      if (asked.current !== `${r.id}:${r.version}` && shown && !busy && !waitingFull.includes(r.id)) {
+        asked.current = `${r.id}:${r.version}`;
         run(() => requestFull(r.id), () => onWaitFull(r.id));
       }
       return;
@@ -205,24 +231,17 @@ function SlotView({
             <h2 className="text-lg font-semibold">
               {r.slot} · {r.label}
             </h2>
-            {r.lead && (
-              <Chip size="sm" variant="soft">
-                First photo
-              </Chip>
-            )}
-            {r.gap && (
-              <Chip size="sm" variant="soft" color="warning">
-                Gap
-              </Chip>
-            )}
+            <SlotChips r={r} />
             {!editable && r.decision !== "pending" && (
               <Chip size="sm" variant="soft" color={DECISION_COLOR[r.decision]}>
                 {r.decision === "approved" ? "Approved" : "Rejected"}
               </Chip>
             )}
           </div>
-          <p className="text-sm">{room}</p>
-          {r.reason && <p className="line-clamp-2 max-w-3xl text-sm text-muted">{r.reason}</p>}
+          <p className="line-clamp-2 max-w-4xl text-sm">
+            {room}
+            {r.reason && <span className="text-muted"> · {r.reason}</span>}
+          </p>
           {r.status === "qa_failed" && (
             <p className="text-sm text-danger">
               QA failed: {(r.qa.reasons ?? []).map((x) => QA_LABEL[x] ?? x).join(", ")}. Swap the room or reject it.
@@ -239,7 +258,8 @@ function SlotView({
 
       <div
         ref={stage}
-        className={`relative min-h-0 flex-1 touch-none overflow-hidden select-none ${
+        tabIndex={-1}
+        className={`relative min-h-0 flex-1 touch-none overflow-hidden outline-none select-none ${
           z.s > 1 ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in"
         }`}
         onPointerDown={(e) => {
@@ -355,20 +375,23 @@ function SlotView({
           </Hint>
         </div>
 
-        <div className={PILL}>
-          {(["etsy", "shopify"] as const).map((f) => (
-            <Hint key={f} label={`Show the ${f === "etsy" ? "Etsy" : "Shopify"} crop`}>
-              <ToggleButton
-                size="sm"
-                variant="ghost"
-                isSelected={frame === f}
-                isDisabled={!r.crops[f]}
-                onChange={(on) => setFrame(on ? f : null)}
-              >
-                {f === "etsy" ? "Etsy" : "Shopify"}
-              </ToggleButton>
-            </Hint>
-          ))}
+        {/* a click hands focus back to the image, so the arrow keys go on stepping through the slots */}
+        <div className={PILL} onPointerUp={() => stage.current?.focus({ preventScroll: true })}>
+          <Segment
+            aria-label="View"
+            size="sm"
+            variant="ghost"
+            selectedKey={frame ?? "whole"}
+            onSelectionChange={(k) => onFrame(k === "whole" ? null : (k as Frame))}
+          >
+            <Segment.Item id="whole">Whole</Segment.Item>
+            <Segment.Item id="etsy" isDisabled={!r.crops.etsy}>
+              Etsy
+            </Segment.Item>
+            <Segment.Item id="shopify" isDisabled={!r.crops.shopify}>
+              Shopify
+            </Segment.Item>
+          </Segment>
         </div>
 
         {editable && (
