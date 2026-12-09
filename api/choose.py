@@ -4,6 +4,7 @@ Each mockup's room descriptor (engine/choose.py) is described once from its plat
 (`descriptor_json["room"]`) and in its record, so preparing it again replays the answer for free.
 """
 
+import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -81,15 +82,20 @@ def choose_for(db: Session, design_image: np.ndarray, kind: str, ai, data_dir: P
     if max(design_image.shape[:2]) > MAX_DESIGN_SIDE:
         raise ValueError(f"the design copy must be at most {MAX_DESIGN_SIDE} px on the long side")
     design = ch.normalise_design(ai.describe(design_image, ch.DESIGN_PROMPT.format(kind=kind), ch.DESIGN_SCHEMA), kind)
+    design["aspect"] = round(design_image.shape[1] / design_image.shape[0], 3)
     mockups = selectable(db, kind)
     rooms = rooms_of(db, mockups, ai, data_dir)
     ratings = ch.parse_ratings(ai.ask(ch.rate_prompt(design, rooms), ch.RATE_SCHEMA), rooms) if rooms else {}
     aspects = {m.id: (m.width or 1) / (m.height or 1) for m in mockups}
+    areas = {}
+    for m in mockups:
+        if (meta := mockup_dir(data_dir, m.id) / "meta.json").is_file():
+            areas[m.id] = ch.area_aspect(json.loads(meta.read_text()))
     return {
         "design": design,
         "folder": FOLDERS[kind].rstrip("/"),
         "rooms": len(rooms),
-        "picks": ch.choose(design, rooms, ratings, aspects),
+        "picks": ch.choose(design, rooms, ratings, aspects, areas),
     }
 
 

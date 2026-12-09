@@ -84,7 +84,9 @@ damask, chinoiserie or art deco.
 - audience: "kids" when it's clearly for children (cartoons, cute animals, toys), "adult" when it doesn't suit a \
 child's room, "any" when it suits both.
 - palette_hex: its three to five main colours as #rrggbb.
-- mood: one to three words, such as calm, bold, moody, playful or fresh."""
+- mood: one to three words, such as calm, bold, moody, playful or fresh.
+- focal: true when it has a main subject that must stay whole, such as a person, an animal or a building; false for \
+abstract, all-over or texture-like art."""
 
 DESIGN_SCHEMA = {
     "type": "object",
@@ -96,6 +98,7 @@ DESIGN_SCHEMA = {
         "audience": {"type": "string", "enum": ["adult", "kids", "any"]},
         "palette_hex": _STRS,
         "mood": _STRS,
+        "focal": {"type": "boolean"},
     },
 }
 DESIGN_SCHEMA["required"] = list(DESIGN_SCHEMA["properties"])
@@ -152,6 +155,9 @@ SLOTS = (
 )
 SCARCE = ("person", "pet", "candid")  # kept back from earlier slots when a room is the only one that has it
 SUITS = 0.6  # a person, pet or candid room fills its slot only when the model rates it this well (owner, 9 Dec 2026)
+# a mural with a main subject skips walls that would show less than this share of the artwork: on narrow walls the
+# subject was cut (owner's round-1 notes, 9 Dec 2026: "head cut off" on walls showing 33% and 44%; all kept ≥ 68%)
+FOCAL_MIN_SHARE = 0.6
 MAX_PER_ROOM_TYPE = 3
 WEIGHTS = {"ai": 0.7, "palette": 0.2, "light": 0.1}
 SAME_TYPE_PENALTY = 0.15  # per earlier pick of the same room type
@@ -213,6 +219,7 @@ def normalise_design(raw: dict, kind: str) -> dict:
         "audience": audience if audience in ("adult", "kids", "any") else "any",
         "palette_hex": _hex(raw.get("palette_hex")),
         "mood": _words(raw.get("mood"), 3),
+        "focal": kind == "mural" and bool(raw.get("focal")),
     }
 
 
@@ -287,13 +294,37 @@ def _fits(need: str, c: dict, picks: list[dict]) -> bool:
     return c["themed"]  # themed
 
 
-def choose(design: dict, rooms: dict[int, dict], ratings: dict[int, dict], aspects: dict[int, float]) -> list[dict]:
+def area_aspect(meta: dict) -> float:
+    """Width / height of a template's wallpaper area, on the unfolded wall (engine/template.py, meta.json)."""
+    boxes = [(meta["area_in"], meta.get("origin_in", (0, 0)))]
+    boxes += [(p["area_in"], p.get("origin_in", (0, 0))) for p in meta.get("extra_planes", [])]
+    x0, x1 = min(a[0] + o[0] for a, o in boxes), max(a[2] + o[0] for a, o in boxes)
+    y0, y1 = min(a[1] + o[1] for a, o in boxes), max(a[3] + o[1] for a, o in boxes)
+    return (x1 - x0) / max(y1 - y0, 1e-6)
+
+
+def mural_share(design: dict, area: float) -> float:
+    """The share of a mural's artwork a wall shows: it covers the wall and is cropped on the longer axis."""
+    d = design.get("aspect") or area
+    return min(area / d, d / area)
+
+
+def choose(
+    design: dict,
+    rooms: dict[int, dict],
+    ratings: dict[int, dict],
+    aspects: dict[int, float],
+    areas: dict[int, float] | None = None,
+) -> list[dict]:
     """Fill the 10 slots in listing order (HANDOVER §6.3, §6.4) from the rooms of the design's own folder.
 
-    rooms: {mockup_id: room descriptor}, only selectable mockups; ratings: parse_ratings(); aspects: width / height.
+    rooms: {mockup_id: room descriptor}, only selectable mockups; ratings: parse_ratings(); aspects: photo width /
+    height; areas: wallpaper area width / height (area_aspect).
     A slot no room fits takes the next best, marked `gap`; one detail slot may be a close-up crop of a wide pick.
     A person, pet or candid room fits its slot only when the model rates it at least SUITS for this design.
+    A mural with a main subject (`focal`) skips walls showing less than FOCAL_MIN_SHARE of it, and gets no crop.
     """
+    areas = areas or {}
     cands = [
         {
             **ratings[i],
@@ -304,7 +335,8 @@ def choose(design: dict, rooms: dict[int, dict], ratings: dict[int, dict], aspec
             "aspect": aspects.get(i, 1.0),
         }
         for i, r in rooms.items()
-        if design["audience"] != "adult" or r["room_type"] not in KIDS_ROOMS
+        if (design["audience"] != "adult" or r["room_type"] not in KIDS_ROOMS)
+        and not (design.get("focal") and i in areas and mural_share(design, areas[i]) < FOCAL_MIN_SHARE)
     ]
     picks: list[dict] = []
     used: set[int] = set()
@@ -322,7 +354,7 @@ def choose(design: dict, rooms: dict[int, dict], ratings: dict[int, dict], aspec
                     reserved.add(only[0])
         fits = [c for c in fits if c["id"] not in reserved] or (fits if need in SCARCE else [])
         pick = {"slot": slot, "need": need, "label": label, "mockup_id": None, "room_type": None, "crop": None}
-        if not fits and need == "detail" and not any(p["crop"] for p in picks):
+        if not fits and need == "detail" and not design.get("focal") and not any(p["crop"] for p in picks):
             wide = next((p for p in picks if p["need"].startswith("wide") and not p["gap"] and p["mockup_id"]), None)
             if wide:  # "a detail crop of a wide shot can fill one" (§6.3)
                 picks.append(

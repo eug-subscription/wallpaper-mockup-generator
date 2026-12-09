@@ -144,6 +144,23 @@ def test_colours_count_in_the_score():
     assert picks[0]["mockup_id"] == 2  # same rating; 2's colours match the design's grey
 
 
+def test_focal_mural_skips_walls_that_would_cut_it():
+    rooms = {1: room(shot_type="wide"), 2: room(shot_type="wide", room_type="bedroom"), 3: room(room_type="hall")}
+    scores, areas = rated({1: 0.9, 2: 0.8, 3: 0.95}), {1: 1.7, 2: 1.5, 3: 0.6}  # 3 shows a third of a 1.8:1 mural
+    focal = DESIGN | {"aspect": 1.8, "focal": True}
+    picks = ch.choose(focal, rooms, scores, {}, areas)
+    assert 3 not in [p["mockup_id"] for p in picks]
+    assert not any(p["crop"] for p in picks)  # a close-up would cut the subject too
+    abstract = ch.choose(DESIGN | {"aspect": 1.8}, rooms, scores, {}, areas)
+    assert 3 in [p["mockup_id"] for p in abstract] and any(p["crop"] for p in abstract)
+
+
+def test_area_aspect_spans_unfolded_walls():
+    meta = {"area_in": [0, 0, 100, 96], "extra_planes": [{"area_in": [0, 0, 92, 96], "origin_in": [100, 0]}]}
+    assert ch.area_aspect(meta) == pytest.approx(2.0)
+    assert ch.mural_share({"aspect": 1.8}, 0.6) == pytest.approx(1 / 3)
+
+
 def test_room_type_capped_and_varied():
     rooms = {i: room(room_type="bedroom", shot_type="wide") for i in range(1, 8)} | {9: room(room_type="hall")}
     picks = ch.choose(DESIGN, rooms, rated(dict.fromkeys(rooms, 0.9) | {9: 0.1}), {})
