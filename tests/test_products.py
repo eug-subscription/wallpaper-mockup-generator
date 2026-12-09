@@ -195,6 +195,19 @@ def test_design_preview(app_env):
     assert client.get("/products/999/design").status_code == 404
 
 
+def test_resolution_warning():
+    # worded in the file's pixels against the size needed: 40 px per inch, 90 for close-ups; a mural is 96 in high
+    w = products.resolution("mural", 3750, 2500, 28)["warning"]
+    assert w == "Renders will look soft: the design is 2500 px high, and a mural needs at least 3840 px."
+    w = products.resolution("pattern", 900, 900, 28)["warning"]
+    assert w == "Renders will look soft: the design is 900 px wide, and this repeat needs at least 1120 px."
+    w = products.resolution("mural", 7500, 5000, 28)["warning"]
+    assert w == (
+        "Close-ups will look a little soft (room shots are fine): the design is 5000 px high; 8640 px keeps them sharp."
+    )
+    assert products.resolution("pattern", 2520, 2520, 28)["warning"] is None
+
+
 def test_rejects_a_bad_upload(app_env):
     client, *_ = app_env
     q = {"kind": "mural", "sku": "EM1", "name": "Waves", "filename": "waves.png"}

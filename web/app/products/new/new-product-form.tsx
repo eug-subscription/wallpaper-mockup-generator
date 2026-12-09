@@ -4,7 +4,7 @@ import { DropZone, Segment } from "@heroui-pro/react";
 import { Alert, Button, Card, Description, Input, Label, NumberField, TextField, Tooltip } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { type ComponentProps, startTransition, useState } from "react";
-import { MURAL_HEIGHT_IN, inCm, resolutionWarning } from "@/lib/units";
+import { inCm, resolutionWarning } from "@/lib/units";
 
 type Kind = "pattern" | "mural";
 type DropEvent = Parameters<NonNullable<ComponentProps<typeof DropZone.Area>["onDrop"]>>[0];
@@ -62,8 +62,7 @@ function Form({ onUploaded }: { onUploaded: () => void }) {
     setSize(null);
   };
 
-  const ppi = size ? (kind === "pattern" ? size[0] / repeat : size[1] / MURAL_HEIGHT_IN) : null;
-  const warning = ppi === null ? null : resolutionWarning(ppi);
+  const warning = size ? resolutionWarning(kind, size, repeat) : null;
   const ready = file && sku.trim() && name.trim() && (kind === "mural" || repeat >= 2);
 
   const submit = async () => {

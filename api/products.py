@@ -13,6 +13,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from math import ceil
 from pathlib import Path
 from typing import Any
 
@@ -80,13 +81,19 @@ def setting(db: Session, key: str):
 
 def resolution(kind: str, width: int, height: int, repeat_in: float) -> dict:
     """Design pixels per inch at its size on the wall, with a warning when renders would look soft."""
-    ppi = width / repeat_in if kind == "pattern" else height / MURAL_HEIGHT_IN
+    # worded in the file's own pixels, against the size needed (owner, 9 Dec 2026); as web/lib/units.ts
+    px, side, inches = (width, "wide", repeat_in) if kind == "pattern" else (height, "high", MURAL_HEIGHT_IN)
+    ppi = px / inches
     warning = None
     if ppi < MIN_PPI:
-        warning = f"Low resolution: {ppi:.0f} px per inch. Renders will look soft; {MIN_PPI}+ is needed."
+        needs = "this repeat needs" if kind == "pattern" else "a mural needs"
+        warning = (
+            f"Renders will look soft: the design is {px} px {side}, and {needs} at least {ceil(MIN_PPI * inches)} px."
+        )
     elif ppi < CLOSE_UP_PPI:
         warning = (
-            f"{ppi:.0f} px per inch: room shots will be sharp, close-ups a little soft ({CLOSE_UP_PPI}+ is ideal)."
+            f"Close-ups will look a little soft (room shots are fine): the design is {px} px {side}; "
+            f"{ceil(CLOSE_UP_PPI * inches)} px keeps them sharp."
         )
     return {"ppi": round(ppi, 1), "warning": warning}
 
