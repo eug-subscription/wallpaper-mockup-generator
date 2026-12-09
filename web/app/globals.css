@@ -1,3 +1,15 @@
 @import "tailwindcss";
 @import "@heroui/styles";
 @import "@heroui-pro/react/css";
+@import "@heroui-pro/react/themes/glass";
+
+/* The glass theme blurs whatever is behind its surfaces: the page colour and the theme's soft gradient at the top. */
+@layer base {
+  body {
+    min-height: 100dvh;
+    background:
+      var(--background-gradient) top / 100% 40rem no-repeat,
+      var(--background);
+    color: var(--foreground);
+  }
+}

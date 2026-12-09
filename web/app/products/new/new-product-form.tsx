@@ -1,10 +1,13 @@
 "use client";
-import { Button, Card, Description, Input, Label, NumberField, Radio, RadioGroup, TextField } from "@heroui/react";
+import { Picture } from "@gravity-ui/icons";
+import { DropZone, Segment } from "@heroui-pro/react";
+import { Alert, Button, Card, Description, Input, Label, NumberField, TextField, Tooltip } from "@heroui/react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 import { MURAL_HEIGHT_IN, inCm, resolutionWarning } from "@/lib/units";
 
 type Kind = "pattern" | "mural";
+type DropEvent = Parameters<NonNullable<ComponentProps<typeof DropZone.Area>["onDrop"]>>[0];
 
 function nameFrom(file: string): string {
   return file
@@ -22,7 +25,6 @@ export function NewProductForm() {
   const [repeat, setRepeat] = useState(28);
   const [sku, setSku] = useState("");
   const [name, setName] = useState("");
-  const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,6 +40,18 @@ export function NewProductForm() {
     setSize(null);
     setError(null);
     if (!name) setName(nameFrom(f.name));
+  };
+
+  const drop = async (e: DropEvent) => {
+    const item = e.items.find((i) => i.kind === "file");
+    if (item?.kind === "file") choose(await item.getFile());
+  };
+
+  const clear = () => {
+    if (preview) URL.revokeObjectURL(preview);
+    setFile(null);
+    setPreview(null);
+    setSize(null);
   };
 
   const ppi = size ? (kind === "pattern" ? size[0] / repeat : size[1] / MURAL_HEIGHT_IN) : null;
@@ -66,60 +80,64 @@ export function NewProductForm() {
   };
 
   return (
-    <Card>
-      <Card.Content className="flex flex-col gap-6">
-        <label
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            choose(e.dataTransfer.files[0]);
-          }}
-          className={`flex cursor-pointer flex-col items-center gap-3 rounded-2xl border-2 border-dashed px-6 py-8 text-center ${
-            dragging ? "border-accent bg-accent-soft" : "border-separator bg-surface-secondary"
-          }`}
-        >
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            className="sr-only"
-            onChange={(e) => choose(e.target.files?.[0])}
-          />
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]">
+      <DropZone className="min-w-0">
+        <DropZone.Area onDrop={drop} className="min-h-80 flex-1">
           {preview ? (
             // eslint-disable-next-line @next/next/no-img-element -- a local object URL
-            <img src={preview} alt="" className="max-h-56 max-w-full rounded-lg object-contain" />
+            <img src={preview} alt="Design preview" className="max-h-[28rem] max-w-full rounded-lg object-contain" />
           ) : (
-            <p className="font-medium">Drop the design here, or click to choose</p>
+            <>
+              <DropZone.Icon>
+                <Picture />
+              </DropZone.Icon>
+              <DropZone.Label>Drop the design here</DropZone.Label>
+              <DropZone.Description>
+                JPG, PNG or WebP at full resolution, up to 200 MB. It&apos;s kept exactly as uploaded.
+              </DropZone.Description>
+            </>
           )}
-          <p className="text-sm text-muted">
-            {file
-              ? `${file.name} · ${size ? `${size[0]} × ${size[1]} px` : "reading…"} · ${(file.size / 2 ** 20).toFixed(1)} MB`
-              : "JPG, PNG or WebP, at full resolution (up to 200 MB). It's kept exactly as uploaded."}
-          </p>
-        </label>
+          <DropZone.Trigger>{file ? "Choose another" : "Choose file"}</DropZone.Trigger>
+        </DropZone.Area>
+        <DropZone.Input accept="image/jpeg,image/png,image/webp" onSelect={(files) => choose(files[0])} />
+        {file && (
+          <DropZone.FileList>
+            <DropZone.FileItem>
+              <DropZone.FileInfo>
+                <DropZone.FileName>{file.name}</DropZone.FileName>
+                <DropZone.FileMeta className="tabular-nums">
+                  {size ? `${size[0]} × ${size[1]} px` : "Reading…"} · {(file.size / 2 ** 20).toFixed(1)} MB
+                </DropZone.FileMeta>
+              </DropZone.FileInfo>
+              <Tooltip>
+                <DropZone.FileRemoveTrigger aria-label={`Remove ${file.name}`} onPress={clear} />
+                <Tooltip.Content>Remove</Tooltip.Content>
+              </Tooltip>
+            </DropZone.FileItem>
+          </DropZone.FileList>
+        )}
+      </DropZone>
 
-        <RadioGroup value={kind} onChange={(v) => setKind(v as Kind)} orientation="horizontal">
-          <Label>Kind</Label>
-          {(["pattern", "mural"] as const).map((k) => (
-            <Radio key={k} value={k}>
-              <Radio.Content>
-                <Radio.Control>
-                  <Radio.Indicator />
-                </Radio.Control>
-                {k === "pattern" ? "Pattern" : "Mural"}
-              </Radio.Content>
-            </Radio>
-          ))}
-        </RadioGroup>
+      <Card className="lg:self-start">
+        <Card.Content className="flex flex-col gap-6">
+          <div className="flex flex-col gap-2">
+            <span id="kind-label" className="text-sm font-medium">
+              Kind
+            </span>
+            <Segment
+              aria-labelledby="kind-label"
+              className="self-start"
+              selectedKey={kind}
+              onSelectionChange={(k) => setKind(k as Kind)}
+            >
+              <Segment.Item id="pattern">Pattern</Segment.Item>
+              <Segment.Item id="mural">Mural</Segment.Item>
+            </Segment>
+          </div>
 
-        {kind === "pattern" ? (
-          <div className="flex flex-col gap-1">
+          {kind === "pattern" ? (
             <NumberField
-              className="w-48"
+              variant="secondary"
               minValue={2}
               maxValue={200}
               step={0.5}
@@ -127,42 +145,58 @@ export function NewProductForm() {
               onChange={(v) => setRepeat(v ?? 28)}
             >
               <Label>Repeat width (in)</Label>
-              <NumberField.Group>
+              <NumberField.Group className="max-w-40">
+                <NumberField.DecrementButton />
                 <NumberField.Input />
+                <NumberField.IncrementButton />
               </NumberField.Group>
+              <Description>
+                One file is one repeat: {inCm(repeat)} wide
+                {size ? `, ${inCm((repeat * size[1]) / size[0])} high` : ""}. The default panel is 28 in.
+              </Description>
             </NumberField>
+          ) : (
             <p className="text-sm text-muted">
-              One file is one repeat: {inCm(repeat)} wide
-              {size ? `, ${inCm((repeat * size[1]) / size[0])} high` : ""}. The default panel is 28 in.
+              A mural covers each wall: it takes the wall&apos;s height (or its width, if the artwork is narrower) and is
+              cropped to fit, never stretched.
             </p>
-          </div>
-        ) : (
-          <p className="text-sm text-muted">
-            A mural covers each wall: it takes the wall&apos;s height (or its width, if the artwork is narrower) and is
-            cropped to fit, never stretched.
-          </p>
-        )}
+          )}
 
-        <div className="grid gap-4 sm:grid-cols-[12rem_1fr]">
-          <TextField value={sku} onChange={setSku} isRequired>
+          <TextField variant="secondary" value={sku} onChange={setSku} isRequired>
             <Label>SKU</Label>
             <Input placeholder="EM325" />
           </TextField>
-          <TextField value={name} onChange={setName} isRequired>
+          <TextField variant="secondary" value={name} onChange={setName} isRequired>
             <Label>Design name</Label>
             <Input placeholder="Tropical leaves mural" />
-            <Description>The Drive folder will be “{sku.trim() || "SKU"} – {name.trim() || "Design name"}”.</Description>
+            <Description>
+              The Drive folder will be “{sku.trim() || "SKU"} – {name.trim() || "Design name"}”.
+            </Description>
           </TextField>
-        </div>
 
-        {warning && <p className="text-sm text-warning">{warning}</p>}
-        {error && <p className="text-sm text-danger">{error}</p>}
-        <div>
-          <Button isDisabled={!ready} isPending={sending} onPress={submit}>
+          {warning && (
+            <Alert status="warning">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Description>{warning}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          )}
+          {error && (
+            <Alert status="danger">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Description>{error}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          )}
+        </Card.Content>
+        <Card.Footer>
+          <Button fullWidth isDisabled={!ready} isPending={sending} onPress={submit}>
             {sending ? "Uploading…" : "Pick rooms and render"}
           </Button>
-        </div>
-      </Card.Content>
-    </Card>
+        </Card.Footer>
+      </Card>
+    </div>
   );
 }

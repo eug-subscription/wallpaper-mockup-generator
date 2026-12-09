@@ -10,12 +10,15 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@gravity-ui/icons": "2.24.1",
     "@heroui-pro/react": "1.0.1",
     "@heroui/react": "3.2.8",
     "@heroui/styles": "3.2.8",
+    "motion": "15.0.2",
     "next": "16.5.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "react-resizable-panels": "4.27.2"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

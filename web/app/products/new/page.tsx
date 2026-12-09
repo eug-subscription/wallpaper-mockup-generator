@@ -3,7 +3,7 @@ import { NewProductForm } from "./new-product-form";
 
 export default function NewProductPage() {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-6 pt-10 pb-16">
+    <main className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-6 pt-10 pb-16">
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">New product</h1>
         <p className="text-sm text-muted">
