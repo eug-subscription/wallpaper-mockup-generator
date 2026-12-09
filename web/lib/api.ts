@@ -12,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-// Until Google sign-in (Phase 4), the first ADMIN_EMAILS address is recorded on approvals and fixes.
+// Until Google sign-in (later), the first ADMIN_EMAILS address is recorded on approvals, fixes and the audit log.
 function actingUser(): string {
   return (process.env.ADMIN_EMAILS ?? "").split(",")[0]?.trim() ?? "";
 }

@@ -22,10 +22,15 @@ services:
     environment:
       API_URL: http://api:8000
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
-      # HTTP basic auth for the whole site until Google sign-in (Phase 4); empty means open (local only)
+      # HTTP basic auth for the whole site until Google sign-in (moved out of Phase 4); empty means open (local only)
       WEB_PASSWORD: ${WEB_PASSWORD:-}
-      # the first address is recorded as the acting admin on approvals and fixes until sign-in
+      # the first address is recorded as the acting user on approvals, fixes and the audit log until sign-in
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      # Connect Drive (HANDOVER §9): the app's address for Google's redirect, the OAuth client, and Google Picker
+      AUTH_URL: ${AUTH_URL:-}
+      AUTH_GOOGLE_ID: ${AUTH_GOOGLE_ID:-}
+      GOOGLE_PICKER_API_KEY: ${GOOGLE_PICKER_API_KEY:-}
+      GOOGLE_CLOUD_PROJECT_NUMBER: ${GOOGLE_CLOUD_PROJECT_NUMBER:-}
     ports:
       - "${BIND_IP:-127.0.0.1}:3000:3000"
     depends_on:

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 
-// Phase 2: the library is the app. New product, review and history arrive in Phase 4.
+// Phase 4: the app starts at New product; the library is under Library.
 export default function Home() {
-  redirect("/library");
+  redirect("/products/new");
 }

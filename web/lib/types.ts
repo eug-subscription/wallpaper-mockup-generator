@@ -61,3 +61,84 @@ export type ActionResult = { ok: true } | { ok: false; error: string };
 export function fileUrl(m: { id: number; prepared_at: string | null }, name: string): string {
   return `/files/${m.id}/${name}?v=${encodeURIComponent(m.prepared_at ?? "0")}`;
 }
+
+// Products (Phase 4, api/products.py)
+
+export type ProductStatus = "selecting" | "rendering" | "review" | "saving" | "saved" | "failed";
+export type RenderStatus = "queued" | "rendering" | "done" | "failed" | "qa_failed" | "empty";
+export type Decision = "pending" | "approved" | "rejected";
+export type EtsyShape = "landscape" | "portrait" | "square";
+export type Box = [number, number, number, number]; // x, y, w, h as shares of the photo
+
+export type ProductSummary = {
+  id: number;
+  sku: string;
+  name: string;
+  kind: "mural" | "pattern";
+  status: ProductStatus;
+  error: string | null;
+  created_by: string;
+  created_at: string | null;
+  saved_at: string | null;
+  approved: number;
+  rejected: number;
+  slots: number;
+  busy: number;
+  drive_folder: string | null;
+  drive_url: string | null;
+};
+
+export type SwapChoice = { mockup_id: number; room_type: string | null; summary: string };
+
+export type RenderView = {
+  id: number;
+  slot: number;
+  need: string;
+  label: string;
+  mockup_id: number | null;
+  room_type: string | null;
+  crop: string | null;
+  gap: boolean;
+  reason: string;
+  status: RenderStatus;
+  version: number;
+  error: string | null;
+  decision: Decision;
+  qa: { ok?: boolean; reasons?: string[]; fidelity?: number; coverage?: number };
+  preview: string | null;
+  full: string | null;
+  frame: Box;
+  plate_size: [number, number] | null;
+  repeat_in: number | null;
+  offset: [number, number] | null;
+  mural_in: [number, number] | null;
+  etsy_shape: EtsyShape | null;
+  lead: boolean;
+  crops: { etsy?: Box; shopify?: Box };
+  alternatives: SwapChoice[];
+  exports: Record<string, { name: string; width: number; height: number; bytes: number; drive_file_id: string | null }>;
+};
+
+export type ProductDetail = ProductSummary & {
+  repeat_in: number | null;
+  design: { subject?: string; style?: string[]; theme_tags?: string[]; folder?: string; rooms?: number };
+  design_size: [number, number];
+  resolution: { ppi: number; warning: string | null };
+  gaps: { slot: number; label: string; empty: boolean }[];
+  renders: RenderView[];
+};
+
+export type DriveStatus = {
+  configured: boolean;
+  connected: boolean;
+  scopes: string;
+  email?: string;
+  folder_id?: string | null;
+  folder_name?: string | null;
+  connected_by?: string;
+  connected_at?: string | null;
+};
+
+export function previewUrl(productId: number, name: string): string {
+  return `/product-files/${productId}/${name}`;
+}

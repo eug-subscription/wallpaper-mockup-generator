@@ -1,4 +1,4 @@
-// HTTP basic auth for the whole app until Google sign-in arrives in Phase 4. WEB_PASSWORD empty = open (local only).
+// HTTP basic auth for the whole app until Google sign-in (moved out of Phase 4 by the owner, 9 Dec 2026). WEB_PASSWORD empty = open (local only).
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
