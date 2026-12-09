@@ -1,6 +1,6 @@
 # Phase 4 report: the app and review flow
 
-**9 Dec 2026. Result: built and tested locally; not done yet.** A product goes from upload to picks, renders, review and Save. Every review action works in the browser. Save is tested against a stand-in for Drive. **One step is left:** a real Save to your Drive, which needs your Google setup (below). Google sign-in is out of this phase, as you asked; the app stays behind its password. **Nothing is pushed or live yet.**
+**9 Dec 2026. Result: built and tested locally; not done yet.** A product goes from upload to picks, renders, review and Save. Every review action works in the browser. Save is tested against a stand-in for Drive. **One step is left:** a real Save to your Drive, which needs your Google setup (below). Google sign-in is out of this phase, as you asked; the app stays behind its password. **Live since 9 Dec 2026** (446a73b, with your OK): the database change ran and the library is unchanged (22 approved).
 
 ## Numbers
 
@@ -11,7 +11,8 @@
 | Export render (3000 × 2250 from the 4K plate) | About 1 s each, so 10 images (20 files) in about 20 s before upload |
 | Export file size, mural, 20 files at quality 88 | Median 1.0 MB, largest 1.8 MB: half over Etsy's 1 MB guideline. Etsy files now step down to quality 80 at most to fit 1 MB; Shopify stays at 88 |
 | Resolution warning, calibrated on the 22 approved rooms | Below 40 px per inch, renders look soft (the nearest wall needs up to 38.5 at export size); below 90, close-ups are a little soft |
-| AI spend | **$0.** The test products replayed the Phase 3 answers from the cache; a check stops before any paid call |
+| AI spend | **2 calls, under 1 cent** of the $0.10 you approved. The first two test products replayed the Phase 3 answers from the cache, for free |
+| A real product, locally, through the browser (EM323 kids' dogs pattern) | Upload 0.3 s; picks 26 s (2 AI calls); in review after 32 s. The same 6 rooms as your round 2, with the same lead room (#71); slots 2 and 5 swapped places (the AI's fresh description differs slightly). All 6 pass QA |
 | Tests, lint | 129 tests pass (13 new); ruff, ESLint and the TypeScript check are clean |
 
 ## How to see it
@@ -44,17 +45,15 @@
 
 ## What I need from you
 1. **Google setup** (HANDOVER §11, step 12, now for Drive only). About 10 minutes in the Google Cloud console: the OAuth client with the two redirect URIs, the Picker API key, and the project number. Then put the values on Elestio, with `AUTH_URL` and `APP_ENCRYPTION_KEY`, and the four Google values in your local `.env`.
-2. **OK to push to `main`.** That deploys: 5 commits, a database migration that only adds tables, and the new screens. The live library isn't changed.
-3. **OK to SSH to the server** to check the upload limit of Elestio's proxy in front of the app. Design files can be up to 200 MB, and the proxy may refuse large uploads. I'll only read its configuration, and ask before changing anything.
-4. **OK to spend up to $0.10 on AI calls** for Phase 4: each new product costs 2 calls, well under 1 cent. That covers the real Save test and your first real products.
-5. **Then:** Connect Drive in Settings (as Funky Design), pick "Auto-Generated Designs + Mockups", and run a real product through to Save.
+2. ~~OK to push~~, ~~OK to check the server's upload limit~~, ~~OK to spend up to $0.10~~: all given 9 Dec 2026. Pushed and live; Elestio's proxy allows uploads up to 5 GB (`client_max_body_size 5120M`), so large designs are fine; nothing changed on the server.
+3. **Then:** Connect Drive in Settings (as Funky Design), pick "Auto-Generated Designs + Mockups", and run a real product through to Save.
 
 ## Risks
 - **Saving to your Drive isn't proven yet.** Google's `drive.file` access should let the app add files to the folder you pick in Picker, and the app checks this when you pick. The fallback is a folder the app creates itself (HANDOVER §9).
-- **Upload size on the server:** if Elestio's proxy caps uploads, large mural files fail (item 3).
+- **Elestio's proxy refuses Next.js server-action form posts** (a security rule it adds). The app's actions don't use them, and the upload is a plain form post, but future form-based actions must avoid them.
 - **No sign-in:** anyone with the password can do everything, and the audit log records your admin email for every action.
 - **Patterns can't swap yet:** "For patterns" has only 6 approved rooms, all used in every set. Phase 5's library fixes this.
 - **The test designs are low resolution** (EM321: 17 px per inch, so the warning shows). Real print files should be well above 40.
 
 ## Next
-After items 1–5: one real product from upload to Save on the server, checked in Drive. Then you run real products and send feedback, and I write the final Phase 4 report.
+After items 1 and 3: one real product from upload to Save on the server, checked in Drive. Then you run real products and send feedback, and I write the final Phase 4 report.
