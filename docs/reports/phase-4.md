@@ -44,7 +44,7 @@
 - Etsy JPEGs step down from quality 88 to at most 80 to stay under 1 MB.
 
 ## What I need from you
-1. **Google setup** (HANDOVER §11, step 12, now for Drive only). About 10 minutes in the Google Cloud console: the OAuth client with the two redirect URIs, the Picker API key, and the project number. Then put the values on Elestio, with `AUTH_URL` and `APP_ENCRYPTION_KEY`, and the four Google values in your local `.env`.
+1. **Google setup** (HANDOVER §11, step 12, now for Drive only). ~~The OAuth client, the Picker API key and the project number~~: done 9 Dec 2026, locally and on Elestio, the same values in both (checked by hash, not printed). Google accepts the client with both callback addresses. **Still missing on Elestio: `AUTH_URL=https://mockup-generator-u48865.vm.elestio.app`.** The check found a bug, now fixed: Connect Drive was answered once at build time, when the Google values were empty, so it always said "not configured"; it now reads them on each request.
 2. ~~OK to push~~, ~~OK to check the server's upload limit~~, ~~OK to spend up to $0.10~~: all given 9 Dec 2026. Pushed and live; Elestio's proxy allows uploads up to 5 GB (`client_max_body_size 5120M`), so large designs are fine; nothing changed on the server.
 3. **Then:** Connect Drive in Settings (as Funky Design), pick "Auto-Generated Designs + Mockups", and run a real product through to Save.
 

@@ -2,11 +2,12 @@
 // access so the API gets a refresh token. A random state in a short-lived cookie guards the callback.
 import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { api } from "@/lib/api";
 import type { DriveStatus } from "@/lib/types";
 
 export async function GET() {
+  await connection(); // read the env at request time: a build has no Google values, and would fix the redirect
   const base = process.env.AUTH_URL ?? "";
   const clientId = process.env.AUTH_GOOGLE_ID ?? "";
   if (!base || !clientId) {
