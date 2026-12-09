@@ -1,7 +1,8 @@
 """Choosing the 10 for a design (HANDOVER §6) from the library's selectable mockups in the design's own folder.
 
 Each mockup's room descriptor (engine/choose.py) is described once from its plate and kept in its descriptor
-(`descriptor_json["room"]`) and in its record, so preparing it again replays the answer for free.
+(`descriptor_json["room"]`) and in its record, so preparing it again replays the answer for free. A room with people
+or pets also gets their boxes from SAM 3 (`descriptor_json["subjects"]`), so the default crops keep them whole.
 """
 
 import json
@@ -19,7 +20,8 @@ from api.storage import cache_dir, mockup_dir
 from engine import choose as ch
 from engine.ai import AIError, make_provider
 from engine.imaging import decode
-from engine.prep.record import Record, RecordedAI
+from engine.prep.record import Record, RecordedAI, RecordedSegmenter
+from engine.prep.segment import SegmentError
 
 log = logging.getLogger(__name__)
 
@@ -49,13 +51,25 @@ def describe_room(ai, directory: Path) -> dict | None:
     return ch.normalise_room(recorded.describe(decode(plate.read_bytes()), ch.ROOM_PROMPT, ch.ROOM_SCHEMA))
 
 
+def find_subjects(sam, directory: Path, room: dict) -> list[dict]:
+    """Boxes of the room's people and pets (engine/choose.py subject_boxes), from SAM 3 on the plate, replayed from
+    the mockup's record when asked before. No call when the room has neither."""
+    prompts = ch.subject_prompts(room)
+    plate = directory / "preview_plate.jpg"
+    if not prompts or not plate.is_file():
+        return []
+    masks = RecordedSegmenter(sam, Record(directory / "record")).segment_many(decode(plate.read_bytes()), prompts)
+    return ch.subject_boxes(masks)
+
+
 def selectable(db: Session, kind: str) -> list[Mockup]:
     rows = db.scalars(select(Mockup).where(Mockup.name.startswith(FOLDERS[kind])).order_by(Mockup.id))
     return [m for m in rows if m.selectable]
 
 
-def rooms_of(db: Session, mockups: list[Mockup], ai, data_dir: Path) -> dict[int, dict]:
-    """Room descriptors for these mockups; the missing ones are described now (a few at a time) and kept."""
+def rooms_of(db: Session, mockups: list[Mockup], ai, data_dir: Path, sam=None) -> dict[int, dict]:
+    """Room descriptors for these mockups; the missing ones are described now (a few at a time) and kept. With
+    `sam`, the people and pets of rooms that have them but no boxes yet are found too (a call per kind, $0.005)."""
     missing = [m for m in mockups if "room" not in (m.descriptor_json or {})]
     if missing and ai is not None:
 
@@ -71,10 +85,20 @@ def rooms_of(db: Session, mockups: list[Mockup], ai, data_dir: Path) -> dict[int
                 if room is not None:
                     m.descriptor_json = {**(m.descriptor_json or {}), "room": room}
         db.commit()
+    unboxed = [m for m in mockups if "room" in (m.descriptor_json or {}) and "subjects" not in m.descriptor_json]
+    if unboxed and sam is not None:
+        for m in unboxed:
+            try:
+                subjects = find_subjects(sam, mockup_dir(data_dir, m.id), m.descriptor_json["room"])
+            except SegmentError:  # without boxes the crops are as before; tried again next time
+                log.exception("finding people and pets failed for mockup %s", m.id)
+                continue
+            m.descriptor_json = {**m.descriptor_json, "subjects": subjects}
+        db.commit()
     return {m.id: m.descriptor_json["room"] for m in mockups if "room" in (m.descriptor_json or {})}
 
 
-def choose_for(db: Session, design_image: np.ndarray, kind: str, ai, data_dir: Path) -> dict:
+def choose_for(db: Session, design_image: np.ndarray, kind: str, ai, data_dir: Path, sam=None) -> dict:
     """The design's descriptor and its 10 picks in listing order. `design_image` is the design downscaled to at most
     MAX_DESIGN_SIDE on the long side: the full design never reaches this code."""
     if kind not in FOLDERS:
@@ -84,7 +108,7 @@ def choose_for(db: Session, design_image: np.ndarray, kind: str, ai, data_dir: P
     design = ch.normalise_design(ai.describe(design_image, ch.DESIGN_PROMPT.format(kind=kind), ch.DESIGN_SCHEMA), kind)
     design["aspect"] = round(design_image.shape[1] / design_image.shape[0], 3)
     mockups = selectable(db, kind)
-    rooms = rooms_of(db, mockups, ai, data_dir)
+    rooms = rooms_of(db, mockups, ai, data_dir, sam)
     ratings = ch.parse_ratings(ai.ask(ch.rate_prompt(design, rooms), ch.RATE_SCHEMA), rooms) if rooms else {}
     aspects = {m.id: (m.width or 1) / (m.height or 1) for m in mockups}
     areas = {}

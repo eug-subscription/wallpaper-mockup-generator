@@ -17,7 +17,7 @@
 | **Save to Drive, live** | **1 min 32 s** for 10 images: about 45 s to render the 20 export files, about 47 s to upload them (about 2 s a file). 3 folders and 20 files created, every Drive call answered 200 |
 | Etsy file size on the live product | 6 of 10 over 1 MB (largest 1.22 MB) even at quality 80, the lowest the app goes; Shopify files up to 1.17 MB |
 | Gaps on the live product | 5 of 10 slots (close-up, person, three themed rooms): the library has no room that suits this design well enough for them |
-| Tests, lint | 129 tests pass (13 new); ruff, ESLint and the TypeScript check are clean |
+| Tests, lint | 132 tests pass (16 new); ruff, ESLint and the TypeScript check are clean |
 
 ## How to see it
 - `make dev`, then http://localhost:3000. It opens on **New product**; the top bar has Products, Library and Settings.
@@ -52,9 +52,10 @@
 1. ~~**Google setup**~~ (HANDOVER §11, step 12): done 9 Dec 2026, locally and on Elestio, the same values in both (checked by hash, not printed). On the way: the app had to be published (Branding needs the shop's home page and privacy policy first), and Google's consent screen shows Drive as a checkbox to tick. The check also found a bug, now fixed: Connect Drive was answered once at build time, when the Google values were empty, so it always said "not configured"; it now reads them on each request.
 2. ~~OK to push~~, ~~OK to check the server's upload limit~~, ~~OK to spend up to $0.10~~: all given 9 Dec 2026. Pushed and live; Elestio's proxy allows uploads up to 5 GB (`client_max_body_size 5120M`), so large designs are fine; nothing changed on the server.
 3. ~~Connect Drive and pick the folder~~, ~~one real product through to Save~~: done 9 Dec 2026.
-4. **Feedback** from a few more real products: what's missing or slow. Use real print files: TESY-1 is 13 px per inch, so its renders are soft (40+ is needed).
-5. **Etsy file size:** 1 MB is Etsy's recommended size. If Etsy refuses or warns about the 1.0–1.2 MB files, tell me and I'll let the quality go lower.
-6. **Your go-ahead for Phase 5.** It includes about $24 of AI calls to prepare the rest of the library, which I'll ask about separately before spending.
+4. ~~Your first feedback: the square Shopify crop cut the cat in slot 6~~: fixed 9 Dec 2026 (not pushed yet). Default crops now keep people and pets whole. The app finds them once per room with SAM 3: 3 of the 22 approved rooms have any (#26 the cat, #202 a dog, #195 a person), $0.005 each, found the next time a product is picked. TESY-1 stays as saved (the app never overwrites in Drive); you can drag any crop in review before Save.
+5. **Feedback** from a few more real products: what's missing or slow. Use real print files: TESY-1 is 13 px per inch, so its renders are soft (40+ is needed).
+6. **Etsy file size:** 1 MB is Etsy's recommended size. If Etsy refuses or warns about the 1.0–1.2 MB files, tell me and I'll let the quality go lower.
+7. **Your go-ahead for Phase 5.** It includes about $24 of AI calls to prepare the rest of the library, which I'll ask about separately before spending.
 
 ## Risks
 - **Many gaps until the library grows:** 5 of 10 on the live product. Phase 5 prepares the other 164 photos, which should fill most of them.

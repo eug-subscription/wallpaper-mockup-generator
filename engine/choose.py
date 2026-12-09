@@ -212,6 +212,32 @@ def normalise_room(raw: dict) -> dict:
     }
 
 
+SUBJECT_MIN_SCORE = 0.4  # SAM 3 masks below this score aren't trusted as the person or pet
+SUBJECT_MIN_AREA = 0.002  # nor specks under 0.2% of the photo (a face in a framed photo on a shelf)
+
+
+def subject_prompts(room: dict) -> list[str]:
+    """What SAM 3 is asked for to keep the room's people and pets out of the crops' way: "person" when the room has
+    people, and each kind of pet the vision model saw."""
+    return (["person"] if room.get("people") else []) + list(dict.fromkeys(room.get("pets") or []))
+
+
+def subject_boxes(masks: dict[str, list]) -> list[dict]:
+    """One box per prompt in shares of the photo (x, y, w, h): the union of its trusted masks
+    (engine/prep/segment.Mask)."""
+    out = []
+    for prompt, ms in masks.items():
+        good = [m.mask for m in ms if m.score >= SUBJECT_MIN_SCORE and m.mask.mean() >= SUBJECT_MIN_AREA]
+        if not good:
+            continue
+        union = np.logical_or.reduce(good)
+        ys, xs = np.nonzero(union)
+        h, w = union.shape
+        box = [xs.min() / w, ys.min() / h, (xs.max() + 1 - xs.min()) / w, (ys.max() + 1 - ys.min()) / h]
+        out.append({"kind": prompt, "box": [round(float(v), 4) for v in box]})
+    return out
+
+
 def normalise_design(raw: dict, kind: str) -> dict:
     audience = str(raw.get("audience", "")).lower()
     return {

@@ -18,7 +18,7 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api.choose import describe_room
+from api.choose import describe_room, find_subjects
 from api.db import session
 from api.models import DEFAULT_SETTINGS, Mockup, Setting, now
 from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir, review_designs
@@ -28,6 +28,7 @@ from engine.imaging import decode, resize_long_side
 from engine.prep.fix import Fix
 from engine.prep.pipeline import prepare_mockup
 from engine.prep.record import Record, RecordedAI, RecordedSegmenter
+from engine.prep.segment import SegmentError
 from engine.render import checker_preview, render
 from engine.template import TEMPLATE_VERSION
 
@@ -230,14 +231,20 @@ def make_thumbnail(mockup_id: int, *, drive, data_dir: Path) -> bool:
     return True
 
 
-def _describe_room(descriptor: dict, ai, directory: Path) -> None:
-    """The room descriptor for choosing the 10 (api/choose.py), from the new plate. If the model fails, the mockup is
-    described when it's first chosen from."""
+def _describe_room(descriptor: dict, ai, sam, directory: Path) -> None:
+    """The room descriptor for choosing the 10 (api/choose.py), from the new plate, and the boxes of its people and
+    pets for the crops. If a model fails, that part is done when the mockup is first chosen from."""
     try:
         if room := describe_room(ai, directory):
             descriptor["room"] = room
     except AIError:
         log.exception("room description failed for %s", directory.name)
+        return
+    if room and sam is not None:
+        try:
+            descriptor["subjects"] = find_subjects(sam, directory, room)
+        except SegmentError:
+            log.exception("finding people and pets failed for %s", directory.name)
 
 
 def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path) -> str:
@@ -258,7 +265,7 @@ def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path) -> str:
         p = prepare_mockup(original, RecordedSegmenter(sam, record), ai=recorded_ai, upscale=True, fix=fix)
         review = _write_outputs(directory, original, p, review_designs(data_dir), mockup_id)
         if p.template is not None and ai is not None:
-            _describe_room(p.descriptor, ai, directory)
+            _describe_room(p.descriptor, ai, sam, directory)
     except Exception as e:
         log.exception("prepare failed for mockup %s", mockup_id)
         with session() as db:

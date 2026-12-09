@@ -10,6 +10,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from PIL import Image
+from sqlalchemy import select
 
 from api import db as dbmod
 from api import products, queue
@@ -295,3 +296,41 @@ def test_save_to_drive(app_env, monkeypatch):
     with dbmod.session() as s:
         assert s.get(Product, pid).saved_by == "owner@example.com"
         assert all(r.exports_json["etsy"]["drive_file_id"] for r in s.query(Render) if r.decision == "approved")
+
+
+class FakeSam:
+    """SAM 3 stand-in: a cat asleep at the far left of every room's plate."""
+
+    def __init__(self, *args, **kwargs):
+        self.prompts = []
+
+    def segment_many(self, image, prompts):
+        from engine.prep.segment import Mask
+
+        self.prompts += prompts
+        cat = np.zeros(image.shape[:2], bool)
+        cat[480:570, 8:64] = True
+        return {p: [Mask(0.9, cat)] for p in prompts}
+
+
+def test_default_crops_keep_a_pet_whole(app_env, monkeypatch):
+    """Owner, 9 Dec 2026: the Shopify crop cut the cat. The room's pet is found once by SAM 3 and kept in every crop."""
+    client, run, *_ = app_env
+    sam = FakeSam()
+    monkeypatch.setenv("FAL_KEY", "test")
+    get_settings.cache_clear()
+    monkeypatch.setattr(jobs, "FalSam3", lambda *a, **k: sam)
+    with dbmod.session() as s:
+        first = s.scalars(select(Mockup).order_by(Mockup.id)).first()
+        first.descriptor_json = {"room": first.descriptor_json["room"] | {"pets": ["cat"]}}
+        cat_room = first.id
+    p = new_product(client, run)
+    assert sam.prompts == ["cat"]  # one call, only for the room with a pet
+    with dbmod.session() as s:
+        subjects = s.get(Mockup, cat_room).descriptor_json["subjects"]
+        assert subjects == [{"kind": "cat", "box": [0.01, 0.8, 0.07, 0.15]}]
+        r = s.scalars(select(Render).where(Render.product_id == p["id"], Render.mockup_id == cat_room)).first()
+        x, y, w, h = r.params_json["default_crops"]["shopify"]
+    assert x <= 0.01 and x + w >= 0.08 and y <= 0.8 and y + h >= 0.95
+    new_product(client, run, sku="EM2")
+    assert sam.prompts == ["cat"]  # kept with the room: not asked again

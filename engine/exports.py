@@ -8,6 +8,7 @@ grid's 1600 px preview and the export render alike (engine/render/view.py).
 """
 
 import io
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -35,6 +36,7 @@ JPEG_QUALITY = 88  # start value (HANDOVER §8)
 ETSY_MAX_BYTES = 1024 * 1024
 ETSY_QUALITIES = (88, 85, 82, 80)
 SAFE_ZONE = 0.7  # the wall's centroid stays inside the crop's middle 70%, so Etsy's thumbnail crops don't cut it
+SUBJECT_MARGIN = 0.02  # a person or pet kept whole keeps this share of the photo clear around it
 
 Box = tuple[float, float, float, float]  # x, y, w, h as shares of the photo's width and height
 
@@ -68,10 +70,14 @@ def fit_box(box: Box, spec: ExportSpec, width: int, height: int, within: Box = (
     return x / width, y / height, cw / width, ch / height
 
 
-def default_crop(alpha: np.ndarray, spec: ExportSpec, within: Box = (0.0, 0.0, 1.0, 1.0)) -> Box:
+def default_crop(
+    alpha: np.ndarray, spec: ExportSpec, within: Box = (0.0, 0.0, 1.0, 1.0), keep: list[Box] | None = None
+) -> Box:
     """The export crop (HANDOVER §8): the largest box of the export's shape inside `within`, placed to show the most
     wallpaper while the wallpaper's centroid stays inside the crop's middle SAFE_ZONE. Nearest the centroid on a
-    tie; centred on it when no placement keeps it in the zone."""
+    tie; centred on it when no placement keeps it in the zone. `keep`, the boxes of the photo's people and pets
+    (owner, 9 Dec 2026: a Shopify crop cut the cat), comes first: they stay whole with SUBJECT_MARGIN around them,
+    the centroid's zone gives way when both can't hold, and they're let go only when they can't fit the crop."""
     h, w = alpha.shape[:2]
     k = 256 / max(h, w)
     small = cv2.resize(alpha.astype(np.float32), (max(1, round(w * k)), max(1, round(h * k))), cv2.INTER_AREA)
@@ -88,17 +94,27 @@ def default_crop(alpha: np.ndarray, spec: ExportSpec, within: Box = (0.0, 0.0, 1
         mx, my = float((xs * region).sum() / total), float((ys * region).sum() / total)
     ii = cv2.integral(region)
     margin_x, margin_y = (1 - SAFE_ZONE) / 2 * cw, (1 - SAFE_ZONE) / 2 * ch
-    best = None
-    for y in range(0, (y1 - y0) - ch + 1):
-        for x in range(0, (x1 - x0) - cw + 1):
-            inside = x + margin_x <= mx <= x + cw - margin_x and y + margin_y <= my <= y + ch - margin_y
-            if not inside:
-                continue
-            area = ii[y + ch, x + cw] - ii[y, x + cw] - ii[y + ch, x] + ii[y, x]
-            off = abs(x + cw / 2 - mx) + abs(y + ch / 2 - my)
-            key = (-round(float(area), 3), off)
-            if best is None or key < best[0]:
-                best = (key, x, y)
+    need = _keep_box(keep, sw, sh, (x0, y0, x1, y1))
+    if need is not None and (need[2] - need[0] > cw or need[3] - need[1] > ch):
+        need = None  # bigger than the crop: it can't stay whole anyway
+
+    def search(zone: bool, hold: bool):
+        best = None
+        for y in range(0, (y1 - y0) - ch + 1):
+            for x in range(0, (x1 - x0) - cw + 1):
+                if zone and not (x + margin_x <= mx <= x + cw - margin_x and y + margin_y <= my <= y + ch - margin_y):
+                    continue
+                if hold and not (x <= need[0] and y <= need[1] and x + cw >= need[2] and y + ch >= need[3]):
+                    continue
+                area = ii[y + ch, x + cw] - ii[y, x + cw] - ii[y + ch, x] + ii[y, x]
+                off = abs(x + cw / 2 - mx) + abs(y + ch / 2 - my)
+                key = (-round(float(area), 3), off)
+                if best is None or key < best[0]:
+                    best = (key, x, y)
+        return best
+
+    best = (search(True, True) or search(False, True)) if need is not None else None
+    best = best or search(True, False)
     if best is None:
         x = min(max(round(mx - cw / 2), 0), (x1 - x0) - cw)
         y = min(max(round(my - ch / 2), 0), (y1 - y0) - ch)
@@ -106,6 +122,24 @@ def default_crop(alpha: np.ndarray, spec: ExportSpec, within: Box = (0.0, 0.0, 1
         _, x, y = best
     box = ((x0 + x) / sw, (y0 + y) / sh, cw / sw, ch / sh)
     return fit_box(box, spec, w, h, within)
+
+
+def _keep_box(keep: list[Box] | None, sw: int, sh: int, region: tuple[int, int, int, int]):
+    """The union of the boxes to keep, with SUBJECT_MARGIN, in the search grid's region (x0, y0, x1, y1 relative to
+    the region's corner, rounded outwards); None when there's nothing to keep inside the region."""
+    if not keep:
+        return None
+    m = SUBJECT_MARGIN
+    bx0 = min(b[0] for b in keep) - m
+    by0 = min(b[1] for b in keep) - m
+    bx1 = max(b[0] + b[2] for b in keep) + m
+    by1 = max(b[1] + b[3] for b in keep) + m
+    rx0, ry0, rx1, ry1 = region
+    gx0, gy0 = max(math.floor(bx0 * sw), rx0), max(math.floor(by0 * sh), ry0)
+    gx1, gy1 = min(math.ceil(bx1 * sw), rx1), min(math.ceil(by1 * sh), ry1)
+    if gx1 <= gx0 or gy1 <= gy0:
+        return None
+    return gx0 - rx0, gy0 - ry0, gx1 - rx0, gy1 - ry0
 
 
 ROOM_WORDS = {

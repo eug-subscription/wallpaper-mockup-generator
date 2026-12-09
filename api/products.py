@@ -153,7 +153,7 @@ def load_design(data_dir: Path, p: Product) -> np.ndarray:
     return img
 
 
-def select_product(product_id: int, ai, data_dir: Path) -> list[tuple[int, int]]:
+def select_product(product_id: int, ai, data_dir: Path, sam=None) -> list[tuple[int, int]]:
     """Describe the design from a copy at most 1024 px, pick the 10 and record a render per slot. Returns the
     (render id, version) pairs to render; the caller queues them."""
     with session() as db:
@@ -161,7 +161,7 @@ def select_product(product_id: int, ai, data_dir: Path) -> list[tuple[int, int]]
         if p is None or p.status != "selecting":
             return []
         copy = resize_long_side(load_design(data_dir, p), choose.MAX_DESIGN_SIDE)
-        result = choose.choose_for(db, copy, p.kind, ai, data_dir)
+        result = choose.choose_for(db, copy, p.kind, ai, data_dir, sam)
         p.design_json = result["design"] | {"folder": result["folder"], "rooms": result["rooms"]}
         repeat = p.repeat_in or float(setting(db, "pattern_repeat_in"))
         renders = []
@@ -222,9 +222,12 @@ def _clamp_offsets(tpl, design: np.ndarray, params: dict) -> dict:
     }
 
 
-def preview(directory: Path, design: np.ndarray, kind: str, crop: str | None, slot: int, params: dict) -> dict:
+def preview(
+    directory: Path, design: np.ndarray, kind: str, crop: str | None, slot: int, params: dict, keep: list | None = None
+) -> dict:
     """A slot's 1600 px preview with QA, and the params that reproduce it at export size: the mural's offsets
-    (fixed on the first render), the close-up's box, the Etsy shape and the default crops."""
+    (fixed on the first render), the close-up's box, the Etsy shape and the default crops, which keep the boxes in
+    `keep` (the room's people and pets) whole."""
     plate_prev = cv2.imread(str(directory / "preview_plate.jpg"), cv2.IMREAD_COLOR)
     W, H = json.loads((directory / "meta.json").read_text())["size"]
     plate, tpl = load_view(directory, WHOLE, view_size((W, H), WHOLE, PREVIEW_SIDE), plate=plate_prev)
@@ -244,8 +247,8 @@ def preview(directory: Path, design: np.ndarray, kind: str, crop: str | None, sl
     else:
         result = qa.check(plate, tpl, r, kind)
     fw, fh = frame[2] * W, frame[3] * H
-    defaults = {s: list(default_crop(tpl.alpha, spec, frame)) for s, spec in ETSY_SHAPES.items()}
-    defaults["shopify"] = list(default_crop(tpl.alpha, SHOPIFY, frame))
+    defaults = {s: list(default_crop(tpl.alpha, spec, frame, keep)) for s, spec in ETSY_SHAPES.items()}
+    defaults["shopify"] = list(default_crop(tpl.alpha, SHOPIFY, frame, keep))
     params |= {
         "plate_size": [W, H],
         "default_crops": defaults,
@@ -273,6 +276,8 @@ def render_slot(render_id: int, version: int, full: bool, data_dir: Path) -> str
             r.status = "rendering"
         job = dict(kind=p.kind, product_id=p.id, mockup_id=r.mockup_id, crop=r.crop, slot=r.slot)
         params = dict(r.params_json)
+        m = db.get(Mockup, r.mockup_id)
+        keep = [s["box"] for s in (m.descriptor_json or {}).get("subjects", [])] if m is not None else []
         design = load_design(data_dir, p)
     directory = mockup_dir(data_dir, job["mockup_id"])
     out_dir = render_dir(data_dir, job["product_id"])
@@ -285,7 +290,7 @@ def render_slot(render_id: int, version: int, full: bool, data_dir: Path) -> str
             )
             out = None
         else:
-            out = preview(directory, design, job["kind"], job["crop"], job["slot"], params)
+            out = preview(directory, design, job["kind"], job["crop"], job["slot"], params, keep)
             cv2.imwrite(str(out_dir / name), out["image"], [cv2.IMWRITE_JPEG_QUALITY, 88])
     except Exception as e:
         log.exception("render %s v%s failed", render_id, version)

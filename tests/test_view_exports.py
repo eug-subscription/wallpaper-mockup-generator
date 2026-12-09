@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from engine import choose as ch
 from engine.exports import (
     ETSY_LANDSCAPE,
     ETSY_PORTRAIT,
@@ -103,6 +104,46 @@ def test_default_crop_keeps_the_shape_and_the_wall_in_the_safe_zone(room, spec):
     margin = (1 - SAFE_ZONE) / 2
     assert x + margin * w - 0.01 <= mx <= x + w - margin * w + 0.01
     assert y + margin * h - 0.01 <= my <= y + h - margin * h + 0.01
+
+
+def contains(crop, box) -> bool:
+    return (
+        crop[0] <= box[0]
+        and crop[1] <= box[1]
+        and crop[0] + crop[2] >= box[0] + box[2]
+        and crop[1] + crop[3] >= box[1] + box[3]
+    )
+
+
+def test_default_crop_keeps_a_pet_whole():
+    """Owner, 9 Dec 2026: on a portrait room the square Shopify crop went up to the wallpaper and cut the cat."""
+    alpha = np.zeros((800, 600), np.float32)
+    alpha[:500] = 1.0  # wallpaper on the top of a portrait photo; the cat asleep on the rug below it
+    cat = (0.3, 0.85, 0.25, 0.1)
+    assert not contains(default_crop(alpha, SHOPIFY), cat)  # as before: the most wallpaper
+    crop = default_crop(alpha, SHOPIFY, keep=[cat])
+    assert contains(crop, cat) and crop[2] == pytest.approx(1.0) and crop[3] == pytest.approx(0.75)
+    assert crop[1] + crop[3] <= 1.0 + 1e-9 and crop[1] < 0.25  # and as much wallpaper as that allows
+    assert default_crop(alpha, SHOPIFY, keep=[(0.1, 0.05, 0.5, 0.9)]) == default_crop(
+        alpha, SHOPIFY
+    )  # too tall to keep
+
+
+def test_subject_boxes_from_sam_masks():
+    from engine.prep.segment import Mask
+
+    assert ch.subject_prompts(ch.normalise_room({"people": 2, "pets": ["cat", "cat", "dog"]})) == [
+        "person",
+        "cat",
+        "dog",
+    ]
+    assert ch.subject_prompts(ch.normalise_room({})) == []
+    cat = np.zeros((100, 200), bool)
+    cat[80:90, 40:90] = True
+    weak, speck = cat.copy(), np.zeros((100, 200), bool)
+    speck[5, 5] = True
+    boxes = ch.subject_boxes({"cat": [Mask(0.9, cat), Mask(0.95, speck)], "dog": [Mask(0.2, weak)]})
+    assert boxes == [{"kind": "cat", "box": [0.2, 0.8, 0.25, 0.1]}]
 
 
 def test_fit_box_stays_inside_a_close_up():

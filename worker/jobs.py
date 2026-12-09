@@ -100,7 +100,10 @@ def on_prepare_failure(job, connection, exc_type, exc_value, tb) -> None:
 
 def select_product(product_id: int) -> int:
     """Describe the design (a copy at most 1024 px), pick the 10, and queue their renders."""
-    jobs = products.select_product(product_id, ai_provider(), get_settings().data_dir)
+    s = get_settings()
+    key = s.fal_key.get_secret_value()
+    sam = FalSam3(key, cache_dir=cache_dir(s.data_dir, "sam3")) if key else None  # finds people and pets for the crops
+    jobs = products.select_product(product_id, ai_provider(), s.data_dir, sam)
     for render_id, version in jobs:
         enqueue_render(render_id, version)
     return len(jobs)
