@@ -1,6 +1,6 @@
 # Phase 3 report: Choosing the 10
 
-**9 Dec 2026. Result: done. You kept all 42 picks in round 2: 10 of 10 on each of the three mural designs (the bar is 8 of 10), and every room the two pattern designs got.** For each design, the app picks up to 10 approved rooms from the design's own folder, in listing order, with a one-line reason per pick. Nothing is live yet: it's committed on the Mac, not pushed.
+**9 Dec 2026. Result: done. You kept all 42 picks in round 2: 10 of 10 on each of the three mural designs (the bar is 8 of 10), and every room the two pattern designs got.** For each design, the app picks up to 10 approved rooms from the design's own folder, in listing order, with a one-line reason per pick. **Live since 9 Dec 2026** (2be4c8d, with your OK). The 22 approved mockups' room descriptions were copied from the Mac's records, with no AI calls, and match the Mac exactly; the gaps report is the same on both.
 
 ## Numbers
 
@@ -51,9 +51,8 @@ Round 2's picks, and where no approved room fitted the slot well (`gap`: the nex
 - **Clean-up of the model's answers:** it ignores the lists of allowed words at times ("dining_room", "medium_shot") and garbles colour lists ("#082c35乱18858a乱43ccbf"), so code maps its words. The first run lost most colours this way. It's fixed and covered by tests.
 
 ## What I need from you
-1. **OK to push.** The deploy adds the picker and the gaps report to the server, and preparation starts describing rooms. Nothing changes for your 22 approved mockups.
-2. **OK to copy the 22 room descriptions to the server** (two small files per mockup, free). Otherwise the server describes them itself on first use, for about $0.02.
-3. **The go-ahead for Phase 4** (below).
+1. ~~OK to push~~ and ~~OK to copy the room descriptions~~: done, 9 Dec 2026.
+2. **The go-ahead for Phase 4** (below). It will need Google sign-in set up (HANDOVER §11, step 12): an OAuth client, a Picker API key and the Drive connection.
 
 ## Round 1 of your review (9 Dec 2026)
 **You kept 36 of 41 picks.** On the murals that was 9, 9 and 7 of 10, so two of the three designs pass the 8-of-10 bar. You kept every room the two pattern designs got.
