@@ -34,7 +34,7 @@ from engine.exports import (
     ExportSpec,
     close_up_box,
     default_crop,
-    encode_jpeg,
+    encode_for,
     etsy_spec,
     export_name,
     fit_box,
@@ -409,7 +409,12 @@ def swap_choices(db: Session, renders: list[Render], r: Render) -> list[dict]:
         m = rows.get(i)
         if m is not None and m.selectable:
             room = (m.descriptor_json or {}).get("room", {})
-            out.append({"mockup_id": i, "room_type": room.get("room_type"), "summary": room.get("summary", "")})
+            # the Drive photo's thumbnail; rooms prepared before thumbnails existed show their plate instead
+            has_thumb = (mockup_dir(get_settings().data_dir, i) / "thumb_original.jpg").is_file()
+            thumb = "thumb_original.jpg" if has_thumb else "preview_plate.jpg"
+            out.append(
+                {"mockup_id": i, "room_type": room.get("room_type"), "summary": room.get("summary", ""), "thumb": thumb}
+            )
         if len(out) == SWAP_CHOICES:
             break
     return out
@@ -652,7 +657,7 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
                     continue
                 if plate is None:
                     plate = cv2.imread(str(directory / "plate.png"), cv2.IMREAD_COLOR)
-                data = encode_jpeg(export_image(directory, plate, design, kind, params, spec, crops[platform]))
+                data = encode_for(spec, export_image(directory, plate, design, kind, params, spec, crops[platform]))
                 path = out / ("Etsy" if platform == "etsy" else "Shopify") / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)

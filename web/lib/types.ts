@@ -88,7 +88,7 @@ export type ProductSummary = {
   drive_url: string | null;
 };
 
-export type SwapChoice = { mockup_id: number; room_type: string | null; summary: string };
+export type SwapChoice = { mockup_id: number; room_type: string | null; summary: string; thumb: string };
 
 export type RenderView = {
   id: number;

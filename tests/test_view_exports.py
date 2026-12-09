@@ -15,6 +15,7 @@ from engine.exports import (
     SAFE_ZONE,
     SHOPIFY,
     default_crop,
+    encode_for,
     encode_jpeg,
     export_name,
     fit_box,
@@ -125,3 +126,13 @@ def test_jpeg_is_srgb_with_no_other_metadata():
     assert img.format == "JPEG" and img.size == (30, 20)
     assert b"sRGB" in img.info["icc_profile"] or len(img.info["icc_profile"]) > 300
     assert "exif" not in img.info
+
+
+def test_etsy_files_step_down_to_fit_1_mb():
+    rng = np.random.default_rng(0)
+    noisy = cv2.GaussianBlur((rng.random((2250, 3000, 3)) * 255).astype(np.uint8), (0, 0), 0.8)
+    assert len(encode_jpeg(noisy, 88)) > 2**20  # too big at the default quality
+    etsy, shop = encode_for(ETSY_LANDSCAPE, noisy), encode_for(SHOPIFY, noisy[:2048, :2048])
+    assert len(etsy) < len(encode_jpeg(noisy, 88))  # stepped down (to 80 at most)
+    assert len(etsy) >= len(encode_jpeg(noisy, 80)) - 16
+    assert len(shop) == len(encode_jpeg(noisy[:2048, :2048], 88))  # Shopify keeps 88

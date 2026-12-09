@@ -29,7 +29,11 @@ ETSY_SQUARE = ExportSpec("etsy", 2250, 2250)
 SHOPIFY = ExportSpec("shopify", 2048, 2048)
 ETSY_SHAPES = {"landscape": ETSY_LANDSCAPE, "portrait": ETSY_PORTRAIT, "square": ETSY_SQUARE}
 SQUARE_BAND = 0.1  # aspect within ±10% of 1:1 counts as square
-JPEG_QUALITY = 88  # start value (HANDOVER §8): Etsy notes files over 1 MB can fail on slow connections
+JPEG_QUALITY = 88  # start value (HANDOVER §8)
+# Etsy notes files over 1 MB can fail to upload on slow connections. At 88, half of a mural's 3000 × 2250 exports
+# were over 1 MB (median 1.0, largest 1.8 MB; 9 Dec 2026), so Etsy files step down to 80 at most to fit.
+ETSY_MAX_BYTES = 1024 * 1024
+ETSY_QUALITIES = (88, 85, 82, 80)
 SAFE_ZONE = 0.7  # the wall's centroid stays inside the crop's middle 70%, so Etsy's thumbnail crops don't cut it
 
 Box = tuple[float, float, float, float]  # x, y, w, h as shares of the photo's width and height
@@ -133,6 +137,18 @@ def encode_jpeg(image: np.ndarray, quality: int = JPEG_QUALITY) -> bytes:
         out, "JPEG", quality=quality, icc_profile=srgb_profile(), optimize=True
     )
     return out.getvalue()
+
+
+def encode_for(spec: ExportSpec, image: np.ndarray) -> bytes:
+    """The export's JPG: Etsy at the highest of ETSY_QUALITIES that fits ETSY_MAX_BYTES (else the lowest), Shopify
+    at JPEG_QUALITY."""
+    if spec.platform != "etsy":
+        return encode_jpeg(image)
+    for q in ETSY_QUALITIES:
+        data = encode_jpeg(image, q)
+        if len(data) <= ETSY_MAX_BYTES:
+            break
+    return data
 
 
 def largest_crop(width: int, height: int, spec: ExportSpec) -> tuple[int, int]:

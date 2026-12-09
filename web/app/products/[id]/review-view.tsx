@@ -379,7 +379,7 @@ function SwapList({ r, pending, onPick }: { r: RenderView; pending: boolean; onP
             className="flex flex-col gap-1 overflow-hidden rounded-xl border border-separator text-left hover:border-accent"
           >
             {/* eslint-disable-next-line @next/next/no-img-element -- the room photo through our proxy */}
-            <img src={`/files/${a.mockup_id}/thumb_original.jpg`} alt="" className="aspect-[4/3] w-full object-cover" />
+            <img src={`/files/${a.mockup_id}/${a.thumb}`} alt="" className="aspect-[4/3] w-full object-cover" />
             <span className="px-2 text-sm font-medium">
               {roomLabel(a.room_type)} #{a.mockup_id}
             </span>
