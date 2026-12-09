@@ -94,16 +94,18 @@ def resolution(kind: str, width: int, height: int, repeat_in: float) -> dict:
         inches = max(MURAL_WALL_IN[1], MURAL_WALL_IN[0] * height / width)
         px, side, low, close = height, "high", MURAL_ROOM_PPI, MURAL_CLOSE_UP_PPI
     ppi = px / inches
-    warning = None
+    warning = level = None  # level: "soft" or "close_ups", for the product page's short label
     if ppi < low:
         needs = "this repeat needs" if kind == "pattern" else "a mural needs"
         warning = f"Renders will look soft: the design is {px} px {side}, and {needs} at least {ceil(low * inches)} px."
+        level = "soft"
     elif ppi < close:
         warning = (
             f"Close-ups will look a little soft (room shots are fine): the design is {px} px {side}; "
             f"{ceil(close * inches)} px keeps them sharp."
         )
-    return {"ppi": round(ppi, 1), "warning": warning}
+        level = "close_ups"
+    return {"ppi": round(ppi, 1), "warning": warning, "level": level}
 
 
 def create_product(

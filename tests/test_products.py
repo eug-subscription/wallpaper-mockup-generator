@@ -213,6 +213,8 @@ def test_resolution_warning():
     assert products.resolution("mural", 2688, 1792, 28)["warning"] == close.format(1792)  # w34: rooms 0.7–1.2×
     assert products.resolution("mural", 3750, 2500, 28)["warning"] == close.format(2500)  # ed45
     assert products.resolution("mural", 3900, 2600, 28)["warning"] is None
+    levels = [products.resolution("mural", w, h, 28)["level"] for w, h in ((2400, 1600), (2688, 1792), (3900, 2600))]
+    assert levels == ["soft", "close_ups", None]  # the product page's short label
     # a square mural is scaled to the wall's width (128 in), so it needs more height
     w = products.resolution("mural", 2000, 2000, 28)["warning"]
     assert w == "Renders will look soft: the design is 2000 px high, and a mural needs at least 2176 px."

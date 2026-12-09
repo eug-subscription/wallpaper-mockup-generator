@@ -7,7 +7,7 @@ import { previewUrl, type RenderView } from "@/lib/types";
 const DROPS = 4;
 
 // What the preview shows, the slot's frame of the room photo, as width over height.
-function frameAspect(r: RenderView): number {
+export function frameAspect(r: RenderView): number {
   if (!r.plate_size) return 4 / 3;
   return (r.frame[2] * r.plate_size[0]) / (r.frame[3] * r.plate_size[1]);
 }
@@ -108,7 +108,7 @@ export function SlotMedia({
       {onOpen && (
         <button
           type="button"
-          aria-label="Crops"
+          aria-label="View"
           className="absolute inset-0 cursor-[var(--cursor-interactive)]"
           onClick={onOpen}
         />

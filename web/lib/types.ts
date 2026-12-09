@@ -123,7 +123,7 @@ export type ProductDetail = ProductSummary & {
   repeat_in: number | null;
   design: { subject?: string; style?: string[]; theme_tags?: string[]; folder?: string; rooms?: number };
   design_size: [number, number];
-  resolution: { ppi: number; warning: string | null };
+  resolution: { ppi: number; warning: string | null; level: "soft" | "close_ups" | null };
   gaps: { slot: number; label: string; empty: boolean }[];
   renders: RenderView[];
 };

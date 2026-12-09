@@ -8,6 +8,14 @@
   --field-border-focus: transparent;
 }
 
+/* The product page's image viewer is dark in either theme: its root has HeroUI's `dark` class, and this adds the glass
+   theme's dark accent (monochrome), which only <html class="glass-dark"> carries; without it, buttons in the viewer
+   kept the light theme's near-black accent and their text went grey. */
+.viewer-dark {
+  --accent: oklch(98% 0.001 240);
+  --accent-foreground: var(--eclipse);
+}
+
 /* The glass theme blurs whatever is behind its surfaces: the page colour and the theme's soft gradient at the top. */
 @layer base {
   body {
