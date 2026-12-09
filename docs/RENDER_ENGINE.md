@@ -19,7 +19,7 @@ Numbers marked *(start value)* are starting points to calibrate on the test set 
 | `original.png` | The file from Drive, untouched |
 | `plate.png` | The room image actually used (original, clean plate or upscaled) |
 | `template.npz` | `alpha` (H×W uint8, soft wall mask × 255), `protect` (uint8: mirrors, windows, doors, frames, curtains), `B` (half-size H×W×3 float16, local wall colour, sRGB 0–255), `S` (half-size H×W×3 float16, linear light map). B and S are smooth, so half size loses nothing; they're restored to full size on load. This keeps a 4K template to a few MB |
-| `meta.json` | `template_version` (6), plate size, `corners_px` (4×2: TL, TR, BR, BL of the wall plane), `wall_w_in`, `wall_h_in`, `px_per_in` (at wall centre), `px_per_in_max` (nearest point), `area_in` (wallpaper area on the wall plane: x0, y0, x1, y1), `plate_kind`, `state`, `confidence`, `issues[]`, `descriptor`, `metrics`; with several walls, `extra_planes` (the same plane fields each) and `origin_in` (where each plane sits on the unfolded wall), plus `plane_map` in the npz (which plane each pixel belongs to). To add in Phase 4: `safe_zone` for export crops |
+| `meta.json` | `template_version` (6), plate size, `corners_px` (4×2: TL, TR, BR, BL of the wall plane), `wall_w_in`, `wall_h_in`, `px_per_in` (at wall centre), `px_per_in_max` (nearest point), `area_in` (wallpaper area on the wall plane: x0, y0, x1, y1), `plate_kind`, `state`, `confidence`, `issues[]`, `descriptor`, `metrics`; with several walls, `extra_planes` (the same plane fields each) and `origin_in` (where each plane sits on the unfolded wall), plus `plane_map` in the npz (which plane each pixel belongs to). Export crops aren't stored here: they're computed from `alpha` when a product's slot renders (§6) |
 | `preview_checker.jpg` | Checkerboard (12 in squares) rendered on the wall, 1600 px, for the admin gate; `thumb.jpg` is the same at 640 px for the library grid |
 | `preview_plate.jpg`, `preview_original.jpg`, `preview_mask.png` | 1600 px previews for the fixer and the detail page (the mask is alpha × 255) |
 | `preview_pattern.jpg`, `preview_mural.jpg`, `render_*.jpg` | One review pattern and one review mural on the wall (the test set's designs in `/data/review_designs/`, taken in turn), 1600 px and full size, with their render QA in `metrics.review`: the admin judges real wallpaper before approving |
@@ -114,7 +114,7 @@ Implemented in `engine/prep/fix.py` (Phase 2, 8 Dec 2026). A fix is stored as JS
 
 ## 4. Render (per design and mockup)
 
-Inputs: template, design file, kind, size in inches, optional overrides (`offset_in`, `repeat_in`).
+Inputs: template, design file, kind, size in inches, optional overrides (`offset_in` and `offset_y_in` for a mural, in inches from the wallpaper area's top-left; `repeat_in` for a pattern).
 
 1. **Design in wall inches.** Pre-scale the design so one design pixel is about one output pixel at the wall's nearest point (downscale with area interpolation; never upscale beyond the source).
 2. **Mural.** Height = the wallpaper area's height (ceiling to skirting, or the framed area) and width from the design's aspect, unless a size is given. If that's narrower than the area, the mural takes the area's width instead and is cropped top or bottom, so it always covers the whole area, like a made-to-measure mural. Choose the offset along the axis with spare artwork that maximises visible salient artwork: warp a saliency map at ¼ resolution for 80 candidate offsets and score `Σ saliency × (alpha − 0.5 × protect)`, so artwork behind a mirror, window or door counts against an offset. Reflection fills only the area's outermost fringe; the design is never stretched.
@@ -123,7 +123,7 @@ Inputs: template, design file, kind, size in inches, optional overrides (`offset
 4. **Warp** with `P · scale/offset matrix`, bicubic. For strong minification (far end of an angled wall), supersample 2× and downscale to avoid moiré.
 5. **Light:** `DS = srgb(lin(D) × S)`.
 6. **Composite:** `out = I + alpha × (DS − B)`. This replaces the wall's contribution and keeps photo grain, contact shadows and soft edges.
-7. **Preview and full:** write a 1600 px preview for the grid and keep the full-resolution render for exports.
+7. **Views** (Phase 4, `engine/render/view.py`): a render of any box of the plate at any output size. The template's arrays are cropped and resized at their stored resolution (so a view needs far less memory than the 4K template), the corners and pixels per inch scaled to match, and the design resampled from its own file for that view: never an enlarged render. The review grid's preview is the whole plate at 1600 px; Full size is the slot's frame at the plate's resolution; each export is its crop box at the export's size. A mural's automatic placement (2) is judged on the pixels in view, so it's fixed on the first preview and passed as `offset_in`/`offset_y_in` to every later view, which then shows it exactly as reviewed.
 
 ## 5. Render QA (automatic)
 Implemented in `engine/qa.py`, at 1600 px.
@@ -140,7 +140,10 @@ Implemented in `engine/qa.py`, at 1600 px.
 A failure sets `qa_failed` with the reason; the UI shows it in review rather than as a finished image.
 
 ## 6. Exports
-See HANDOVER §8. The Etsy shape follows the mockup (landscape 4:3, portrait 3:4, near-square 1:1; slot 1 always 4:3). Crops are computed from `safe_zone`; the design layer is re-rendered at export resolution from the original design file, not enlarged from the preview.
+See HANDOVER §8. The Etsy shape follows the slot's frame (landscape 4:3, portrait 3:4, near-square 1:1); the listing's first photo is always 4:3. As built (Phase 4, `engine/exports.py`):
+- **Default crop:** the largest box of the export's shape inside the frame (the photo, or a close-up), placed to show the most wallpaper while the wallpaper's centroid stays in the crop's middle 70%; centred on the centroid when no placement keeps it there. Boxes are shares of the photo, so they apply at any resolution; a dragged box keeps its size and the export's shape (`fit_box`).
+- **Close-up** (a detail slot cropped from a wide room): `close_up_box` frames mostly wallpaper with some furniture or floor at its lower edge; it's rendered as a view of that box, so at export size the design is resampled from its file rather than enlarged.
+- **Export:** each crop box is rendered as a view at the export's exact size from `plate.png` and the design file, checked for design fidelity (§5), and written as an sRGB JPG with the ICC profile and no other metadata. Etsy files take the highest quality of 88, 85, 82, 80 that fits 1 MB; Shopify files are quality 88. About 1 s per export.
 
 ## 7. Lessons from the demo
 What went wrong on the first real mockup, and the fix that worked. SAM 3 should remove most of these, but the checks are worth keeping as tests.

@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](docs/reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded). Owner's review on the Good/Bad sheet (§2.2): round 1 13 of 20 good; **round 2 17 of 19 good** (9 and 158 excluded; 124 not a room). The owner added the test set's 25 to the library (§2.2). Round 3 and 4: 141's soft edges and curtain fixed (a per-mockup `sharp_edges` option, §2.2), then marked good. **The owner then cut the Drive library to 192 photos in two folders, "For murals" (112) and "For patterns" (80) (§2.2); 17 of the 45 were deleted.** Mockups gone from Drive are now deleted from the app. **Phase 2 done (8 Dec 2026): of the 28 left, identical on the server and the Mac, the owner approved 22 (16 for murals, 6 for patterns); 19, 35 and 243 stay Ready but unapproved, left for the end (§2.2); 3 Excluded (9, 124, 158).** **Phase 3 done ([report](docs/reports/phase-3.md), 9 Dec 2026): the owner kept all 42 picks on 5 test designs in round 2 (10 of 10 on each mural design; bar 8 of 10), after round 1's 36 of 41 and its fixes (§2.2). Pushed and live (9 Dec 2026, 2be4c8d); the 22 approved mockups' room descriptions copied from the Mac's records (0 AI calls; identical to the Mac). Next: the owner's go-ahead for Phase 4.** |
+| **Status (8 Dec 2026)** | Phase 0 done ([report](docs/reports/phase-0.md)). **Phase 1 done ([report](docs/reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](docs/reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded). Owner's review on the Good/Bad sheet (§2.2): round 1 13 of 20 good; **round 2 17 of 19 good** (9 and 158 excluded; 124 not a room). The owner added the test set's 25 to the library (§2.2). Round 3 and 4: 141's soft edges and curtain fixed (a per-mockup `sharp_edges` option, §2.2), then marked good. **The owner then cut the Drive library to 192 photos in two folders, "For murals" (112) and "For patterns" (80) (§2.2); 17 of the 45 were deleted.** Mockups gone from Drive are now deleted from the app. **Phase 2 done (8 Dec 2026): of the 28 left, identical on the server and the Mac, the owner approved 22 (16 for murals, 6 for patterns); 19, 35 and 243 stay Ready but unapproved, left for the end (§2.2); 3 Excluded (9, 124, 158).** **Phase 3 done ([report](docs/reports/phase-3.md), 9 Dec 2026): the owner kept all 42 picks on 5 test designs in round 2 (10 of 10 on each mural design; bar 8 of 10), after round 1's 36 of 41 and its fixes (§2.2). Pushed and live (9 Dec 2026, 2be4c8d); the 22 approved mockups' room descriptions copied from the Mac's records (0 AI calls; identical to the Mac). ** **Phase 4 started 9 Dec 2026 with the owner's go-ahead, without Google sign-in (owner, §2.2): built and tested locally (New product, progress, review grid with every action, exports, history, Connect Drive and Save to Drive against a stand-in for Drive); not pushed. Waiting on the owner's Google setup (§11 step 12) for a real Save to Drive.** |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -102,7 +102,21 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **Choosing the 10, as built** (Phase 3, 9 Dec 2026; HANDOVER §6): each room is described once from its plate, so the old wallpaper's themes and colours don't count (a third call at preparation, kept in the descriptor and the record; mockups prepared earlier are described when first chosen from, about $0.001 each). A design is described from a copy at most 1024 px on the long side, which is all `POST /choose` accepts; one text-only call then rates every room in the design's folder against it. Code adds palette and light terms, fills the slots in listing order, keeps a room that's the only one with a person, a pet or a candid look for that slot, and lets one detail slot be a close-up crop of a wide pick. The model garbles enums and colour lists at times, so code maps its words (§6.1). The test sheet renders at the plate preview's size (1600 px), since a 4K render needs 2 GB and the owner's Mac was swapping.
 - **Person, pet and candid slots only when the room suits; close-ups with some furniture** (owner, 9 Dec 2026, from the first Phase 3 sheet): in "For murals" there's one room each with a person, a pet and a candid look, and the model rated them poorly for some designs, so those slots are filled only when the room is rated at least 0.6 of 1, otherwise with the next best room. The same bar now applies to every slot: in round 2's first pass, the patterns folder's only wide room (rated 0.38, "too formal") became the kids' dog pattern's hero over a kids' room rated 0.77. The rating prompt now says people and pets in a photo are welcome, because the model had marked rooms down for them. A detail close-up cropped from a wide shot includes some furniture or floor at its lower edge, not only wallpaper (§6.3).
 - **Murals with a main subject skip narrow walls** (9 Dec 2026, from the owner's round-1 marks: 36 of 41 picks kept; the rider mural's "head cut off" on walls showing 33% and 44% of the artwork, while every room kept showed at least 68%): the design description says whether a mural has a main subject that must stay whole (`focal`: a figure, an animal or a building that would look wrong cut in half; not leaves, flowers, landscapes or abstract art, which the model at first counted for the banana-leaf mural). Such a mural skips rooms whose wallpaper area would show less than 60% of the artwork, and gets no close-up crop. Abstract and all-over murals are unchanged (the owner kept their crops' rooms).
-- **Until Google sign-in (Phase 4)** the whole web app is behind HTTP basic auth (`WEB_PASSWORD`, any user name), and the first `ADMIN_EMAILS` address is recorded on approvals, exclusions and fixes. The API accepts only the web app's server (`INTERNAL_API_TOKEN`).
+- **Until Google sign-in** the whole web app is behind HTTP basic auth (`WEB_PASSWORD`, any user name), and the first `ADMIN_EMAILS` address is recorded on approvals, exclusions, fixes and the audit log. The API accepts only the web app's server (`INTERNAL_API_TOKEN`).
+- **No Google sign-in in Phase 4** (owner, 9 Dec 2026: "we do not need google sign in yet"). The app stays behind the password above, with no allowlist or roles; sign-in moves to later (Phase 5's setup C or after). Save to Drive stays in Phase 4 (owner's choice the same day), so the OAuth client and Picker key are still needed (§11 step 12), only for the Drive connection.
+- **Products and review, as built** (Phase 4, 9 Dec 2026; §4.4, §4.5, §7):
+  - **One table for designs and products:** a product holds its design (kept as uploaded in `designs/<id>/`, up to 200 MB, sent to the API as the raw request body). The model only gets a copy at most 1024 px.
+  - **No size for murals:** a mural always covers the wall (owner, 8 Dec 2026), so New product asks for a size only for patterns (the repeat width, default 28 in).
+  - **Previews and exports are "views":** a box of the room at an output size, rendered from the design file (RENDER_ENGINE §4.7). The review grid shows 1600 px previews (about 1.5 s each in Docker on the owner's Mac). Save renders each crop again at its export size (about 1 s each), and a close-up is rendered at its own resolution, not cropped from a preview.
+  - **A mural's placement is fixed on its first render** (offsets in inches on both axes), so every crop and export shows it exactly as reviewed. Move slides it only as far as its spare artwork allows: it always covers the wall.
+  - **Swap** offers the next 5 rooms ranked for the slot (`alternatives` from the picker), still approved, not already used by another slot; the old room becomes a choice to swap back to. A close-up slot stays a close-up of the new room.
+  - **Any re-render (swap, move, scale) sets the slot's decision back to pending.** Only a render that passed QA can be approved; a QA failure shows its reason, to swap or reject.
+  - **The listing's first photo** is the first slot with a room that isn't rejected; its Etsy crop is always 4:3. Other slots start in the shape nearest their frame and can change.
+  - **Crops** are boxes in shares of the photo: by default the largest box of the shape, placed to show the most wallpaper with the wallpaper's centroid in the middle 70% (§8). They can be dragged, not resized.
+  - **Save** is the only step that writes to Drive. It numbers the approved images in slot order (`01-living-room-wide.jpg`), creates `<SKU> – <name>` (or `… (2)` if the app already made one of that name), `Etsy/` and `Shopify/`, and uploads new files only. A retry after a failure skips what's already uploaded; a saved product can't be changed or saved again.
+  - **Audit log:** product, render, mockup and Drive actions, with who and when.
+- **Resolution warning** (Phase 4, 9 Dec 2026; §7.2): calibrated on the 22 approved rooms, the nearest wall needs up to 38.5 px of design per inch at export size (median 19.7) and a close-up enlarged to 3000 px up to 92. So New product warns below **40 px per inch** (renders look soft) and notes below **90** (close-ups a little soft). A pattern's px per inch is its width over the repeat; a mural's is its height over 96 in. The test designs are low: EM321 has 17, EM319 64.
+- **Export JPEG quality** (Phase 4, 9 Dec 2026; §8, §14 item 6): at quality 88, half of a mural's 3000 × 2250 Etsy exports were over Etsy's 1 MB guideline (median 1.0, largest 1.8 MB). Etsy files now take the highest of 88, 85, 82 and 80 that fits 1 MB (else 80); Shopify stays at 88. One setting each in `engine/exports.py`.
 - **Jobs** (Phase 2): two RQ queues, `default` (Drive sync; renders from Phase 3) and `prepare`, so a library run never holds up a render; `WORKERS` jobs at a time (2 on the 8 GB server); a `cron` service runs the Drive sync every 15 minutes with RQ's own scheduler. A preparation that dies (out of memory, restart) is marked `failed` by RQ's failure callback, or by the next sync.
 - **Approve on real wallpaper** (owner, 8 Dec 2026): every preparation also renders one of the test set's patterns and one of its murals on the mockup (`/data/review_designs/`, filled by `scripts/review_designs.py`), as on the Phase 1 review page; the mockup's page shows them first, with a full-size view and their render QA.
 - **"Wall colour only" brush** (owner, 8 Dec 2026, after mockup 9's tree-branch sconce showed old wall between its branches): a fixer brush that decides the mask by colour inside the stroke, so the wall between a fine object's parts gets paper and the object doesn't (RENDER_ENGINE §3.8).
@@ -194,42 +208,44 @@ wallpaper-mockup-generator/
 ```
 The API owns the database; the web app never talks to Postgres directly. The web app calls the API server-side with an internal service token and passes the signed-in user's email. The API checks the user's role.
 
-### 4.4 Data model (first cut)
+### 4.4 Data model (as built through Phase 4)
 ```
-users            id, email (unique), name, role [admin|operator], active, created_at
-settings         key, value_json        -- defaults: pattern_repeat_in=28, ceiling_ft=8, export specs, slot plan
-drive_connection id, google_email, refresh_token_enc, output_folder_id, connected_by, connected_at
+users            id, email (unique), name, role [admin|operator], active, created_at      -- unused until sign-in
+settings         key, value_json        -- pattern_repeat_in=28, ceiling_ft=8, auto_prepare
 mockups          id, drive_file_id, drive_md5, name, width, height, in_drive,
                  state [new|preparing|ready|needs_fix|excluded|failed], confidence, issues_json,
-                 descriptor_json, metrics_json, template_dir, thumb_path,
+                 descriptor_json (incl. room), metrics_json, template_dir, thumb_path,
                  plate_kind [original|clean|upscaled|generated], template_version, prepared_at, error,
                  approved_by, approved_at, excluded_by, excluded_at, exclude_reason,
                  fix_json, fixed_by, fixed_at, created_at, updated_at
-designs          id, original_path, width, height, kind [pattern|mural], width_in, height_in,
-                 descriptor_json, resolution_warning, created_by, created_at
-products         id, design_id, sku, name, status [selecting|rendering|review|saving|saved|failed],
-                 drive_folder_id, created_by, created_at, saved_at
-renders          id, product_id, mockup_id, slot, position, reason, params_json (offset_in, repeat_in, crops),
-                 status [queued|done|failed|qa_failed], qa_json, preview_path, full_path,
-                 decision [pending|approved|rejected]
-exports          id, render_id, platform [etsy|shopify], path, width, height, bytes, drive_file_id
+products         id, sku, name, kind [pattern|mural], repeat_in, design_file, design_w, design_h,
+                 design_json (descriptor), gaps_json, status [selecting|rendering|review|saving|saved|failed], error,
+                 drive_json (folder_id, folder_name, etsy, shopify), created_by, created_at, updated_at,
+                 saved_by, saved_at
+renders          id, product_id, slot, need, label, mockup_id, room_type, crop [detail], gap, reason, score,
+                 alternatives_json, status [queued|rendering|done|failed|qa_failed|empty], version,
+                 params_json (offset_x_in, offset_y_in, repeat_in, close_up, etsy_shape, crops, default_crops),
+                 placement_json, qa_json, error, decision [pending|approved|rejected],
+                 exports_json (per platform: name, box, size, bytes, drive_file_id), updated_at
+drive_connection id, google_email, refresh_token_enc, output_folder_id, output_folder_name, connected_by, connected_at
 audit_log        id, user_email, action, entity, entity_id, data_json, at
 ```
+The first cut's `designs` and `exports` tables were folded into `products` and `renders` (§2.2).
 
 ### 4.5 API sketch
 ```
 GET  /health
-POST /designs                    multipart: file, kind, width_in, height_in -> design + descriptor + warnings
-POST /products                   {design_id, sku, name} -> product; enqueues select + render
-GET  /products?status=&q=        history
-GET  /products/{id}              product + renders + exports
-GET  /renders/{id}/alternatives  next 5 mockups for this slot
+POST /products?kind=&sku=&name=&filename=&repeat_in=   body: the design file -> product; queues select + renders
+GET  /products?q=                history
+GET  /products/{id}              product, renders (with crops, swap choices, exports), resolution warning, gaps
+GET  /products/{id}/files/{name} a slot's preview or full-size view
 POST /choose                     {kind, image: base64, at most 1024 px} -> design descriptor + 10 picks   (Phase 3)
-POST /renders/{id}/approve | /reject
-POST /renders/{id}/swap          {mockup_id}
-POST /renders/{id}/adjust        {offset_in:{x,y}} | {repeat_in} | {crop:{platform,x,y,w,h}}
+POST /renders/{id}/decision      {decision: approved|rejected|pending}
+POST /renders/{id}/swap          {mockup_id}: one of the slot's next 5
+POST /renders/{id}/adjust        {offset:[x,y]} | {repeat_in} | {etsy_shape} | {crop:{platform,x,y}}
+POST /renders/{id}/full          the slot's frame at the plate's resolution ("Full size")
 POST /products/{id}/approve-all
-POST /products/{id}/save         creates Drive folders, uploads exports (only now does anything reach Drive)
+POST /products/{id}/save         queues Save: exports, Drive folders, uploads (only now does anything reach Drive)
 GET  /mockups?state=             admin library, with counts by state            (built in Phase 2)
 GET  /mockups/{id}               issues, descriptor, metrics, fix, corners, preview files
 GET  /mockups/{id}/files/{name}  preview images (checkerboard, plate, original, mask, thumb)
@@ -242,8 +258,12 @@ POST /mockups/prepare            {ids} or {limit}: the next new mockups by name
 POST /mockups/sync               pull from Drive now (also runs every 15 min)
 GET  /library/gaps               slots or themes the library can't fill well, per folder        (built in Phase 3)
 GET|PUT /settings                admin
-GET|POST|DELETE /users           admin
-POST /drive/connection           {refresh_token, folder_id, google_email}   (from the web OAuth flow)
+GET|POST|DELETE /users           admin (with sign-in, later)
+GET  /drive                      the connection: configured, connected, email, output folder
+POST /drive/oauth                {code, redirect_uri}: the API swaps Google's code for a refresh token (stored encrypted)
+POST /drive/token                a short-lived drive.file access token for Google Picker
+POST /drive/folder               {folder_id}: the picked output folder, checked that files can be added to it
+DELETE /drive                    forget the connection (nothing changes in Drive)
 ```
 
 ### 4.6 Jobs
@@ -262,7 +282,7 @@ WORKERS=1                      # jobs at a time: 1 by default, 2 on the 8 GB ser
 APP_ENCRYPTION_KEY=            # encrypts the stored Drive refresh token
 INTERNAL_API_TOKEN=            # web -> api
 ADMIN_EMAILS=                  # bootstrap admins, comma-separated
-WEB_PASSWORD=                  # basic auth for the whole web app until sign-in (Phase 4)
+WEB_PASSWORD=                  # basic auth for the whole web app until Google sign-in (later, §2.2)
 AI_PROVIDER=kie                # kie | google (§4.8)
 KIE_API_KEY=
 AI_VISION_MODEL=gemini-3-8-flash
@@ -406,9 +426,11 @@ As built (Phase 3): a slot takes a room only when it suits the design, rated at 
 - **Admin** (owner): everything an operator can do, plus the library, fixer, settings, Drive connection and users.
 - **Operator** (ops): new product, review, save, history.
 
+Roles come with Google sign-in, which the owner moved out of Phase 4 (9 Dec 2026, §2.2). Until then everyone behind the password can do everything.
+
 ### 7.2 Screens
-1. **Sign in** with Google; app allowlist by email.
-2. **New product:** drop a design; choose pattern or mural; size in inches (defaults pre-filled); SKU; name. Shows a resolution warning if the file is too small for the size (target about 100 px per inch at the largest display scale; calibrate in Phase 4).
+1. **Sign in** with Google; app allowlist by email. *(Later: §2.2.)*
+2. **New product:** drop a design; choose pattern or mural; the repeat width in inches for a pattern (default 28; a mural covers each wall); SKU; name. Shows a resolution warning below 40 px per inch, and a note below 90 for close-ups (calibrated in Phase 4, §2.2).
 3. **Progress:** live status per slot (selecting → rendering → QA).
 4. **Review grid:** the 10 renders in slot order, each with its slot label and reason. Per image:
    - **Approve** or **Reject**
@@ -447,7 +469,7 @@ Product: `selecting → rendering → review → saving → saved` (or `failed`)
   - **Phase 0 result (7 Dec 2026):** 356 mockups; 227 portrait (64%), 82 landscape, 47 square; mostly about 2K. All 356 are smaller than 3000 × 2250: the 4:3 crop keeps a median 60% and needs a median 1.52× enlargement (219 need more than 1.5×). A square 2250 × 2250 Etsy export keeps 75%, needs 1.18× (34 need more than 1.5×), and matches Shopify's shape. Details in `docs/reports/phase-0.md`.
   - **Decision (7 Dec 2026): mixed shapes** (table above). Each mockup keeps a median 94% (worst 67%) and needs a median 1.24× enlargement (34 of 356 need more than 1.5×). With room photos upscaled to 4K at preparation, no crop needs further enlargement.
 - **Resolution:** room plates are upscaled once at preparation to 4K (see `RENDER_ENGINE.md` §3.2), so every export shape fits and export sizes can change later as a setting. The design is always resampled from its original file, never upscaled from a render.
-- **Encoding:** JPG with the sRGB ICC profile embedded, other metadata stripped. Start at quality 88; Etsy notes that files over 1 MB can fail to upload on slow connections, so check typical sizes in Phase 4 and tune.
+- **Encoding:** JPG with the sRGB ICC profile embedded, other metadata stripped. Etsy notes that files over 1 MB can fail to upload on slow connections: as built (Phase 4, §2.2), Etsy files take the highest quality of 88, 85, 82 and 80 that fits 1 MB; Shopify files are quality 88.
 - **Drive layout:** `Auto-Generated Designs + Mockups/<SKU> – <Design name>/Etsy/01-…jpg` and `/Shopify/01-…jpg`. Numbers follow listing order (slot order after review).
 
 ---
@@ -462,11 +484,13 @@ Product: `selecting → rendering → review → saving → saved` (or `failed`)
 3. The web app sends the refresh token, folder ID and account email to the API, which stores the token encrypted (`APP_ENCRYPTION_KEY`).
 4. Saves create subfolders and files in that folder as the Funky Design account.
 
+**As built (Phase 4):** Settings → **Connect Drive** goes to Google's consent screen (`openid email drive.file`, offline access, a state cookie). Google redirects to `AUTH_URL/api/drive/callback`; the web app hands the code to the API, which swaps it for the refresh token using `AUTH_GOOGLE_SECRET` and stores it encrypted with `APP_ENCRYPTION_KEY` (the secret and the token never reach the browser). **Pick the output folder** opens Google Picker with a short-lived access token from the API, `GOOGLE_PICKER_API_KEY` and `GOOGLE_CLOUD_PROJECT_NUMBER`; the API checks the folder lets this connection add files (`canAddChildren`). The writer (`api/drive_write.py`) can only create folders and upload files.
+
 `drive.file` is a non-sensitive scope, and apps using only non-sensitive scopes don't need Google's verification. So the OAuth app can be **published to production**. That matters: **in Testing, refresh tokens for External apps expire after 7 days.**
 
 **To confirm in Phase 4:** that a Picker-selected folder grants enough access under `drive.file` to create children. **Fallback:** the app creates its own top-level folder "Auto-Generated Designs + Mockups (app)", which `drive.file` can always write to, and tells the owner.
 
-**Sign-in:** Auth.js Google provider (openid, email, profile), with the app allowlist on top. The same Google Cloud project and audience (External, In production) serve both flows.
+**Sign-in (later, §2.2):** Auth.js Google provider (openid, email, profile), with the app allowlist on top. The same Google Cloud project, audience (External, In production) and OAuth client serve both flows.
 
 ---
 
@@ -508,7 +532,7 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 - Works on the prepared mockups until Phase 5: since Phase 2 closed (§2.2), 22 approved (16 for murals, 6 for patterns), picking from the design's own folder. The choice of 10 is narrower than on the full library, and a pattern listing can't have 10 different rooms yet (enough for the test, owner, 8 Dec 2026). The test is repeated on the full library in Phase 5.
 
 ### Phase 4: The app and review flow (3–4 days)
-- Google sign-in with the allowlist and two roles; New product, Progress, Review grid (all actions), History.
+- ~~Google sign-in with the allowlist and two roles~~ (moved out by the owner, 9 Dec 2026, §2.2); New product, Progress, Review grid (all actions), History.
 - Exports (§8); Drive connection (OAuth `drive.file` + Picker, §9); Save to Drive; audit log.
 - **Owner:** runs real products through it and sends feedback.
 - **Done when:** a complete product (upload → review → Save) works end to end without leaving the app, and the files appear correctly in Drive.
@@ -563,12 +587,13 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 
 ### C. Before launch (about 30 min)
 11. **Address:** pick a subdomain (e.g. `mockups.<domain>`). Add a DNS **A record** pointing to the VM's IPv4, then add the custom domain on the Elestio pipeline; SSL is automatic.
-12. **Google sign-in and the Drive connection:**
-    - In the Google Cloud console → **Google Auth Platform**: app name *Mockup Generator*, plus a support email.
-    - Audience: **External**, then **Publish app** (In production).
-    - **Clients → Create client → Web application**, with redirect URIs `https://mockups.<domain>/api/auth/callback/google` and the Drive-connect callback Claude specifies → put the ID and secret in `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`.
-    - **Credentials → API key**, restricted to the Picker API and the app's domain → `GOOGLE_PICKER_API_KEY`. Put the project number in `GOOGLE_CLOUD_PROJECT_NUMBER`.
-    - Then, in the app, signed in as Funky Design: **Settings → Connect Drive** → pick "Auto-Generated Designs + Mockups".
+12. **The Drive connection** (needed in Phase 4; Google sign-in comes later and adds one redirect URI):
+    - In the Google Cloud console → **Google Auth Platform → Branding**: app name *Mockup Generator*, plus a support email.
+    - **Audience:** External, then **Publish app** (In production).
+    - **Clients → Create client → Web application**, with the redirect URIs `https://mockup-generator-u48865.vm.elestio.app/api/drive/callback` and `http://localhost:3000/api/drive/callback` (later also the custom domain's, and `…/api/auth/callback/google` for sign-in) → put the ID and secret in `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`.
+    - **Credentials → Create credentials → API key**, restricted to the websites `https://mockup-generator-u48865.vm.elestio.app/*` and `http://localhost:3000/*` and to the **Google Picker API** → `GOOGLE_PICKER_API_KEY`. Put the project number in `GOOGLE_CLOUD_PROJECT_NUMBER`.
+    - On Elestio also set `AUTH_URL=https://mockup-generator-u48865.vm.elestio.app` and `APP_ENCRYPTION_KEY` (generate with `openssl rand -base64 32 | tr '+/' '-_'`). Locally `AUTH_URL=http://localhost:3000`.
+    - Then, in the app: **Settings → Connect Drive** as the Funky Design account → **Pick the output folder** → "Auto-Generated Designs + Mockups".
 13. **Users:** the owner's email first (admin); ops emails at handover (operators).
 
 ---
@@ -618,9 +643,9 @@ kie.ai prices are estimates from kie.ai/pricing on 7 Dec 2026 (1 credit ≈ $0.0
 1. ~~Decision 6: owner OK (§2.1).~~ Approved 7 Dec 2026.
 2. ~~fal.ai SAM 3 details~~ **Verified in Phase 1 (7 Dec 2026):** `fal-ai/sam-3/image`, one text `prompt` per request; the photo as a JPEG data URI; with `sync_mode` the masks come back inline as black-and-white PNGs at the input size, best first with scores; an absent object returns no masks; `X-Fal-Store-IO: 0` accepted; about 2 s per call, $0.005 each. Masks are good: SAM separates a moulded panel from the wall around it, a mirror's reflection from the wall, and leaves out furniture, plants and people in front.
 3. ~~Elestio pipeline type for a multi-service repo (Phase 2).~~ Decided 8 Dec 2026: Docker Compose (§4.2).
-4. `drive.file` + Picker: creating files inside the picked existing folder (Phase 4).
+4. `drive.file` + Picker: creating files inside the picked existing folder (Phase 4). Built: the API checks `canAddChildren` on the picked folder; to confirm with the owner's real connection.
 5. Upscaler choice: **Phase 1 uses Nano Banana 2.1 at 4K** ($0.045). It kept rooms aligned to under 1 px but shifts colours slightly and invents fine texture, so the original's colours are restored afterwards (RENDER_ENGINE §3.2). A dedicated upscaler wasn't compared; revisit only if the owner sees texture artefacts.
-6. Export JPG quality versus file size (Phase 4).
+6. ~~Export JPG quality versus file size (Phase 4).~~ Measured 9 Dec 2026: Etsy files step down from 88 to at most 80 to fit 1 MB (§2.2).
 7. ~~Mural default size when the user gives none~~ **Confirmed by the owner, 8 Dec 2026:** wall height × the artwork's aspect, or wall width when that's too narrow to cover the wall, cropped top or bottom; never stretched (§2.2).
 8. ~~**Etsy shape versus portrait mockups** (§8).~~ Decided 7 Dec 2026: mixed 4:3, 3:4 and square, first photo 4:3; room photos upscaled to 4K.
 9. ~~"With human/pet" slot~~ **Confirmed by the owner, 8 Dec 2026:** two slots, one with a person and one with a pet (§6.3).
