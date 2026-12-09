@@ -112,7 +112,8 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
           <DesignThumb productId={p.id} name={`${p.sku} – ${p.name}`} />
           <div className="flex min-w-0 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-2xl font-semibold tracking-tight">
+              {/* a long unbroken name (a pasted URL) breaks where it must instead of running off a phone's screen */}
+              <h1 className="min-w-0 text-2xl font-semibold tracking-tight wrap-anywhere">
                 {p.sku} – {p.name}
               </h1>
               <Chip variant="soft" color={PRODUCT_COLOR[p.status]}>
