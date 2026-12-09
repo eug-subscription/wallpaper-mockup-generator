@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 from api.settings import get_settings
+from engine.exports import close_up_box
 from engine.imaging import resize_long_side
 from engine.render import render
 from engine.template import Plane, Template
@@ -101,11 +102,9 @@ def preview_template(tpl: Template, side: int) -> Template:
 
 
 def close_up(image: np.ndarray, alpha: np.ndarray) -> np.ndarray:
-    """A detail crop of a wide render: the middle half of the wallpaper area (alpha at the image's size)."""
-    ys, xs = np.nonzero(alpha > 0.5)
-    cx, cy = (xs.min() + xs.max()) // 2, (ys.min() + ys.max()) // 2
-    w, h = (xs.max() - xs.min()) // 4, (ys.max() - ys.min()) // 4
-    return image[max(cy - h, 0) : cy + h, max(cx - w, 0) : cx + w]
+    """A detail close-up of a wide render, framed as Phase 4 will crop it (engine/exports.close_up_box)."""
+    x, y, w, h = close_up_box(alpha)
+    return image[y : y + h, x : x + w]
 
 
 def run_design(kind: str, path: Path) -> dict:

@@ -107,6 +107,8 @@ go with the design's, and whether a shopper for this design would picture it in 
 - themed: true when the room itself is themed to the design: a kids' room for a kids' design, a tropical or coastal \
 room for a tropical design, a botanical room for a botanical one, and so on.
 - reason: why, in under 15 words, for the shop's staff.
+People and pets in a photo are welcome (some listing photos need them): don't mark a room down for them, judge the \
+room itself.
 
 Design: {design}
 
@@ -149,6 +151,7 @@ SLOTS = (
     (10, "themed", "Room themed to the design"),
 )
 SCARCE = ("person", "pet", "candid")  # kept back from earlier slots when a room is the only one that has it
+SUITS = 0.6  # a person, pet or candid room fills its slot only when the model rates it this well (owner, 9 Dec 2026)
 MAX_PER_ROOM_TYPE = 3
 WEIGHTS = {"ai": 0.7, "palette": 0.2, "light": 0.1}
 SAME_TYPE_PENALTY = 0.15  # per earlier pick of the same room type
@@ -276,11 +279,11 @@ def _fits(need: str, c: dict, picks: list[dict]) -> bool:
     if need == "detail":
         return room["shot_type"] == "detail"
     if need == "person":
-        return room["people"] > 0
+        return room["people"] > 0 and c["ai"] >= SUITS
     if need == "pet":
-        return bool(room["pets"])
+        return bool(room["pets"]) and c["ai"] >= SUITS
     if need == "candid":
-        return room["candid"]
+        return room["candid"] and c["ai"] >= SUITS
     return c["themed"]  # themed
 
 
@@ -289,9 +292,17 @@ def choose(design: dict, rooms: dict[int, dict], ratings: dict[int, dict], aspec
 
     rooms: {mockup_id: room descriptor}, only selectable mockups; ratings: parse_ratings(); aspects: width / height.
     A slot no room fits takes the next best, marked `gap`; one detail slot may be a close-up crop of a wide pick.
+    A person, pet or candid room fits its slot only when the model rates it at least SUITS for this design.
     """
     cands = [
-        {"id": i, "room": r, "score": score(design, r, ratings[i]), **ratings[i], "aspect": aspects.get(i, 1.0)}
+        {
+            **ratings[i],
+            "id": i,
+            "room": r,
+            "ai": ratings[i]["score"],
+            "score": score(design, r, ratings[i]),
+            "aspect": aspects.get(i, 1.0),
+        }
         for i, r in rooms.items()
         if design["audience"] != "adult" or r["room_type"] not in KIDS_ROOMS
     ]

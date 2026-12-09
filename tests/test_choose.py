@@ -13,6 +13,7 @@ from api import db as dbmod
 from api.main import app
 from api.models import Mockup, now
 from engine import choose as ch
+from engine.exports import CLOSE_UP_CLEAR, close_up_box
 from tests.test_ai_clients import chat_reply, kie
 from tests.test_library import TOKEN, add, env  # noqa: F401 - env is a fixture
 
@@ -103,7 +104,7 @@ def test_slots_in_listing_order_with_specialists():
         9: room(room_type="bathroom"),
         10: room(room_type="dining"),
     }
-    scores = {i: 0.5 for i in rooms} | {6: 0.99}  # 6 is the best match, but slot 6 needs it
+    scores = {i: 0.7 for i in rooms} | {6: 0.99}  # 6 is the best match, but slot 6 needs it
     picks = ch.choose(DESIGN, rooms, rated(scores, themed={7, 8, 9}), {})
     assert [p["slot"] for p in picks] == list(range(1, 11))
     by = {p["slot"]: p["mockup_id"] for p in picks}
@@ -119,9 +120,28 @@ def test_slots_in_listing_order_with_specialists():
 
 def test_hero_leaves_the_only_pet_room_for_the_pet_slot():
     rooms = {1: room(shot_type="wide", pets=["dog"], room_type="hall"), 2: room(room_type="kids")}
-    picks = ch.choose(DESIGN, rooms, rated({1: 0.3, 2: 0.9}), {})
+    picks = ch.choose(DESIGN, rooms, rated({1: 0.65, 2: 0.9}), {})
     assert (picks[0]["mockup_id"], picks[0]["gap"]) == (2, True)  # no other wide room: next best, marked gap
     assert (picks[5]["mockup_id"], picks[5]["gap"]) == (1, False)
+
+
+def test_person_slot_only_with_a_room_that_suits():
+    rooms = {
+        1: room(shot_type="wide"),
+        2: room(shot_type="wide", room_type="bedroom"),
+        3: room(shot_type="detail", room_type="office"),
+        4: room(shot_type="detail", room_type="dining"),
+        5: room(people=1, room_type="hall"),  # rated below SUITS for this design
+        6: room(room_type="kitchen"),
+    }
+    picks = ch.choose(DESIGN, rooms, rated({1: 0.9, 2: 0.8, 3: 0.7, 4: 0.7, 5: 0.4, 6: 0.5}), {})
+    assert (picks[4]["mockup_id"], picks[4]["gap"]) == (6, True)  # the next best room instead
+
+
+def test_colours_count_in_the_score():
+    rooms = {1: room(shot_type="wide", palette_hex=["#ff0000"]), 2: room(shot_type="wide", room_type="bedroom")}
+    picks = ch.choose(DESIGN, rooms, rated({1: 0.8, 2: 0.8}), {})
+    assert picks[0]["mockup_id"] == 2  # same rating; 2's colours match the design's grey
 
 
 def test_room_type_capped_and_varied():
@@ -247,3 +267,16 @@ def test_api_choose_from_the_designs_folder(client, env, monkeypatch):  # noqa: 
     assert client.post("/choose", json={"kind": "mural", "image": b64(1600)}).status_code == 422
     assert client.post("/choose", json={"kind": "mural", "image": "not base64!"}).status_code == 422
     assert client.post("/choose", json={"kind": "border", "image": b64(800)}).status_code == 422
+
+
+def test_close_up_keeps_some_furniture_at_its_lower_edge():
+    alpha = np.zeros((300, 400), np.float32)
+    alpha[:210] = 1.0  # wall down to the skirting, floor below
+    alpha[150:210, 120:280] = 0.0  # a bed against the wall
+    x, y, w, h = close_up_box(alpha)
+    assert 0 <= x and 0 <= y and x + w <= 400 and y + h <= 300
+    assert w / h == pytest.approx(4 / 3, abs=0.05) and w == pytest.approx(200, abs=8)
+    box = alpha[y : y + h, x : x + w]
+    assert box[: h // 2].mean() >= CLOSE_UP_CLEAR and 0.6 <= box.mean() <= 0.9  # wallpaper on top, room at the bottom
+    full = np.ones((300, 400), np.float32)
+    assert close_up_box(full)[2] == pytest.approx(200, abs=8)  # a clear wall: half its width, all wallpaper
