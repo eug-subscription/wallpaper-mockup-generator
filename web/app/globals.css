@@ -3,6 +3,11 @@
 @import "@heroui-pro/react/css";
 @import "@heroui-pro/react/themes/glass";
 
+/* A focused field shows the focus ring only: glass gives fields a 1px border, which turned grey inside the ring. */
+:root {
+  --field-border-focus: transparent;
+}
+
 /* The glass theme blurs whatever is behind its surfaces: the page colour and the theme's soft gradient at the top. */
 @layer base {
   body {

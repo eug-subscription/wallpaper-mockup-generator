@@ -81,11 +81,18 @@ export function NewProductForm() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]">
+      {/* A fixed height on wide screens, so the drop zone doesn't follow the card's height as Pattern/Mural changes it */}
       <DropZone className="min-w-0">
-        <DropZone.Area onDrop={drop} className="min-h-80 flex-1">
+        <DropZone.Area onDrop={drop} className="min-h-80 lg:h-[32rem]">
           {preview ? (
-            // eslint-disable-next-line @next/next/no-img-element -- a local object URL
-            <img src={preview} alt="Design preview" className="max-h-[28rem] max-w-full rounded-lg object-contain" />
+            <div className="flex min-h-0 w-full flex-1 items-center justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element -- a local object URL */}
+              <img
+                src={preview}
+                alt="Design preview"
+                className="max-h-[28rem] max-w-full rounded-lg object-contain lg:max-h-full"
+              />
+            </div>
           ) : (
             <>
               <DropZone.Icon>
@@ -118,7 +125,8 @@ export function NewProductForm() {
         )}
       </DropZone>
 
-      <Card className="lg:self-start">
+      {/* fills the row, with the button pinned to the bottom, level with the drop zone */}
+      <Card>
         <Card.Content className="flex flex-col gap-6">
           <div className="flex flex-col gap-2">
             <span id="kind-label" className="text-sm font-medium">
@@ -175,7 +183,8 @@ export function NewProductForm() {
           </TextField>
 
           {warning && (
-            <Alert status="warning">
+            // on the subdued surface: an alert's own surface is the card's, so it vanished into it
+            <Alert status="warning" className="bg-surface-secondary">
               <Alert.Indicator />
               <Alert.Content>
                 <Alert.Description>{warning}</Alert.Description>
@@ -183,7 +192,7 @@ export function NewProductForm() {
             </Alert>
           )}
           {error && (
-            <Alert status="danger">
+            <Alert status="danger" className="bg-surface-secondary">
               <Alert.Indicator />
               <Alert.Content>
                 <Alert.Description>{error}</Alert.Description>
