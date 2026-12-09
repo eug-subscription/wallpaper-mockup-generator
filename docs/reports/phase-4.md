@@ -44,12 +44,12 @@
 - Etsy JPEGs step down from quality 88 to at most 80 to stay under 1 MB.
 
 ## What I need from you
-1. **Google setup** (HANDOVER §11, step 12, now for Drive only). ~~The OAuth client, the Picker API key and the project number~~: done 9 Dec 2026, locally and on Elestio, the same values in both (checked by hash, not printed). Google accepts the client with both callback addresses. **Still missing on Elestio: `AUTH_URL=https://mockup-generator-u48865.vm.elestio.app`.** The check found a bug, now fixed: Connect Drive was answered once at build time, when the Google values were empty, so it always said "not configured"; it now reads them on each request.
+1. ~~**Google setup**~~ (HANDOVER §11, step 12): done 9 Dec 2026, locally and on Elestio, the same values in both (checked by hash, not printed). On the way: the app had to be published (Branding needs the shop's home page and privacy policy first), and Google's consent screen shows Drive as a checkbox to tick. The check also found a bug, now fixed: Connect Drive was answered once at build time, when the Google values were empty, so it always said "not configured"; it now reads them on each request.
 2. ~~OK to push~~, ~~OK to check the server's upload limit~~, ~~OK to spend up to $0.10~~: all given 9 Dec 2026. Pushed and live; Elestio's proxy allows uploads up to 5 GB (`client_max_body_size 5120M`), so large designs are fine; nothing changed on the server.
-3. **Then:** Connect Drive in Settings (as Funky Design), pick "Auto-Generated Designs + Mockups", and run a real product through to Save.
+3. ~~Connect Drive and pick the folder~~: done 9 Dec 2026 on the live app, as the Funky Design account; the folder passes the app's check that it can add files. **Now: run one real product on the live app through to Save.**
 
 ## Risks
-- **Saving to your Drive isn't proven yet.** Google's `drive.file` access should let the app add files to the folder you pick in Picker, and the app checks this when you pick. The fallback is a folder the app creates itself (HANDOVER §9).
+- **Saving to your Drive isn't proven yet** (the picked folder passes the app's check; the first upload proves it). Google's `drive.file` access should let the app add files to the folder you pick in Picker, and the app checks this when you pick. The fallback is a folder the app creates itself (HANDOVER §9).
 - **Elestio's proxy refuses Next.js server-action form posts** (a security rule it adds). The app's actions don't use them, and the upload is a plain form post, but future form-based actions must avoid them.
 - **No sign-in:** anyone with the password can do everything, and the audit log records your admin email for every action.
 - **Patterns can't swap yet:** "For patterns" has only 6 approved rooms, all used in every set. Phase 5's library fixes this.
