@@ -359,6 +359,13 @@ def product_file(product_id: int, name: str) -> FileResponse:
     return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
+@router.get("/products/{product_id}/design")
+def product_design(product_id: int, db: Db) -> FileResponse:
+    """The design at most 1024 px, for the product page's thumbnail; the file as uploaded is never served."""
+    path = _call(products.design_preview, db, get_settings().data_dir, product_id)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
 @router.post("/products/{product_id}/approve-all")
 def approve_all(product_id: int, db: Db, user: User) -> dict:
     _call(products.approve_all, db, product_id, user)

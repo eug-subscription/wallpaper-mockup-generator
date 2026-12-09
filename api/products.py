@@ -58,6 +58,7 @@ SWAP_CHOICES = 5
 EDITABLE = ("rendering", "review")  # a product's slots can change only before Save
 BUSY = ("queued", "rendering")
 PREVIEW_NAME = re.compile(r"^\d+-v\d+(-full)?\.jpg$")
+DESIGN_PREVIEW = "preview.jpg"  # in designs/<id>/, beside the design as uploaded
 FOLDER_DASH = " – "  # `SKU – Design name` (decision 2)
 
 
@@ -153,6 +154,22 @@ def load_design(data_dir: Path, p: Product) -> np.ndarray:
     return img
 
 
+def design_preview(db: Session, data_dir: Path, product_id: int) -> Path:
+    """The design at most 1024 px on the long side, for the product page (display only). Selection writes it from
+    the chat model's copy; a product made before that gets one on first request."""
+    p = _product(db, product_id)
+    path = design_dir(data_dir, p.id) / DESIGN_PREVIEW
+    if not path.is_file():
+        _write_preview(path, resize_long_side(load_design(data_dir, p), choose.MAX_DESIGN_SIDE))
+    return path
+
+
+def _write_preview(path: Path, image: np.ndarray) -> None:
+    tmp = path.with_name(f".{path.name}")  # written whole, then renamed, so a reader never sees half a file
+    cv2.imwrite(str(tmp), image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    tmp.replace(path)
+
+
 def select_product(product_id: int, ai, data_dir: Path, sam=None) -> list[tuple[int, int]]:
     """Describe the design from a copy at most 1024 px, pick the 10 and record a render per slot. Returns the
     (render id, version) pairs to render; the caller queues them."""
@@ -161,6 +178,7 @@ def select_product(product_id: int, ai, data_dir: Path, sam=None) -> list[tuple[
         if p is None or p.status != "selecting":
             return []
         copy = resize_long_side(load_design(data_dir, p), choose.MAX_DESIGN_SIDE)
+        _write_preview(design_dir(data_dir, p.id) / DESIGN_PREVIEW, copy)
         result = choose.choose_for(db, copy, p.kind, ai, data_dir, sam)
         p.design_json = result["design"] | {"folder": result["folder"], "rooms": result["rooms"]}
         repeat = p.repeat_in or float(setting(db, "pattern_repeat_in"))

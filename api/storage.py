@@ -13,9 +13,10 @@ record/               the mockup's model answers, replayed when it's prepared ag
 
 Review designs (the test set's Patterns and Murals) live in review_designs/{pattern,mural}/ (scripts/review_designs.py).
 
-Per product (Phase 4): designs/<id>/design.<ext> is the design as uploaded, untouched; renders/<id>/ holds the review
-grid's previews (<render id>-v<version>.jpg, 1600 px) and full-size views (<render id>-v<version>-full.jpg);
-exports/<id>/{Etsy,Shopify}/ the files written at Save, as uploaded to Drive.
+Per product (Phase 4): designs/<id>/design.<ext> is the design as uploaded, untouched, and preview.jpg a copy at most
+1024 px for the product page; renders/<id>/ holds the review grid's previews (<render id>-v<version>.jpg, 1600 px) and
+full-size views (<render id>-v<version>-full.jpg); exports/<id>/{Etsy,Shopify}/ the files written at Save, as
+uploaded to Drive.
 
 AI and SAM results are cached by content hash in cache/ai and cache/sam3, so re-preparing (a fix, a template
 version bump) repeats no paid call whose input is unchanged.

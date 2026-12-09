@@ -18,3 +18,119 @@
     color: var(--foreground);
   }
 }
+
+/* Waiting slots on the product page: a halftone dot grid with soft bands of colour drifting through it. The dots
+   are a fixed mask and only the bands move, by transform, so ten at once stay smooth. */
+@layer components {
+  .halftone {
+    --ht-pitch: 7px;
+    --ht-1: oklch(0.55 0.16 300);
+    --ht-2: oklch(0.58 0.12 230);
+    --ht-3: oklch(0.6 0.14 155);
+    --ht-4: oklch(0.62 0.15 35);
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background-color: color-mix(in oklab, var(--foreground) 7%, transparent);
+    mask-image:
+      radial-gradient(circle, #000 1.7px, transparent 2.4px),
+      linear-gradient(to right, transparent, #000 12%, #000 88%, transparent),
+      linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
+    mask-size:
+      var(--ht-pitch) var(--ht-pitch),
+      100% 100%,
+      100% 100%;
+    mask-repeat: repeat, no-repeat, no-repeat;
+    mask-composite: intersect;
+  }
+
+  .dark .halftone {
+    --ht-1: oklch(0.82 0.12 300);
+    --ht-2: oklch(0.84 0.1 220);
+    --ht-3: oklch(0.86 0.12 150);
+    --ht-4: oklch(0.85 0.11 60);
+  }
+
+  .halftone::before,
+  .halftone::after {
+    content: "";
+    position: absolute;
+    inset: -40%;
+    will-change: transform;
+    animation-delay: var(--ht-delay, 0s);
+    animation-direction: alternate;
+    animation-iteration-count: infinite;
+    animation-timing-function: ease-in-out;
+  }
+
+  /* a curved band, like a wave crest */
+  .halftone::before {
+    background: radial-gradient(
+      ellipse 50% 32% at 35% 62%,
+      transparent 47%,
+      var(--ht-1) 54%,
+      var(--ht-2) 59%,
+      var(--ht-3) 64%,
+      transparent 71%
+    );
+    animation-name: halftone-a;
+    animation-duration: 7s;
+  }
+
+  /* a straight band crossing it the other way */
+  .halftone::after {
+    background: linear-gradient(
+      125deg,
+      transparent 41%,
+      var(--ht-3) 47%,
+      var(--ht-4) 51%,
+      var(--ht-1) 55%,
+      transparent 61%
+    );
+    opacity: 0.75;
+    animation-name: halftone-b;
+    animation-duration: 11s;
+  }
+
+  @keyframes halftone-a {
+    from {
+      transform: translate(-18%, 14%) rotate(-10deg);
+    }
+    to {
+      transform: translate(16%, -14%) rotate(12deg);
+    }
+  }
+
+  @keyframes halftone-b {
+    from {
+      transform: translate(24%, -12%);
+    }
+    to {
+      transform: translate(-24%, 12%);
+    }
+  }
+
+  /* A finished render is hung like wallpaper: drops fall in, top to bottom, one after another from the left. Each
+     drop is a copy of the picture clipped to its strip (--l and --r are the strip's insets). */
+  .hang-drop {
+    animation: hang-drop 650ms cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  }
+
+  @keyframes hang-drop {
+    from {
+      clip-path: inset(0 var(--r) 100% var(--l));
+    }
+    to {
+      clip-path: inset(0 var(--r) 0 var(--l));
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .halftone::before,
+    .halftone::after,
+    .hang-drop {
+      animation: none;
+    }
+  }
+}

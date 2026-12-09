@@ -182,6 +182,19 @@ def test_upload_to_review(app_env):
     assert shown[1]["alternatives"] and all(a["mockup_id"] != shown[1]["mockup_id"] for a in shown[1]["alternatives"])
 
 
+def test_design_preview(app_env):
+    client, run, data_dir, *_ = app_env
+    p = new_product(client, run)
+    path = data_dir / "designs" / str(p["id"]) / "preview.jpg"
+    assert path.is_file()  # written at selection, from the chat model's copy
+    img = client.get(f"/products/{p['id']}/design")
+    assert img.status_code == 200
+    assert cv2.imdecode(np.frombuffer(img.content, np.uint8), 1).shape[:2] == (900, 450)  # at most 1024 px
+    path.unlink()  # a product made before previews existed gets one on first request
+    assert client.get(f"/products/{p['id']}/design").status_code == 200 and path.is_file()
+    assert client.get("/products/999/design").status_code == 404
+
+
 def test_rejects_a_bad_upload(app_env):
     client, *_ = app_env
     q = {"kind": "mural", "sku": "EM1", "name": "Waves", "filename": "waves.png"}
