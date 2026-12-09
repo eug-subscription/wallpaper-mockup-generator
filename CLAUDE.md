@@ -12,7 +12,7 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
 ## Working agreement
 - **Work phase by phase** (HANDOVER §10). At the end of a phase, write `docs/reports/phase-N.md` and **stop**. Wait for the owner's go-ahead before starting the next phase, even if it looks obvious.
 - Report format: result first, then numbers (pass rates, timings, costs), then how to see it (commands, links to contact sheets), what I need from you, risks, and the next phase's plan. Short and direct.
-- Within a phase, keep a task list, make small commits with clear messages, and keep `main` green. From Phase 2, every push to `main` deploys to Elestio, so only merge passing work.
+- Within a phase, keep a task list, make small commits with clear messages, and keep `main` green. Every push to `main` runs the build gate (`.github/workflows/gate.yml`, 9 Dec 2026): when the Python tests pass and the Docker images build, it moves `production`, which Elestio deploys. Docs-only pushes don't deploy. A failed gate leaves the live app on the last good build; still only merge passing work.
 - Only ask the owner for genuine product decisions or things only they can do (HANDOVER §11, §14). Otherwise pick the sensible default, write it down in the report, and carry on.
 - When a decision changes, update HANDOVER §2 (with the date) and any affected section in the same commit.
 - The owner is Eugene. He prefers British English, concise answers, no fluff, and copy-paste-ready instructions.

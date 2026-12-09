@@ -64,6 +64,9 @@
 - **Patterns can't swap yet:** "For patterns" has only 6 approved rooms, all used in every set. Phase 5's library fixes this.
 - **The test designs are low resolution** (EM321: 17 px per inch, so the warning shows). Real print files should be well above 40.
 
+## Build gate (added 9 Dec 2026, your choice)
+Elestio stops the whole app on each deploy, so a failed build could have left it down. Now every push to `main` runs the tests and builds the images on GitHub first (`.github/workflows/gate.yml`); only when they pass does the `production` branch move, and Elestio deploys `production`. A failed build shows as a red run under the repo's **Actions** tab, and the live app keeps the last good version. Your part: `HEROUI_AUTH_TOKEN` as a GitHub Actions secret, and Elestio's pipeline switched from `main` to `production`.
+
 ## Next: Phase 5, launch (HANDOVER §10), after your go-ahead
 - **Prepare the rest of the library:** 164 photos (94 for murals, 70 for patterns), about $24, 2 at a time on the server; turn automatic preparation on; repeat the Phase 3 picking test on the full library. You go through the new mockups once, and look again at 19, 35 and 243.
 - **Production:** error alerts, a tested database-backup restore, and cleanup of old renders and exports 30 days after Save (templates kept).

@@ -1,0 +1,58 @@
+# Build gate (HANDOVER §4.2, owner 9 Dec 2026): Elestio deploys the `production` branch, and this moves it to a
+# commit on `main` only when the Python tests pass and the Docker images build as Elestio builds them, so a broken
+# build never reaches the server and the live app keeps running the last good version. Docs-only pushes don't run it
+# (nothing to deploy); the next code push carries them along.
+name: Gate
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: gate
+  cancel-in-progress: true # a newer push supersedes this one: only the newest commit is promoted
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the images as Elestio does
+        env:
+          # HeroUI Pro's CI/CD token, a build secret of the web image (docker-compose.yml); 5,000 downloads a day
+          HEROUI_AUTH_TOKEN: ${{ secrets.HEROUI_AUTH_TOKEN }}
+        run: |
+          touch .env  # the services' env_file; nothing in it is needed to build
+          docker compose build
+
+  promote:
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move production to this commit (fast-forward only, never forced)
+        run: git push origin "${GITHUB_SHA}:refs/heads/production"
