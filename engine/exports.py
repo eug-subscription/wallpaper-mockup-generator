@@ -1,13 +1,19 @@
-"""Export specs and crop maths (HANDOVER §8). Specs move into admin settings in Phase 2.
+"""Export specs, crop maths, file names and JPEG encoding (HANDOVER §8).
 
 Etsy shapes are mixed (owner, 7 Dec 2026): each image takes the shape closest to its mockup, and slot 1, the
 listing's first photo, is always 4:3 landscape. Shopify is always square.
+
+Crops are boxes in shares of the photo's width and height (x, y, w, h), so they apply at any resolution: the review
+grid's 1600 px preview and the export render alike (engine/render/view.py).
 """
 
+import io
 from dataclasses import dataclass
+from functools import lru_cache
 
 import cv2
 import numpy as np
+from PIL import Image, ImageCms
 
 
 @dataclass(frozen=True)
@@ -21,7 +27,12 @@ ETSY_LANDSCAPE = ExportSpec("etsy", 3000, 2250)
 ETSY_PORTRAIT = ExportSpec("etsy", 2250, 3000)
 ETSY_SQUARE = ExportSpec("etsy", 2250, 2250)
 SHOPIFY = ExportSpec("shopify", 2048, 2048)
+ETSY_SHAPES = {"landscape": ETSY_LANDSCAPE, "portrait": ETSY_PORTRAIT, "square": ETSY_SQUARE}
 SQUARE_BAND = 0.1  # aspect within ±10% of 1:1 counts as square
+JPEG_QUALITY = 88  # start value (HANDOVER §8): Etsy notes files over 1 MB can fail on slow connections
+SAFE_ZONE = 0.7  # the wall's centroid stays inside the crop's middle 70%, so Etsy's thumbnail crops don't cut it
+
+Box = tuple[float, float, float, float]  # x, y, w, h as shares of the photo's width and height
 
 
 def etsy_spec(width: int, height: int, slot: int | None = None) -> ExportSpec:
@@ -36,6 +47,92 @@ def etsy_spec(width: int, height: int, slot: int | None = None) -> ExportSpec:
 
 def specs_for(width: int, height: int, slot: int | None = None) -> tuple[ExportSpec, ExportSpec]:
     return etsy_spec(width, height, slot), SHOPIFY
+
+
+def shape_of(spec: ExportSpec) -> str:
+    return next(k for k, v in ETSY_SHAPES.items() if v == spec)
+
+
+def fit_box(box: Box, spec: ExportSpec, width: int, height: int, within: Box = (0.0, 0.0, 1.0, 1.0)) -> Box:
+    """The box with the export's exact shape: the largest that fits `within` (the photo, or a close-up), centred
+    where `box` is centred, kept inside `within`. Used to turn a stored or dragged crop into the exact export box."""
+    wx, wy, ww, wh = within[0] * width, within[1] * height, within[2] * width, within[3] * height
+    cw, ch = largest_crop(round(ww), round(wh), spec)
+    cx, cy = (box[0] + box[2] / 2) * width, (box[1] + box[3] / 2) * height
+    x = min(max(cx - cw / 2, wx), wx + ww - cw)
+    y = min(max(cy - ch / 2, wy), wy + wh - ch)
+    return x / width, y / height, cw / width, ch / height
+
+
+def default_crop(alpha: np.ndarray, spec: ExportSpec, within: Box = (0.0, 0.0, 1.0, 1.0)) -> Box:
+    """The export crop (HANDOVER §8): the largest box of the export's shape inside `within`, placed to show the most
+    wallpaper while the wallpaper's centroid stays inside the crop's middle SAFE_ZONE. Nearest the centroid on a
+    tie; centred on it when no placement keeps it in the zone."""
+    h, w = alpha.shape[:2]
+    k = 256 / max(h, w)
+    small = cv2.resize(alpha.astype(np.float32), (max(1, round(w * k)), max(1, round(h * k))), cv2.INTER_AREA)
+    sh, sw = small.shape
+    x0, y0 = round(within[0] * sw), round(within[1] * sh)
+    x1, y1 = round((within[0] + within[2]) * sw), round((within[1] + within[3]) * sh)
+    region = small[y0:y1, x0:x1]
+    cw, ch = largest_crop(x1 - x0, y1 - y0, spec)
+    total = float(region.sum())
+    if total <= 0:
+        mx, my = (x1 - x0) / 2, (y1 - y0) / 2
+    else:
+        ys, xs = np.mgrid[0 : y1 - y0, 0 : x1 - x0]
+        mx, my = float((xs * region).sum() / total), float((ys * region).sum() / total)
+    ii = cv2.integral(region)
+    margin_x, margin_y = (1 - SAFE_ZONE) / 2 * cw, (1 - SAFE_ZONE) / 2 * ch
+    best = None
+    for y in range(0, (y1 - y0) - ch + 1):
+        for x in range(0, (x1 - x0) - cw + 1):
+            inside = x + margin_x <= mx <= x + cw - margin_x and y + margin_y <= my <= y + ch - margin_y
+            if not inside:
+                continue
+            area = ii[y + ch, x + cw] - ii[y, x + cw] - ii[y + ch, x] + ii[y, x]
+            off = abs(x + cw / 2 - mx) + abs(y + ch / 2 - my)
+            key = (-round(float(area), 3), off)
+            if best is None or key < best[0]:
+                best = (key, x, y)
+    if best is None:
+        x = min(max(round(mx - cw / 2), 0), (x1 - x0) - cw)
+        y = min(max(round(my - ch / 2), 0), (y1 - y0) - ch)
+    else:
+        _, x, y = best
+    box = ((x0 + x) / sw, (y0 + y) / sh, cw / sw, ch / sh)
+    return fit_box(box, spec, w, h, within)
+
+
+ROOM_WORDS = {
+    "living": "living-room",
+    "dining": "dining-room",
+    "kids": "kids-room",
+    "hall": "hallway",
+    "other": "room",
+    None: "room",
+}
+SLOT_WORDS = {"wide": "wide", "wide_other": "wide", "detail": "detail", "person": "person", "pet": "pet"}
+
+
+def export_name(n: int, room_type: str | None, need: str, crop: str | None = None) -> str:
+    """The file name in listing order (decision 2): 01-living-room-wide.jpg, 03-bedroom-detail.jpg, …"""
+    kind = "detail" if crop else SLOT_WORDS.get(need, need)
+    return f"{n:02d}-{ROOM_WORDS.get(room_type, room_type)}-{kind}.jpg"
+
+
+@lru_cache
+def srgb_profile() -> bytes:
+    return ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+
+
+def encode_jpeg(image: np.ndarray, quality: int = JPEG_QUALITY) -> bytes:
+    """A BGR uint8 image as an sRGB JPG with the sRGB ICC profile embedded and no other metadata (HANDOVER §8)."""
+    out = io.BytesIO()
+    Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB)).save(
+        out, "JPEG", quality=quality, icc_profile=srgb_profile(), optimize=True
+    )
+    return out.getvalue()
 
 
 def largest_crop(width: int, height: int, spec: ExportSpec) -> tuple[int, int]:

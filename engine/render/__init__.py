@@ -26,14 +26,16 @@ def render(
     kind: Literal["mural", "pattern"] = "mural",
     size_in: tuple[float, float] | None = None,
     offset_in: float | None = None,
+    offset_y_in: float | None = None,
 ) -> Rendered:
     """Place a BGR uint8 design on the template's wall.
 
     Mural: size_in is the mural's (width, height); default the area's height, width from the artwork.
     Pattern: size_in[0] is the repeat width; default 28 in.
+    offset_in, offset_y_in: the mural's offset from the area's top-left in inches (default: placed automatically).
     """
     if kind == "mural":
-        D, placement, M = place_mural(design, tpl, size_in, offset_in)
+        D, placement, M = place_mural(design, tpl, size_in, offset_in, offset_y_in)
     elif kind == "pattern":
         D, placement, M = tile_pattern(design, tpl, size_in[0] if size_in else DEFAULT_REPEAT_IN)
     else:

@@ -26,14 +26,14 @@ def saliency(design):
     return cv2.GaussianBlur(s, (0, 0), max(design.shape[:2]) / 100)
 
 
-def place_mural(design, tpl: Template, size_in=None, offset_in=None):
+def place_mural(design, tpl: Template, size_in=None, offset_in=None, offset_y_in=None):
     """Warp a mural onto the wallpaper area (with several walls, the area on the unfolded wall: it spans them).
 
     Default size: the area's height, width from the artwork. If that's narrower than the area, the mural takes the
     area's width instead and is cropped top or bottom, so it always covers the whole area, like a made-to-measure
     mural. The offset along the axis with spare artwork shows as much salient artwork as possible on visible,
-    unblocked wall, unless given (offset_in: horizontal, inches). Returns (warped design, placement, M) where M maps
-    design pixels to image pixels.
+    unblocked wall, unless given (offset_in: horizontal, offset_y_in: vertical, inches from the area's top-left, as
+    `placement` reports them). Returns (warped design, placement, M) where M maps design pixels to image pixels.
     """
     W, H = tpl.size
     x0, y0, x1, y1 = tpl.strip_area()
@@ -54,10 +54,12 @@ def place_mural(design, tpl: Template, size_in=None, offset_in=None):
     ox, oy = x0 + (aw - mw) / 2, y0 + (ah - mh) / 2
     if offset_in is not None:
         ox = x0 + offset_in
+    if offset_y_in is not None:
+        oy = y0 + offset_y_in
     candidates = []
     if offset_in is None and mw > aw + 0.5:
         candidates = [(off, oy) for off in np.linspace(x0 - (mw - aw), x0, OFFSETS)]
-    elif mh > ah + 0.5:
+    elif offset_y_in is None and mh > ah + 0.5:
         candidates = [(ox, off) for off in np.linspace(y0 - (mh - ah), y0, OFFSETS)]
     if candidates:
         sal = saliency(d)

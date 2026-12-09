@@ -328,6 +328,8 @@ def choose(
     A slot no room fits takes the next best, marked `gap`; one detail slot may be a close-up crop of a wide pick.
     A room fits a slot only when the model rates it at least SUITS for this design.
     A mural with a main subject (`focal`) skips walls showing less than FOCAL_MIN_SHARE of it, and gets no crop.
+    Each pick lists `alternatives` for a swap in review: the other rooms, those that fit the slot first, best first
+    (for a close-up crop, rooms that aren't detail shots already).
     """
     areas = areas or {}
     cands = [
@@ -359,23 +361,29 @@ def choose(
                     reserved.add(only[0])
         fits = [c for c in fits if c["id"] not in reserved] or (fits if need in SCARCE else [])
         pick = {"slot": slot, "need": need, "label": label, "mockup_id": None, "room_type": None, "crop": None}
+
+        def value(c, slot=slot):
+            v = c["score"] - SAME_TYPE_PENALTY * per_type[c["room"]["room_type"]]
+            return v - (PORTRAIT_PENALTY if slot == 1 and c["aspect"] < PORTRAIT_BELOW else 0.0)
+
+        def alternatives(chosen, crop=None, need=need):
+            others = [c for c in cands if c["id"] != chosen and not (crop and c["room"]["shot_type"] == "detail")]
+            others.sort(key=lambda c: (not _fits(need, c, picks), -value(c)))
+            return [c["id"] for c in others]
+
         if not fits and need == "detail" and not design.get("focal") and not any(p["crop"] for p in picks):
             wide = next((p for p in picks if p["need"].startswith("wide") and not p["gap"] and p["mockup_id"]), None)
             if wide:  # "a detail crop of a wide shot can fill one" (§6.3)
                 picks.append(
                     pick
                     | {k2: wide[k2] for k2 in ("mockup_id", "room_type", "score", "reason")}
-                    | {"crop": "detail", "gap": False}
+                    | {"crop": "detail", "gap": False, "alternatives": alternatives(wide["mockup_id"], "detail")}
                 )
                 continue
         choices = fits or [c for c in pool if c["id"] not in reserved]  # a gap never takes a kept room
         if not choices:
-            picks.append(pick | {"score": None, "reason": "", "gap": True})
+            picks.append(pick | {"score": None, "reason": "", "gap": True, "alternatives": alternatives(None)})
             continue
-
-        def value(c, slot=slot):
-            v = c["score"] - SAME_TYPE_PENALTY * per_type[c["room"]["room_type"]]
-            return v - (PORTRAIT_PENALTY if slot == 1 and c["aspect"] < PORTRAIT_BELOW else 0.0)
 
         best = max(choices, key=value)
         used.add(best["id"])
@@ -388,6 +396,7 @@ def choose(
                 "score": round(best["score"], 3),
                 "reason": best["reason"],
                 "gap": not fits,
+                "alternatives": alternatives(best["id"]),
             }
         )
     return picks
