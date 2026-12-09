@@ -85,8 +85,9 @@ damask, chinoiserie or art deco.
 child's room, "any" when it suits both.
 - palette_hex: its three to five main colours as #rrggbb.
 - mood: one to three words, such as calm, bold, moody, playful or fresh.
-- focal: true when it has a main subject that must stay whole, such as a person, an animal or a building; false for \
-abstract, all-over or texture-like art."""
+- focal: true only when it shows a figure, an animal or a building that would look wrong cut in half, such as a \
+rider on a horse or a portrait; false for leaves, flowers, landscapes, abstract and all-over art, which can be \
+cropped anywhere."""
 
 DESIGN_SCHEMA = {
     "type": "object",
@@ -154,7 +155,9 @@ SLOTS = (
     (10, "themed", "Room themed to the design"),
 )
 SCARCE = ("person", "pet", "candid")  # kept back from earlier slots when a room is the only one that has it
-SUITS = 0.6  # a person, pet or candid room fills its slot only when the model rates it this well (owner, 9 Dec 2026)
+# a room fits a slot only when the model rates it this well for the design; otherwise the slot takes the next best
+# (owner, 9 Dec 2026, for the person, pet and candid slots; then every slot, after a poor wide room became a hero)
+SUITS = 0.6
 # a mural with a main subject skips walls that would show less than this share of the artwork: on narrow walls the
 # subject was cut (owner's round-1 notes, 9 Dec 2026: "head cut off" on walls showing 33% and 44%; all kept ≥ 68%)
 FOCAL_MIN_SHARE = 0.6
@@ -278,6 +281,8 @@ def score(design: dict, room: dict, rating: dict) -> float:
 
 def _fits(need: str, c: dict, picks: list[dict]) -> bool:
     room = c["room"]
+    if c["ai"] < SUITS:
+        return False
     if need == "wide":
         return room["shot_type"] == "wide"
     if need == "wide_other":
@@ -286,11 +291,11 @@ def _fits(need: str, c: dict, picks: list[dict]) -> bool:
     if need == "detail":
         return room["shot_type"] == "detail"
     if need == "person":
-        return room["people"] > 0 and c["ai"] >= SUITS
+        return room["people"] > 0
     if need == "pet":
-        return bool(room["pets"]) and c["ai"] >= SUITS
+        return bool(room["pets"])
     if need == "candid":
-        return room["candid"] and c["ai"] >= SUITS
+        return room["candid"]
     return c["themed"]  # themed
 
 
@@ -321,7 +326,7 @@ def choose(
     rooms: {mockup_id: room descriptor}, only selectable mockups; ratings: parse_ratings(); aspects: photo width /
     height; areas: wallpaper area width / height (area_aspect).
     A slot no room fits takes the next best, marked `gap`; one detail slot may be a close-up crop of a wide pick.
-    A person, pet or candid room fits its slot only when the model rates it at least SUITS for this design.
+    A room fits a slot only when the model rates it at least SUITS for this design.
     A mural with a main subject (`focal`) skips walls showing less than FOCAL_MIN_SHARE of it, and gets no crop.
     """
     areas = areas or {}

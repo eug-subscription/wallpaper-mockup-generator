@@ -138,6 +138,12 @@ def test_person_slot_only_with_a_room_that_suits():
     assert (picks[4]["mockup_id"], picks[4]["gap"]) == (6, True)  # the next best room instead
 
 
+def test_hero_must_suit_the_design():
+    rooms = {1: room(shot_type="wide", room_type="hall"), 2: room(room_type="kids")}
+    picks = ch.choose(DESIGN, rooms, rated({1: 0.4, 2: 0.8}), {})
+    assert (picks[0]["mockup_id"], picks[0]["gap"]) == (2, True)  # the only wide room doesn't suit: the best room
+
+
 def test_colours_count_in_the_score():
     rooms = {1: room(shot_type="wide", palette_hex=["#ff0000"]), 2: room(shot_type="wide", room_type="bedroom")}
     picks = ch.choose(DESIGN, rooms, rated({1: 0.8, 2: 0.8}), {})

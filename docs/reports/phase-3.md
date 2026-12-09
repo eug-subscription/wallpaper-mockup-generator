@@ -49,6 +49,27 @@
 3. **OK to push** when you're happy. The deploy adds the picker and the gaps report to the server, and preparation starts describing rooms. Nothing changes for your 22 approved mockups.
 4. **OK to copy the 22 room descriptions to the server** (two small files per mockup, free). Otherwise the server describes them itself on first use, for about $0.02.
 
+## Round 1 of your review (9 Dec 2026)
+**You kept 36 of 41 picks.** On the murals that was 9, 9 and 7 of 10, so two of the three designs pass the 8-of-10 bar. You kept every room the two pattern designs got.
+
+| Design | Kept | Swapped, with your note |
+|---|---|---|
+| EM321 tropical leaves | 9 of 10 | 3, the close-up: "i can see only design. no mockup" |
+| EM324 alcohol ink | 9 of 10 | 3, the close-up: "doesn't look good with only two lamps" |
+| Product497 horse and rider | 7 of 10 | 3, the close-up, and 4 (#348): "head cut of"; 5 (#195): "mural image is rotated unnaturally and horse head cut of" |
+| EM319 botanical pattern | 5 of 5 | none |
+| EM323 kids' dogs pattern | 6 of 6 | none |
+
+**Changes after round 1:**
+- **Close-ups include some furniture** (your answer): a crop is mostly wallpaper with some of the room at its lower edge, such as the headboard and pillows, the sofa, the wainscoting, or the skirting and floor.
+- **Person, pet and candid slots only when the room suits the design** (your answer): the model must rate it at least 0.6 of 1; otherwise the slot gets the next best room. The rating prompt now says people and pets are welcome, because the model had marked rooms down just for having them.
+- **Murals with a main subject skip narrow walls:**
+  - **The cause:** the rider's head was cut on the two walls that show least of a wide mural, 348 (44% of the artwork) and 195 (33%). Every room you kept shows at least 68%.
+  - **The rule:** the design description now says whether a mural has a main subject (a person, an animal, a building). Such a mural skips walls showing less than 60% of it, and gets no close-up crop.
+  - **Unchanged:** abstract and all-over murals, whose crops you kept.
+- **A bug fix:** the AI's rating had overwritten the combined score, so the colour and light match never counted. Some picks move because of it.
+- Your round-1 marks are saved in `scripts/out/choose/marks-round1.json`, and the round-1 picks in `results-round1.json`.
+
 ## Decisions I took (recorded in HANDOVER §2.2 and §6)
 - I used new room descriptions from the plate rather than the Phase 2 ones (above).
 - `rate` in the AI provider became a general text-only `ask` call; the rating prompt lives with the picking code.
