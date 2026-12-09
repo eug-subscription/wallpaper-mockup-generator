@@ -128,8 +128,8 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
             </p>
             {subject && <p className="text-sm text-muted">The design, as the AI read it: {subject}</p>}
             {p.resolution.warning && (
-              <p className="flex items-center gap-1.5 text-sm text-warning">
-                <TriangleExclamation className="size-4 shrink-0" />
+              <p className="flex items-start gap-1.5 text-sm text-warning">
+                <TriangleExclamation className="mt-0.5 size-4 shrink-0" />
                 {p.resolution.warning}
               </p>
             )}

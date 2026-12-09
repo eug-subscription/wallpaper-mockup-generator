@@ -4,20 +4,27 @@ export function inCm(inches: number, digits = 1): string {
   return `${r(inches)} in (${r(inches * 2.54)} cm)`;
 }
 
-// Resolution warning thresholds, as api/products.py (calibrated on the 22 approved rooms, 9 Dec 2026).
+// Resolution warning thresholds, as api/products.py (which explains the calibration, 9 Dec 2026). Patterns: design
+// px per inch at the repeat. Murals: px per inch when the mural covers a typical mural wall (128 × 100 in).
 export const MIN_PPI = 40;
 export const CLOSE_UP_PPI = 90;
-export const MURAL_HEIGHT_IN = 96;
+export const MURAL_WALL_IN = [128, 100] as const;
+export const MURAL_ROOM_PPI = 17;
+export const MURAL_CLOSE_UP_PPI = 26;
 
 // Worded in the file's own pixels, against the size needed (owner, 9 Dec 2026).
 export function resolutionWarning(kind: "pattern" | "mural", size: [number, number], repeatIn: number): string | null {
-  const [px, side, inches] = kind === "pattern" ? [size[0], "wide", repeatIn] : [size[1], "high", MURAL_HEIGHT_IN];
+  const [w, h] = size;
+  const [px, side, inches, low, close] =
+    kind === "pattern"
+      ? [w, "wide", repeatIn, MIN_PPI, CLOSE_UP_PPI]
+      : [h, "high", Math.max(MURAL_WALL_IN[1], (MURAL_WALL_IN[0] * h) / w), MURAL_ROOM_PPI, MURAL_CLOSE_UP_PPI];
   const ppi = px / inches;
-  if (ppi < MIN_PPI) {
+  if (ppi < low) {
     const needs = kind === "pattern" ? "this repeat needs" : "a mural needs";
-    return `Renders will look soft: the design is ${px} px ${side}, and ${needs} at least ${Math.ceil(MIN_PPI * inches)} px.`;
+    return `Renders will look soft: the design is ${px} px ${side}, and ${needs} at least ${Math.ceil(low * inches)} px.`;
   }
-  if (ppi < CLOSE_UP_PPI)
-    return `Close-ups will look a little soft (room shots are fine): the design is ${px} px ${side}; ${Math.ceil(CLOSE_UP_PPI * inches)} px keeps them sharp.`;
+  if (ppi < close)
+    return `Close-ups will look a little soft (room shots are fine): the design is ${px} px ${side}; ${Math.ceil(close * inches)} px keeps them sharp.`;
   return null;
 }

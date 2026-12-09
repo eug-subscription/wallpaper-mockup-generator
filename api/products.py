@@ -50,11 +50,18 @@ log = logging.getLogger(__name__)
 KINDS = ("mural", "pattern")
 DESIGN_SUFFIXES = {".jpg": ".jpg", ".jpeg": ".jpg", ".png": ".png", ".webp": ".webp"}
 MAX_DESIGN_BYTES = 200 * 1024 * 1024
-# Resolution warning (HANDOVER §7.2, calibrated 9 Dec 2026 on the 22 approved rooms): at export size the nearest
-# wall needs up to 38.5 px per inch of design (median 19.7), and a close-up enlarged to 3000 px up to 92 (median 55).
+# Resolution warning (HANDOVER §2.2, §7.2), as web/lib/units.ts. Patterns (calibrated 9 Dec 2026 on the 22 approved
+# rooms): at export size the nearest wall needs up to 38.5 px per inch of design (median 19.7), and a close-up
+# enlarged to 3000 px up to 92 (median 55).
 MIN_PPI = 40
 CLOSE_UP_PPI = 90
-MURAL_HEIGHT_IN = 96.0  # a mural covers the wall: about the 8 ft ceiling, for the resolution warning
+# Murals (owner, 9 Dec 2026): a mural is stretched to cover each room's wallpaper area, so what counts is the area's
+# size in the photo, not inches. On the 16 approved mural rooms at Etsy export size, a typical area is about
+# 128 × 100 in and shows about 17 px per inch; a close-up about 39. A mural warns when a typical room would enlarge
+# it, and notes close-ups enlarged more than 1.5× (39 / 1.5 = 26 px per inch).
+MURAL_WALL_IN = (128.0, 100.0)
+MURAL_ROOM_PPI = 17
+MURAL_CLOSE_UP_PPI = 26
 SWAP_CHOICES = 5
 EDITABLE = ("rendering", "review")  # a product's slots can change only before Save
 BUSY = ("queued", "rendering")
@@ -80,20 +87,22 @@ def setting(db: Session, key: str):
 
 
 def resolution(kind: str, width: int, height: int, repeat_in: float) -> dict:
-    """Design pixels per inch at its size on the wall, with a warning when renders would look soft."""
-    # worded in the file's own pixels, against the size needed (owner, 9 Dec 2026); as web/lib/units.ts
-    px, side, inches = (width, "wide", repeat_in) if kind == "pattern" else (height, "high", MURAL_HEIGHT_IN)
+    """Design pixels per inch at its size on the wall (a mural: on a typical mural wall), with a warning when renders
+    would look soft, worded in the file's own pixels against the size needed (owner, 9 Dec 2026)."""
+    if kind == "pattern":
+        px, side, inches, low, close = width, "wide", repeat_in, MIN_PPI, CLOSE_UP_PPI
+    else:  # the mural's height when it covers a typical wall, as place_mural sizes it
+        inches = max(MURAL_WALL_IN[1], MURAL_WALL_IN[0] * height / width)
+        px, side, low, close = height, "high", MURAL_ROOM_PPI, MURAL_CLOSE_UP_PPI
     ppi = px / inches
     warning = None
-    if ppi < MIN_PPI:
+    if ppi < low:
         needs = "this repeat needs" if kind == "pattern" else "a mural needs"
-        warning = (
-            f"Renders will look soft: the design is {px} px {side}, and {needs} at least {ceil(MIN_PPI * inches)} px."
-        )
-    elif ppi < CLOSE_UP_PPI:
+        warning = f"Renders will look soft: the design is {px} px {side}, and {needs} at least {ceil(low * inches)} px."
+    elif ppi < close:
         warning = (
             f"Close-ups will look a little soft (room shots are fine): the design is {px} px {side}; "
-            f"{ceil(CLOSE_UP_PPI * inches)} px keeps them sharp."
+            f"{ceil(close * inches)} px keeps them sharp."
         )
     return {"ppi": round(ppi, 1), "warning": warning}
 

@@ -196,16 +196,22 @@ def test_design_preview(app_env):
 
 
 def test_resolution_warning():
-    # worded in the file's pixels against the size needed: 40 px per inch, 90 for close-ups; a mural is 96 in high
-    w = products.resolution("mural", 3750, 2500, 28)["warning"]
-    assert w == "Renders will look soft: the design is 2500 px high, and a mural needs at least 3840 px."
+    # worded in the file's pixels against the size needed. Patterns: 40 px per inch at the repeat, 90 for close-ups.
     w = products.resolution("pattern", 900, 900, 28)["warning"]
     assert w == "Renders will look soft: the design is 900 px wide, and this repeat needs at least 1120 px."
-    w = products.resolution("mural", 7500, 5000, 28)["warning"]
-    assert w == (
-        "Close-ups will look a little soft (room shots are fine): the design is 5000 px high; 8640 px keeps them sharp."
-    )
     assert products.resolution("pattern", 2520, 2520, 28)["warning"] is None
+    # murals: on a typical mural wall (128 × 100 in), 17 px per inch for room shots and 26 for close-ups
+    w = products.resolution("mural", 2400, 1600, 28)["warning"]
+    assert w == "Renders will look soft: the design is 1600 px high, and a mural needs at least 1700 px."
+    close = (
+        "Close-ups will look a little soft (room shots are fine): the design is {} px high; 2600 px keeps them sharp."
+    )
+    assert products.resolution("mural", 2688, 1792, 28)["warning"] == close.format(1792)  # w34: rooms 0.7–1.2×
+    assert products.resolution("mural", 3750, 2500, 28)["warning"] == close.format(2500)  # ed45
+    assert products.resolution("mural", 3900, 2600, 28)["warning"] is None
+    # a square mural is scaled to the wall's width (128 in), so it needs more height
+    w = products.resolution("mural", 2000, 2000, 28)["warning"]
+    assert w == "Renders will look soft: the design is 2000 px high, and a mural needs at least 2176 px."
 
 
 def test_rejects_a_bad_upload(app_env):
