@@ -1,5 +1,5 @@
-"""Background jobs on RQ (HANDOVER §4.6). Two queues: `default` for short jobs (Drive sync; renders from Phase 3)
-and `prepare` for mockup preparation (minutes each), so a long library run never holds up a render.
+"""Background jobs on RQ (HANDOVER §4.6). Two queues: `default` for short jobs (Drive sync; a product's picks,
+renders and Save) and `prepare` for mockup preparation (minutes each), so a long library run never holds up a render.
 Jobs are named by import path, so the API needn't load the engine to queue them."""
 
 from functools import lru_cache
@@ -62,3 +62,32 @@ def enqueue_thumbnails() -> bool:
 def enqueue_sync() -> str:
     job = Queue("default", connection=redis()).enqueue("worker.jobs.sync_drive", job_timeout=15 * 60)
     return job.id
+
+
+def enqueue_select(product_id: int) -> None:
+    """Describe the design, pick the 10 and queue their renders (worker.jobs.select_product)."""
+    Queue("default", connection=redis()).enqueue(
+        "worker.jobs.select_product",
+        product_id,
+        job_timeout=15 * 60,
+        on_failure=Callback("worker.jobs.on_select_failure"),
+    )
+
+
+def enqueue_render(render_id: int, version: int, full: bool = False) -> None:
+    """A slot's 1600 px preview (or, with `full`, its full-size view) for the review grid."""
+    Queue("default", connection=redis()).enqueue(
+        "worker.jobs.render_slot",
+        render_id,
+        version,
+        full,
+        job_timeout=10 * 60,
+        on_failure=Callback("worker.jobs.on_render_failure"),
+    )
+
+
+def enqueue_save(product_id: int) -> None:
+    """Export the approved renders and upload them to Drive (worker.jobs.save_product)."""
+    Queue("default", connection=redis()).enqueue(
+        "worker.jobs.save_product", product_id, job_timeout=60 * 60, on_failure=Callback("worker.jobs.on_save_failure")
+    )

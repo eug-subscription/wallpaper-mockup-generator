@@ -1,13 +1,16 @@
-"""Database model (HANDOVER §4.4): users, settings and mockups so far; the rest arrives with the phases that use it.
-Change it only together with an Alembic migration (api/migrations)."""
+"""Database model (HANDOVER §4.4): users, settings and mockups (Phase 2); products, their renders, the Drive
+connection and the audit log (Phase 4). Change it only together with an Alembic migration (api/migrations)."""
 
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, String, func
+from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 MOCKUP_STATES = ("new", "preparing", "ready", "needs_fix", "excluded", "failed")
+PRODUCT_STATES = ("selecting", "rendering", "review", "saving", "saved", "failed")  # HANDOVER §7.3
+RENDER_STATES = ("queued", "rendering", "done", "failed", "qa_failed", "empty")  # empty: no room left for the slot
+DECISIONS = ("pending", "approved", "rejected")
 
 # Defaults seeded by the first migration (HANDOVER §4.4); changed later on the settings page.
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -82,3 +85,88 @@ class Mockup(Base):
     def selectable(self) -> bool:
         """Only Ready mockups the admin has approved can be picked (CLAUDE.md non-negotiable 4)."""
         return self.state == "ready" and self.approved_at is not None and self.in_drive
+
+
+class Product(Base):
+    """One design going through New product -> picks -> renders -> review -> Save. The design file is kept as
+    uploaded in DATA_DIR/designs/<id>/ (api/storage.py); the model only ever sees a copy at most 1024 px."""
+
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sku: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(300))
+    kind: Mapped[str] = mapped_column(String(8))  # mural | pattern
+    # a pattern's repeat width (None: the setting, 28 in); a mural always covers the wall (owner, 8 Dec 2026)
+    repeat_in: Mapped[float | None]
+    design_file: Mapped[str] = mapped_column(String(200))  # relative to DATA_DIR
+    design_w: Mapped[int]
+    design_h: Mapped[int]
+    design_json: Mapped[dict[str, Any]] = mapped_column(default=dict)  # the design descriptor (HANDOVER §6.2)
+    gaps_json: Mapped[list[Any]] = mapped_column(JSON, default=list)  # slots no approved room fitted well
+    status: Mapped[str] = mapped_column(String(16), default="selecting", index=True)  # PRODUCT_STATES
+    error: Mapped[str | None] = mapped_column(String(2000))
+    # the product's Drive folders once Save has made them: folder_id, folder_name, etsy, shopify (subfolder ids)
+    drive_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    created_by: Mapped[str] = mapped_column(String(320), default="")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=now)
+    saved_by: Mapped[str | None] = mapped_column(String(320))
+    saved_at: Mapped[datetime | None]
+
+
+class Render(Base):
+    """One slot of a product's set of 10: the room, how the design sits on it, the review decision and the exports.
+    `version` goes up with every re-render, so a job for an older version leaves the slot alone."""
+
+    __tablename__ = "renders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    slot: Mapped[int]
+    need: Mapped[str] = mapped_column(String(16))
+    label: Mapped[str] = mapped_column(String(100))
+    mockup_id: Mapped[int | None] = mapped_column(ForeignKey("mockups.id", ondelete="SET NULL"))
+    room_type: Mapped[str | None] = mapped_column(String(16))
+    crop: Mapped[str | None] = mapped_column(String(16))  # "detail": a close-up of the room's wall
+    gap: Mapped[bool] = mapped_column(default=False)
+    reason: Mapped[str] = mapped_column(String(1000), default="")
+    score: Mapped[float | None]
+    alternatives_json: Mapped[list[Any]] = mapped_column(JSON, default=list)  # mockup ids, best first
+    status: Mapped[str] = mapped_column(String(16), default="queued")  # RENDER_STATES
+    version: Mapped[int] = mapped_column(default=1)
+    # offset_x_in, offset_y_in (mural), repeat_in (pattern), close_up (box), etsy_shape, crops {etsy, shopify}
+    params_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    placement_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    qa_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    error: Mapped[str | None] = mapped_column(String(2000))
+    decision: Mapped[str] = mapped_column(String(16), default="pending")  # DECISIONS
+    exports_json: Mapped[dict[str, Any]] = mapped_column(default=dict)  # per platform: name, size, bytes, drive id
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=now)
+
+
+class DriveConnection(Base):
+    """The one-off OAuth connection that saves to Drive as the Funky Design account (HANDOVER §9). The refresh
+    token is stored encrypted with APP_ENCRYPTION_KEY and never leaves the API."""
+
+    __tablename__ = "drive_connection"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    google_email: Mapped[str] = mapped_column(String(320))
+    refresh_token_enc: Mapped[str] = mapped_column(Text)
+    output_folder_id: Mapped[str | None] = mapped_column(String(128))
+    output_folder_name: Mapped[str | None] = mapped_column(String(400))
+    connected_by: Mapped[str] = mapped_column(String(320), default="")
+    connected_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_email: Mapped[str] = mapped_column(String(320))
+    action: Mapped[str] = mapped_column(String(64))
+    entity: Mapped[str] = mapped_column(String(32))
+    entity_id: Mapped[int | None]
+    data_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)

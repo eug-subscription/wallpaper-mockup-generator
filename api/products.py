@@ -1,0 +1,712 @@
+"""Products (HANDOVER §7, Phase 4): a design's set of 10, from upload to Save.
+
+New product -> select (the design described from a copy at most 1024 px, the 10 picked: api/choose.py) -> each slot
+rendered at 1600 px for the review grid, with QA -> review (approve, reject, swap, move the mural, pattern scale,
+Etsy shape and crops) -> Save: each approved render is rendered again at export size, crop by crop, from the design
+file itself, then uploaded to Drive (api/drive_write.py). Nothing reaches Drive before Save (CLAUDE.md
+non-negotiable 3), and only Ready, approved mockups are ever rendered (non-negotiable 4).
+
+Used by the API (create, review actions) and the worker (select, render and save jobs).
+"""
+
+import json
+import logging
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from api import choose
+from api.db import session
+from api.drive_write import DriveWriteError, DriveWriter, decrypt
+from api.models import DEFAULT_SETTINGS, AuditLog, DriveConnection, Mockup, Product, Render, Setting, now
+from api.settings import get_settings
+from api.storage import PREVIEW_SIDE, design_dir, export_dir, mockup_dir, render_dir
+from engine import qa
+from engine.exports import (
+    ETSY_SHAPES,
+    SHOPIFY,
+    ExportSpec,
+    close_up_box,
+    default_crop,
+    encode_jpeg,
+    etsy_spec,
+    export_name,
+    fit_box,
+    shape_of,
+)
+from engine.imaging import decode, resize_long_side
+from engine.render import render
+from engine.render.view import WHOLE, load_view, view_size
+
+log = logging.getLogger(__name__)
+
+KINDS = ("mural", "pattern")
+DESIGN_SUFFIXES = {".jpg": ".jpg", ".jpeg": ".jpg", ".png": ".png", ".webp": ".webp"}
+MAX_DESIGN_BYTES = 200 * 1024 * 1024
+# Resolution warning (HANDOVER §7.2, calibrated 9 Dec 2026 on the 22 approved rooms): at export size the nearest
+# wall needs up to 38.5 px per inch of design (median 19.7), and a close-up enlarged to 3000 px up to 92 (median 55).
+MIN_PPI = 40
+CLOSE_UP_PPI = 90
+MURAL_HEIGHT_IN = 96.0  # a mural covers the wall: about the 8 ft ceiling, for the resolution warning
+SWAP_CHOICES = 5
+EDITABLE = ("rendering", "review")  # a product's slots can change only before Save
+BUSY = ("queued", "rendering")
+PREVIEW_NAME = re.compile(r"^\d+-v\d+(-full)?\.jpg$")
+FOLDER_DASH = " – "  # `SKU – Design name` (decision 2)
+
+
+class ProductError(Exception):
+    """A request that can't be done in the product's current state; the message is shown to the user."""
+
+
+def audit(db: Session, user: str, action: str, entity: str, entity_id: int | None, **data: Any) -> None:
+    db.add(AuditLog(user_email=user or "admin", action=action, entity=entity, entity_id=entity_id, data_json=data))
+
+
+def setting(db: Session, key: str):
+    row = db.get(Setting, key)
+    return DEFAULT_SETTINGS[key] if row is None else row.value_json
+
+
+# --- New product -------------------------------------------------------------------------------------------------
+
+
+def resolution(kind: str, width: int, height: int, repeat_in: float) -> dict:
+    """Design pixels per inch at its size on the wall, with a warning when renders would look soft."""
+    ppi = width / repeat_in if kind == "pattern" else height / MURAL_HEIGHT_IN
+    warning = None
+    if ppi < MIN_PPI:
+        warning = f"Low resolution: {ppi:.0f} px per inch. Renders will look soft; {MIN_PPI}+ is needed."
+    elif ppi < CLOSE_UP_PPI:
+        warning = (
+            f"{ppi:.0f} px per inch: room shots will be sharp, close-ups a little soft ({CLOSE_UP_PPI}+ is ideal)."
+        )
+    return {"ppi": round(ppi, 1), "warning": warning}
+
+
+def create_product(
+    db: Session,
+    data: bytes,
+    filename: str,
+    kind: str,
+    sku: str,
+    name: str,
+    repeat_in: float | None,
+    user: str,
+    data_dir: Path,
+) -> Product:
+    """Store the design as uploaded and record the product. The caller commits, then queues the select job."""
+    if kind not in KINDS:
+        raise ProductError("choose pattern or mural")
+    sku, name = sku.strip(), name.strip()
+    if not sku or not name:
+        raise ProductError("SKU and name are both needed")
+    if len(data) > MAX_DESIGN_BYTES:
+        raise ProductError(f"the design is over {MAX_DESIGN_BYTES // 2**20} MB")
+    suffix = DESIGN_SUFFIXES.get(Path(filename).suffix.lower())
+    if suffix is None:
+        raise ProductError("the design must be a JPG, PNG or WebP file")
+    try:
+        image = decode(data, cv2.IMREAD_UNCHANGED)
+    except ValueError as e:
+        raise ProductError("the design file can't be read as an image") from e
+    if repeat_in is not None and not 2 <= repeat_in <= 200:
+        raise ProductError("the repeat width must be between 2 and 200 inches")
+    h, w = image.shape[:2]
+    p = Product(
+        sku=sku,
+        name=name,
+        kind=kind,
+        repeat_in=repeat_in if kind == "pattern" else None,
+        design_file="",
+        design_w=w,
+        design_h=h,
+        status="selecting",
+        created_by=user,
+    )
+    db.add(p)
+    db.flush()
+    folder = design_dir(data_dir, p.id)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"design{suffix}").write_bytes(data)  # untouched: renders resample from this file
+    p.design_file = str((folder / f"design{suffix}").relative_to(data_dir))
+    audit(db, user, "product.create", "product", p.id, sku=sku, name=name, kind=kind, size=[w, h])
+    return p
+
+
+def load_design(data_dir: Path, p: Product) -> np.ndarray:
+    """The design as BGR (transparency over white)."""
+    img = cv2.imread(str(Path(data_dir) / p.design_file), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise ProductError("the design file is missing")
+    if img.ndim == 2:
+        return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    if img.shape[2] == 4:
+        a = img[..., 3:].astype(np.float32) / 255
+        return (img[..., :3] * a + 255 * (1 - a)).astype(np.uint8)
+    return img
+
+
+def select_product(product_id: int, ai, data_dir: Path) -> list[tuple[int, int]]:
+    """Describe the design from a copy at most 1024 px, pick the 10 and record a render per slot. Returns the
+    (render id, version) pairs to render; the caller queues them."""
+    with session() as db:
+        p = db.get(Product, product_id)
+        if p is None or p.status != "selecting":
+            return []
+        copy = resize_long_side(load_design(data_dir, p), choose.MAX_DESIGN_SIDE)
+        result = choose.choose_for(db, copy, p.kind, ai, data_dir)
+        p.design_json = result["design"] | {"folder": result["folder"], "rooms": result["rooms"]}
+        repeat = p.repeat_in or float(setting(db, "pattern_repeat_in"))
+        renders = []
+        for k in result["picks"]:
+            r = Render(
+                product_id=p.id,
+                slot=k["slot"],
+                need=k["need"],
+                label=k["label"],
+                mockup_id=k["mockup_id"],
+                room_type=k["room_type"],
+                crop=k["crop"],
+                gap=k["gap"],
+                reason=k["reason"] or "",
+                score=k["score"],
+                alternatives_json=k.get("alternatives", []),
+                status="queued" if k["mockup_id"] else "empty",
+                params_json={"repeat_in": repeat} if p.kind == "pattern" else {},
+            )
+            db.add(r)
+            renders.append(r)
+        p.gaps_json = [
+            {"slot": k["slot"], "label": k["label"], "empty": k["mockup_id"] is None}
+            for k in result["picks"]
+            if k["gap"]
+        ]
+        p.status = "rendering" if any(r.status == "queued" for r in renders) else "review"
+        db.flush()
+        return [(r.id, r.version) for r in renders if r.status == "queued"]
+
+
+# --- Rendering ---------------------------------------------------------------------------------------------------
+
+
+def _size_in(kind: str, params: dict) -> tuple[float, float] | None:
+    return (params["repeat_in"], params["repeat_in"]) if kind == "pattern" else None
+
+
+def _offsets(kind: str, params: dict) -> dict:
+    if kind != "mural" or "offset_x_in" not in params:
+        return {}
+    return {"offset_in": params["offset_x_in"], "offset_y_in": params["offset_y_in"]}
+
+
+def _clamp_offsets(tpl, design: np.ndarray, params: dict) -> dict:
+    """Keep a moved mural covering the wallpaper area: it can slide only as far as its spare artwork allows."""
+    if "offset_x_in" not in params:
+        return params
+    x0, y0, x1, y1 = tpl.strip_area()
+    aw, ah = x1 - x0, y1 - y0
+    dh, dw = design.shape[:2]
+    mh = max(ah, aw * dh / dw)
+    mw = mh * dw / dh
+    clamp = lambda v, spare: min(max(v, -spare), 0.0) if spare > 0 else -spare / 2  # noqa: E731
+    return params | {
+        "offset_x_in": round(clamp(params["offset_x_in"], mw - aw), 2),
+        "offset_y_in": round(clamp(params["offset_y_in"], mh - ah), 2),
+    }
+
+
+def preview(directory: Path, design: np.ndarray, kind: str, crop: str | None, slot: int, params: dict) -> dict:
+    """A slot's 1600 px preview with QA, and the params that reproduce it at export size: the mural's offsets
+    (fixed on the first render), the close-up's box, the Etsy shape and the default crops."""
+    plate_prev = cv2.imread(str(directory / "preview_plate.jpg"), cv2.IMREAD_COLOR)
+    W, H = json.loads((directory / "meta.json").read_text())["size"]
+    plate, tpl = load_view(directory, WHOLE, view_size((W, H), WHOLE, PREVIEW_SIDE), plate=plate_prev)
+    params = _clamp_offsets(tpl, design, dict(params))
+    r = render(plate, tpl, design, kind, _size_in(kind, params), **_offsets(kind, params))
+    if kind == "mural":
+        params |= {"offset_x_in": r.placement["offset_x_in"], "offset_y_in": r.placement["offset_y_in"]}
+    frame = WHOLE
+    if crop == "detail":
+        if "close_up" not in params:
+            x, y, w, h = close_up_box(tpl.alpha)
+            params["close_up"] = [x / tpl.size[0], y / tpl.size[1], w / tpl.size[0], h / tpl.size[1]]
+        frame = tuple(params["close_up"])
+        plate, ctpl = load_view(directory, frame, view_size((W, H), frame, PREVIEW_SIDE), plate=plate_prev)
+        r = render(plate, ctpl, design, kind, _size_in(kind, params), **_offsets(kind, params))
+        result = qa.check(plate, ctpl, r, kind)
+    else:
+        result = qa.check(plate, tpl, r, kind)
+    fw, fh = frame[2] * W, frame[3] * H
+    defaults = {s: list(default_crop(tpl.alpha, spec, frame)) for s, spec in ETSY_SHAPES.items()}
+    defaults["shopify"] = list(default_crop(tpl.alpha, SHOPIFY, frame))
+    params |= {
+        "plate_size": [W, H],
+        "default_crops": defaults,
+        "etsy_shape": params.get("etsy_shape") or shape_of(etsy_spec(round(fw), round(fh), slot)),
+    }
+    return {"image": r.image, "params": params, "placement": r.placement, "qa": result}
+
+
+def full_view(directory: Path, design: np.ndarray, kind: str, params: dict) -> np.ndarray:
+    """The slot's frame (the whole photo, or the close-up) at the plate's own resolution: "Full size at 100%"."""
+    frame = tuple(params.get("close_up") or WHOLE)
+    plate, tpl = load_view(directory, frame)
+    return render(plate, tpl, design, kind, _size_in(kind, params), **_offsets(kind, params)).image
+
+
+def render_slot(render_id: int, version: int, full: bool, data_dir: Path) -> str:
+    """The worker's render job for one slot (its preview, or with `full` its full-size view). A job for an older
+    version (the slot was swapped or adjusted since) leaves the slot alone."""
+    with session() as db:
+        r = db.get(Render, render_id)
+        if r is None or r.version != version or r.mockup_id is None:
+            return "stale"
+        p = db.get(Product, r.product_id)
+        if not full:
+            r.status = "rendering"
+        job = dict(kind=p.kind, product_id=p.id, mockup_id=r.mockup_id, crop=r.crop, slot=r.slot)
+        params = dict(r.params_json)
+        design = load_design(data_dir, p)
+    directory = mockup_dir(data_dir, job["mockup_id"])
+    out_dir = render_dir(data_dir, job["product_id"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    name = f"{render_id}-v{version}{'-full' if full else ''}.jpg"
+    try:
+        if full:
+            cv2.imwrite(
+                str(out_dir / name), full_view(directory, design, job["kind"], params), [cv2.IMWRITE_JPEG_QUALITY, 92]
+            )
+            out = None
+        else:
+            out = preview(directory, design, job["kind"], job["crop"], job["slot"], params)
+            cv2.imwrite(str(out_dir / name), out["image"], [cv2.IMWRITE_JPEG_QUALITY, 88])
+    except Exception as e:
+        log.exception("render %s v%s failed", render_id, version)
+        with session() as db:
+            r = db.get(Render, render_id)
+            if r is not None and r.version == version and not full:
+                r.status, r.error = "failed", f"{type(e).__name__}: {e}"[:2000]
+        finish_rendering(job["product_id"])
+        return "failed"
+    with session() as db:
+        r = db.get(Render, render_id)
+        if r is None or r.version != version:
+            (out_dir / name).unlink(missing_ok=True)
+            return "stale"
+        if full:
+            r.params_json = r.params_json | {"full_version": version}
+        else:
+            r.params_json, r.placement_json, r.qa_json = out["params"], out["placement"], out["qa"]
+            r.status, r.error = ("done" if out["qa"]["ok"] else "qa_failed"), None
+            for old in out_dir.glob(f"{render_id}-v*.jpg"):  # earlier versions' previews (local files only)
+                if not old.name.startswith(f"{render_id}-v{version}"):
+                    old.unlink(missing_ok=True)
+    finish_rendering(job["product_id"])
+    return "done"
+
+
+def finish_rendering(product_id: int) -> None:
+    """A product moves to review once none of its slots is waiting or rendering."""
+    with session() as db:
+        p = db.get(Product, product_id)
+        busy = db.scalars(select(Render.id).where(Render.product_id == product_id, Render.status.in_(BUSY))).first()
+        if p is not None and p.status == "rendering" and busy is None:
+            p.status = "review"
+
+
+# --- Review ------------------------------------------------------------------------------------------------------
+
+
+def _product(db: Session, product_id: int) -> Product:
+    p = db.get(Product, product_id)
+    if p is None:
+        raise LookupError("product not found")
+    return p
+
+
+def _render(db: Session, render_id: int) -> tuple[Render, Product]:
+    r = db.get(Render, render_id)
+    if r is None:
+        raise LookupError("render not found")
+    p = db.get(Product, r.product_id)
+    if p.status not in EDITABLE:
+        raise ProductError("this product can't be changed now" if p.status != "saved" else "this product is saved")
+    return r, p
+
+
+def renders_of(db: Session, product_id: int) -> list[Render]:
+    return list(db.scalars(select(Render).where(Render.product_id == product_id).order_by(Render.slot)))
+
+
+def lead_id(renders: list[Render]) -> int | None:
+    """The listing's first photo: the first slot with a room that isn't rejected. Its Etsy shape is always 4:3."""
+    return next((r.id for r in renders if r.mockup_id and r.status != "empty" and r.decision != "rejected"), None)
+
+
+def crops_of(r: Render, lead: bool) -> tuple[str | None, dict]:
+    """The Etsy shape in force and the crop boxes (shares of the photo) for each platform."""
+    params = r.params_json
+    defaults = params.get("default_crops")
+    if not defaults:
+        return None, {}
+    shape = "landscape" if lead else params.get("etsy_shape", "landscape")
+    chosen = params.get("crops", {})
+    etsy = chosen.get("etsy", {})
+    return shape, {
+        "etsy": etsy["box"] if etsy.get("shape") == shape else defaults[shape],
+        "shopify": chosen.get("shopify", {}).get("box") or defaults["shopify"],
+    }
+
+
+def rerender(r: Render, **params: Any) -> tuple[int, int]:
+    """New params for a slot: back to queued with a new version and a pending decision."""
+    r.params_json = {k: v for k, v in (r.params_json | params).items() if v is not None}
+    r.version += 1
+    r.status, r.error, r.decision, r.qa_json = "queued", None, "pending", {}
+    return r.id, r.version
+
+
+def decide(db: Session, render_id: int, decision: str, user: str) -> None:
+    """Approve, reject, or back to pending (undo)."""
+    if decision not in ("approved", "rejected", "pending"):
+        raise ProductError("the decision is approved, rejected or pending")
+    r, _ = _render(db, render_id)
+    if decision == "approved" and r.status != "done":
+        raise ProductError("only a finished render that passed QA can be approved")
+    r.decision = decision
+    audit(db, user, f"render.{decision}", "render", r.id, slot=r.slot)
+
+
+def approve_all(db: Session, product_id: int, user: str) -> int:
+    p = _product(db, product_id)
+    if p.status not in EDITABLE:
+        raise ProductError("this product can't be changed now")
+    n = 0
+    for r in renders_of(db, product_id):
+        if r.status == "done" and r.decision == "pending":
+            r.decision, n = "approved", n + 1
+    audit(db, user, "product.approve_all", "product", product_id, approved=n)
+    return n
+
+
+def swap_choices(db: Session, renders: list[Render], r: Render) -> list[dict]:
+    """The next SWAP_CHOICES rooms for a slot: from its ranked alternatives, still selectable, not already used by
+    another slot (a close-up may use a room shown elsewhere in the set)."""
+    used = {x.mockup_id for x in renders if x.id != r.id and x.mockup_id and not x.crop}
+    if r.crop:
+        used = set()
+    ids = [i for i in r.alternatives_json if i not in used and i != r.mockup_id]
+    rows = {m.id: m for m in db.scalars(select(Mockup).where(Mockup.id.in_(ids)))} if ids else {}
+    out = []
+    for i in ids:
+        m = rows.get(i)
+        if m is not None and m.selectable:
+            room = (m.descriptor_json or {}).get("room", {})
+            out.append({"mockup_id": i, "room_type": room.get("room_type"), "summary": room.get("summary", "")})
+        if len(out) == SWAP_CHOICES:
+            break
+    return out
+
+
+def swap(db: Session, render_id: int, mockup_id: int, user: str) -> tuple[int, int]:
+    r, _ = _render(db, render_id)
+    if mockup_id not in [c["mockup_id"] for c in swap_choices(db, renders_of(db, r.product_id), r)]:
+        raise ProductError("that room isn't one of this slot's choices")
+    m = db.get(Mockup, mockup_id)
+    old = r.mockup_id
+    r.alternatives_json = ([old] if old else []) + [i for i in r.alternatives_json if i not in (old, mockup_id)]
+    r.mockup_id, r.room_type = mockup_id, (m.descriptor_json or {}).get("room", {}).get("room_type")
+    r.gap, r.score, r.reason = False, None, "Swapped in review"
+    keep = {"repeat_in": r.params_json.get("repeat_in")}
+    r.params_json = {}
+    audit(db, user, "render.swap", "render", r.id, slot=r.slot, from_mockup=old, to_mockup=mockup_id)
+    return rerender(r, **keep)
+
+
+def adjust(db: Session, render_id: int, body: dict, user: str) -> tuple[int, int] | None:
+    """Move the mural, set the pattern's repeat, the Etsy shape or a crop. Returns the re-render to queue, if any."""
+    r, p = _render(db, render_id)
+    if r.status in BUSY or r.status == "empty":
+        raise ProductError("wait until this slot has rendered")
+    if "offset" in body:
+        if p.kind != "mural":
+            raise ProductError("only murals can be moved")
+        x, y = body["offset"]
+        audit(db, user, "render.move", "render", r.id, offset=[x, y])
+        return rerender(r, offset_x_in=float(x), offset_y_in=float(y))
+    if "repeat_in" in body:
+        if p.kind != "pattern":
+            raise ProductError("only patterns have a repeat")
+        value = float(body["repeat_in"])
+        if not 2 <= value <= 200:
+            raise ProductError("the repeat width must be between 2 and 200 inches")
+        audit(db, user, "render.scale", "render", r.id, repeat_in=value)
+        return rerender(r, repeat_in=round(value, 2))
+    params = dict(r.params_json)
+    lead = r.id == lead_id(renders_of(db, r.product_id))
+    if "etsy_shape" in body:
+        if body["etsy_shape"] not in ETSY_SHAPES:
+            raise ProductError("the Etsy shape is landscape, portrait or square")
+        if lead:
+            raise ProductError("the listing's first photo is always 4:3 landscape")
+        params["etsy_shape"] = body["etsy_shape"]
+        params["crops"] = {k: v for k, v in params.get("crops", {}).items() if k != "etsy"}
+    elif "crop" in body:
+        platform, x, y = body["crop"]["platform"], float(body["crop"]["x"]), float(body["crop"]["y"])
+        shape, boxes = crops_of(r, lead)
+        if platform not in boxes:
+            raise ProductError("the crop is for etsy or shopify")
+        spec = SHOPIFY if platform == "shopify" else ETSY_SHAPES[shape]
+        W, H = params["plate_size"]
+        _, _, w, h = boxes[platform]
+        frame = tuple(params.get("close_up") or WHOLE)
+        box = list(fit_box((x, y, w, h), spec, W, H, frame))
+        params["crops"] = params.get("crops", {}) | {
+            platform: {"box": box} | ({"shape": shape} if platform == "etsy" else {})
+        }
+    else:
+        raise ProductError("nothing to change")
+    r.params_json = params
+    audit(db, user, "render.crop", "render", r.id, **{k: body[k] for k in ("etsy_shape", "crop") if k in body})
+    return None
+
+
+def request_full(db: Session, render_id: int) -> tuple[int, int] | None:
+    """Queue the slot's full-size view, unless it's already made for this version."""
+    r = db.get(Render, render_id)
+    if r is None:
+        raise LookupError("render not found")
+    if r.status not in ("done", "qa_failed"):
+        raise ProductError("wait until this slot has rendered")
+    if r.params_json.get("full_version") == r.version:
+        return None
+    return r.id, r.version
+
+
+# --- Views for the API -------------------------------------------------------------------------------------------
+
+
+def product_summary(p: Product, renders: list[Render]) -> dict:
+    count = lambda f: sum(1 for r in renders if f(r))  # noqa: E731
+    folder = (p.drive_json or {}).get("folder_id")
+    return {
+        "id": p.id,
+        "sku": p.sku,
+        "name": p.name,
+        "kind": p.kind,
+        "status": p.status,
+        "error": p.error,
+        "created_by": p.created_by,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+        "saved_at": p.saved_at.isoformat() if p.saved_at else None,
+        "approved": count(lambda r: r.decision == "approved"),
+        "rejected": count(lambda r: r.decision == "rejected"),
+        "slots": count(lambda r: r.status != "empty"),
+        "busy": count(lambda r: r.status in BUSY),
+        "drive_folder": (p.drive_json or {}).get("folder_name"),
+        "drive_url": f"https://drive.google.com/drive/folders/{folder}" if folder else None,
+    }
+
+
+def render_view(db: Session, r: Render, renders: list[Render], lead: int | None) -> dict:
+    shape, crops = crops_of(r, r.id == lead)
+    params = r.params_json
+    shown = r.status in ("done", "qa_failed")
+    return {
+        "id": r.id,
+        "slot": r.slot,
+        "need": r.need,
+        "label": r.label,
+        "mockup_id": r.mockup_id,
+        "room_type": r.room_type,
+        "crop": r.crop,
+        "gap": r.gap,
+        "reason": r.reason,
+        "status": r.status,
+        "version": r.version,
+        "error": r.error,
+        "decision": r.decision,
+        "qa": r.qa_json,
+        "preview": f"{r.id}-v{r.version}.jpg" if shown else None,
+        "full": f"{r.id}-v{r.version}-full.jpg" if shown and params.get("full_version") == r.version else None,
+        "frame": list(params.get("close_up") or WHOLE),
+        "plate_size": params.get("plate_size"),
+        "repeat_in": params.get("repeat_in"),
+        "offset": [params["offset_x_in"], params["offset_y_in"]] if "offset_x_in" in params else None,
+        "mural_in": [r.placement_json.get("mural_w_in"), r.placement_json.get("mural_h_in")]
+        if "mural_w_in" in r.placement_json
+        else None,
+        "etsy_shape": shape,
+        "lead": r.id == lead,
+        "crops": crops,
+        "alternatives": swap_choices(db, renders, r) if shown or r.status == "failed" else [],
+        "exports": r.exports_json,
+    }
+
+
+def product_view(db: Session, product_id: int) -> dict:
+    p = _product(db, product_id)
+    renders = renders_of(db, product_id)
+    lead = lead_id(renders)
+    return product_summary(p, renders) | {
+        "repeat_in": p.repeat_in,
+        "design": p.design_json,
+        "design_size": [p.design_w, p.design_h],
+        "resolution": resolution(p.kind, p.design_w, p.design_h, p.repeat_in or DEFAULT_SETTINGS["pattern_repeat_in"]),
+        "gaps": p.gaps_json,
+        "renders": [render_view(db, r, renders, lead) for r in renders],
+    }
+
+
+def list_products(db: Session, q: str = "", limit: int = 200) -> list[dict]:
+    rows = list(db.scalars(select(Product).order_by(Product.id.desc()).limit(limit)))
+    if q:
+        ql = q.lower()
+        rows = [p for p in rows if ql in p.sku.lower() or ql in p.name.lower()]
+    renders: dict[int, list[Render]] = {}
+    if rows:
+        for r in db.scalars(select(Render).where(Render.product_id.in_([p.id for p in rows]))):
+            renders.setdefault(r.product_id, []).append(r)
+    return [product_summary(p, renders.get(p.id, [])) for p in rows]
+
+
+# --- Save --------------------------------------------------------------------------------------------------------
+
+
+def drive_connection(db: Session) -> DriveConnection | None:
+    return db.scalars(select(DriveConnection).order_by(DriveConnection.id.desc())).first()
+
+
+def writer_for(conn: DriveConnection) -> DriveWriter:
+    """A Drive writer on the stored connection (its refresh token decrypted only here, never logged)."""
+    s = get_settings()
+    token = decrypt(s.app_encryption_key.get_secret_value(), conn.refresh_token_enc)
+    return DriveWriter(s.auth_google_id, s.auth_google_secret.get_secret_value(), token)
+
+
+def start_save(db: Session, product_id: int, user: str) -> None:
+    p = _product(db, product_id)
+    if p.status != "review":
+        raise ProductError("only a product in review can be saved" if p.status != "saved" else "already saved")
+    renders = renders_of(db, product_id)
+    if any(r.status in BUSY for r in renders):
+        raise ProductError("wait until every slot has rendered")
+    if not any(r.decision == "approved" for r in renders):
+        raise ProductError("approve at least one image first")
+    conn = drive_connection(db)
+    if conn is None or not conn.output_folder_id:
+        raise ProductError("connect Drive and pick the output folder in Settings first")
+    p.status, p.error, p.saved_by = "saving", None, user
+    audit(db, user, "product.save_start", "product", product_id)
+
+
+def export_image(
+    directory: Path, plate: np.ndarray, design: np.ndarray, kind: str, params: dict, spec: ExportSpec, box
+) -> np.ndarray:
+    """One export: the crop box rendered at the export's exact size from the design file (never an enlarged
+    render), with the design fidelity check (CLAUDE.md "Testing")."""
+    vplate, tpl = load_view(directory, tuple(box), (spec.width, spec.height), plate=plate)
+    r = render(vplate, tpl, design, kind, _size_in(kind, params), **_offsets(kind, params))
+    result = qa.check(vplate, tpl, r, kind)
+    if result["fidelity"] < qa.MIN_FIDELITY:
+        raise ProductError(f"the design fidelity check failed on an export ({result['fidelity']})")
+    return r.image
+
+
+def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveConnection], DriveWriter]) -> str:
+    """The worker's Save job: export each approved render (Etsy in its shape, Shopify square), numbered in listing
+    order, then upload to `<output folder>/<SKU – name>/{Etsy,Shopify}/`. Every file is new; a retry after a failure
+    skips what's already uploaded. The product goes back to review with the error if anything fails."""
+    with session() as db:
+        p = _product(db, product_id)
+        if p.status != "saving":
+            return "not saving"
+        renders = renders_of(db, product_id)
+        lead = lead_id(renders)
+        approved = [r for r in renders if r.decision == "approved"]
+        design = load_design(data_dir, p)
+        conn = drive_connection(db)
+        kind, folder_base, output = p.kind, f"{p.sku}{FOLDER_DASH}{p.name}", conn.output_folder_id
+        writer = writer_for(conn)
+        work = []
+        for n, r in enumerate(approved, 1):
+            shape, crops = crops_of(r, r.id == lead)
+            name = export_name(n, r.room_type, r.need, r.crop)
+            work.append((r.id, r.version, r.mockup_id, dict(r.params_json), name, shape, crops))
+    out = export_dir(data_dir, product_id)
+    try:
+        for rid, version, mockup_id, params, name, shape, crops in work:
+            directory = mockup_dir(data_dir, mockup_id)
+            plate = None
+            for platform, spec in (("etsy", ETSY_SHAPES[shape]), ("shopify", SHOPIFY)):
+                with session() as db:
+                    done = db.get(Render, rid).exports_json.get(platform, {})
+                if done.get("name") == name and done.get("version") == version and done.get("box") == crops[platform]:
+                    continue
+                if plate is None:
+                    plate = cv2.imread(str(directory / "plate.png"), cv2.IMREAD_COLOR)
+                data = encode_jpeg(export_image(directory, plate, design, kind, params, spec, crops[platform]))
+                path = out / ("Etsy" if platform == "etsy" else "Shopify") / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                record = {"name": name, "version": version, "box": crops[platform], "width": spec.width}
+                record |= {"height": spec.height, "bytes": len(data), "drive_file_id": None}
+                with session() as db:
+                    r = db.get(Render, rid)
+                    r.exports_json = r.exports_json | {platform: record}
+        with session() as db:
+            p = db.get(Product, product_id)
+            drive = dict(p.drive_json or {})
+            if not drive.get("folder_id"):
+                taken = writer.child_names(output)
+                name, k = folder_base, 2
+                while name in taken:
+                    name, k = f"{folder_base} ({k})", k + 1
+                drive = {"folder_id": writer.create_folder(name, output), "folder_name": name}
+                p.drive_json = drive
+        for sub in ("etsy", "shopify"):
+            if not drive.get(sub):
+                drive[sub] = writer.create_folder("Etsy" if sub == "etsy" else "Shopify", drive["folder_id"])
+                with session() as db:
+                    db.get(Product, product_id).drive_json = dict(drive)
+        for rid, *_ in work:
+            for platform in ("etsy", "shopify"):
+                with session() as db:
+                    record = dict(db.get(Render, rid).exports_json[platform])
+                if record.get("drive_file_id"):
+                    continue
+                folder = "Etsy" if platform == "etsy" else "Shopify"
+                data = (out / folder / record["name"]).read_bytes()
+                record["drive_file_id"] = writer.upload(record["name"], drive[platform], data)
+                with session() as db:
+                    r = db.get(Render, rid)
+                    r.exports_json = r.exports_json | {platform: record}
+    except (DriveWriteError, ProductError, OSError) as e:
+        log.warning("save of product %s failed: %s", product_id, e)
+        with session() as db:
+            p = db.get(Product, product_id)
+            p.status, p.error = "review", f"Save failed: {e}"[:2000]
+            audit(db, p.saved_by or "admin", "product.save_failed", "product", product_id, error=str(e)[:500])
+        return "failed"
+    with session() as db:
+        p = db.get(Product, product_id)
+        p.status, p.error, p.saved_at = "saved", None, now()
+        files = 2 * len(work)
+        audit(
+            db, p.saved_by or "admin", "product.saved", "product", product_id, folder=drive["folder_name"], files=files
+        )
+    return "saved"
+
+
+def preview_path(data_dir: Path, product_id: int, name: str) -> Path | None:
+    if not PREVIEW_NAME.match(name):
+        return None
+    path = render_dir(data_dir, product_id) / name
+    return path if path.is_file() else None

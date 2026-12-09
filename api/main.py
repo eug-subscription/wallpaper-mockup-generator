@@ -1,9 +1,11 @@
 """REST API (HANDOVER §4.5). Phase 2: the mockup library (list, previews, approve, exclude, prepare, fix, sync).
-Phase 3: choosing the 10 for a design, and the library-gaps report.
+Phase 3: choosing the 10 for a design, and the library-gaps report. Phase 4: products (new product, review actions,
+Save to Drive), the Drive connection and the audit log.
 
 Every route but /health needs `Authorization: Bearer <INTERNAL_API_TOKEN>`: only the web app's server calls the API.
-The web app passes the acting user in `X-User-Email`; it's recorded on approvals, exclusions and fixes. Roles are
-checked from Phase 4, when sign-in arrives.
+The web app passes the acting user in `X-User-Email`; it's recorded on approvals, exclusions, fixes and in the audit
+log. Roles come with Google sign-in, which the owner moved out of Phase 4 (9 Dec 2026): until then the whole app is
+behind the web app's password.
 """
 
 import base64
@@ -14,15 +16,16 @@ from collections import Counter
 from collections.abc import Iterator
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import choose, queue
+from api import choose, products, queue
 from api.db import session
-from api.models import DEFAULT_SETTINGS, Mockup, Setting, now
+from api.drive_write import SCOPES, DriveWriteError, encrypt, exchange_code
+from api.models import DEFAULT_SETTINGS, DriveConnection, Mockup, Render, Setting, now
 from api.settings import get_settings
 from api.storage import PREVIEWS, mockup_dir, thumb_name
 from engine.ai import AIError
@@ -154,6 +157,7 @@ def approve(mockup_id: int, db: Db, user: User) -> dict:
     if m.state != "ready":
         raise HTTPException(409, "only Ready mockups can be approved")
     m.approved_by, m.approved_at = user, now()
+    products.audit(db, user, "mockup.approve", "mockup", m.id)
     return summary(m)
 
 
@@ -169,6 +173,7 @@ def exclude(mockup_id: int, body: Exclude, db: Db, user: User) -> dict:
     m.state = "excluded"
     m.excluded_by, m.excluded_at, m.exclude_reason = user, now(), body.reason or None
     m.approved_by = m.approved_at = None
+    products.audit(db, user, "mockup.exclude", "mockup", m.id, reason=body.reason)
     return summary(m)
 
 
@@ -225,6 +230,7 @@ def fix(mockup_id: int, body: Fix, db: Db, user: User) -> dict:
     except (ValueError, TypeError, KeyError) as e:
         raise HTTPException(422, str(e)) from e
     m.fixed_by, m.fixed_at = (user, now()) if m.fix_json else (None, None)
+    products.audit(db, user, "mockup.fix", "mockup", m.id, fix=m.fix_json)
     _queue_prepare(db, [m])
     return summary(m)
 
@@ -295,6 +301,224 @@ def choose_(body: Choose, db: Db) -> dict:
 @router.get("/library/gaps")
 def library_gaps(db: Db) -> dict:
     return choose.gaps(db)
+
+
+# --- Products (Phase 4) ------------------------------------------------------------------------------------------
+
+
+def _call(fn, *args, **kwargs):
+    """Run a products call, mapping its errors to HTTP answers."""
+    try:
+        return fn(*args, **kwargs)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except products.ProductError as e:
+        raise HTTPException(409, str(e)) from e
+    except DriveWriteError as e:
+        raise HTTPException(502, str(e)) from e
+
+
+@router.post("/products")
+async def create_product(
+    request: Request,
+    user: User,
+    kind: str,
+    sku: str,
+    name: str,
+    filename: str,
+    repeat_in: float | None = None,
+) -> dict:
+    """New product: the design file as the raw request body, the rest in the query. Queues the picks and renders."""
+    data = await request.body()
+    with session() as db:
+        p = _call(
+            products.create_product, db, data, filename, kind, sku, name, repeat_in, user, get_settings().data_dir
+        )
+        db.commit()
+        pid = p.id
+    queue.enqueue_select(pid)
+    with session() as db:
+        return products.product_view(db, pid)
+
+
+@router.get("/products")
+def list_products(db: Db, q: str = "") -> dict:
+    return {"products": products.list_products(db, q)}
+
+
+@router.get("/products/{product_id}")
+def get_product(product_id: int, db: Db) -> dict:
+    return _call(products.product_view, db, product_id)
+
+
+@router.get("/products/{product_id}/files/{name}")
+def product_file(product_id: int, name: str) -> FileResponse:
+    path = products.preview_path(get_settings().data_dir, product_id, name)
+    if path is None:
+        raise HTTPException(404, "no such file")
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.post("/products/{product_id}/approve-all")
+def approve_all(product_id: int, db: Db, user: User) -> dict:
+    _call(products.approve_all, db, product_id, user)
+    return products.product_view(db, product_id)
+
+
+@router.post("/products/{product_id}/save")
+def save_product(product_id: int, db: Db, user: User) -> dict:
+    """Save to Drive: only now does anything reach Drive (CLAUDE.md non-negotiable 3)."""
+    _call(products.start_save, db, product_id, user)
+    db.commit()
+    queue.enqueue_save(product_id)
+    return products.product_view(db, product_id)
+
+
+class Decision(BaseModel):
+    decision: Literal["approved", "rejected", "pending"]
+
+
+def _render_product(db: Session, render_id: int) -> int:
+    r = db.get(Render, render_id)
+    if r is None:
+        raise HTTPException(404, "render not found")
+    return r.product_id
+
+
+@router.post("/renders/{render_id}/decision")
+def decide(render_id: int, body: Decision, db: Db, user: User) -> dict:
+    _call(products.decide, db, render_id, body.decision, user)
+    return products.product_view(db, _render_product(db, render_id))
+
+
+class Swap(BaseModel):
+    mockup_id: int
+
+
+@router.post("/renders/{render_id}/swap")
+def swap(render_id: int, body: Swap, db: Db, user: User) -> dict:
+    job = _call(products.swap, db, render_id, body.mockup_id, user)
+    db.commit()
+    queue.enqueue_render(*job)
+    return products.product_view(db, _render_product(db, render_id))
+
+
+class CropMove(BaseModel):
+    platform: Literal["etsy", "shopify"]
+    x: float
+    y: float
+
+
+class Adjust(BaseModel):
+    offset: tuple[float, float] | None = None  # mural: inches from the wallpaper area's top-left
+    repeat_in: float | None = None  # pattern
+    etsy_shape: Literal["landscape", "portrait", "square"] | None = None
+    crop: CropMove | None = None  # the crop box's new top-left, as shares of the photo
+
+
+@router.post("/renders/{render_id}/adjust")
+def adjust(render_id: int, body: Adjust, db: Db, user: User) -> dict:
+    job = _call(products.adjust, db, render_id, body.model_dump(exclude_none=True), user)
+    db.commit()
+    if job:
+        queue.enqueue_render(*job)
+    return products.product_view(db, _render_product(db, render_id))
+
+
+@router.post("/renders/{render_id}/full")
+def full_size(render_id: int, db: Db) -> dict:
+    job = _call(products.request_full, db, render_id)
+    if job:
+        queue.enqueue_render(*job, full=True)
+    return products.product_view(db, _render_product(db, render_id))
+
+
+# --- Drive connection (HANDOVER §9) ------------------------------------------------------------------------------
+
+
+def _drive_view(db: Session) -> dict:
+    s = get_settings()
+    conn = products.drive_connection(db)
+    ready = bool(
+        s.auth_google_id and s.auth_google_secret.get_secret_value() and s.app_encryption_key.get_secret_value()
+    )
+    if conn is None:
+        return {"configured": ready, "connected": False, "scopes": SCOPES}
+    return {
+        "configured": ready,
+        "connected": True,
+        "scopes": SCOPES,
+        "email": conn.google_email,
+        "folder_id": conn.output_folder_id,
+        "folder_name": conn.output_folder_name,
+        "connected_by": conn.connected_by,
+        "connected_at": conn.connected_at.isoformat() if conn.connected_at else None,
+    }
+
+
+@router.get("/drive")
+def drive_status(db: Db) -> dict:
+    return _drive_view(db)
+
+
+class OAuthCode(BaseModel):
+    code: str
+    redirect_uri: str
+
+
+@router.post("/drive/oauth")
+def drive_oauth(body: OAuthCode, db: Db, user: User) -> dict:
+    """Finish Connect Drive: swap Google's code for a refresh token (stored encrypted). The folder is picked next."""
+    s = get_settings()
+    got = _call(exchange_code, s.auth_google_id, s.auth_google_secret.get_secret_value(), body.code, body.redirect_uri)
+    token_enc = _call(encrypt, s.app_encryption_key.get_secret_value(), got["refresh_token"])
+    for old in db.scalars(select(DriveConnection)):
+        db.delete(old)  # one connection; the old token is simply forgotten here (nothing changes in Drive)
+    db.add(DriveConnection(google_email=got["email"], refresh_token_enc=token_enc, connected_by=user))
+    products.audit(db, user, "drive.connect", "drive", None, email=got["email"])
+    db.flush()
+    return _drive_view(db)
+
+
+@router.post("/drive/token")
+def drive_token(db: Db) -> dict:
+    """A short-lived access token for Google Picker in the admin's browser (drive.file scope only)."""
+    conn = products.drive_connection(db)
+    if conn is None:
+        raise HTTPException(409, "connect Drive first")
+    token, expires = _call(lambda: products.writer_for(conn).access_token())
+    return {"access_token": token, "expires_in": expires}
+
+
+class Folder(BaseModel):
+    folder_id: str = Field(min_length=5, max_length=128)
+
+
+@router.post("/drive/folder")
+def drive_folder(body: Folder, db: Db, user: User) -> dict:
+    """The output folder picked in Google Picker; checked that this connection can add files to it."""
+    conn = products.drive_connection(db)
+    if conn is None:
+        raise HTTPException(409, "connect Drive first")
+    info = _call(lambda: products.writer_for(conn).folder(body.folder_id))
+    if info.get("mimeType") != "application/vnd.google-apps.folder":
+        raise HTTPException(422, "pick a folder")
+    if not info.get("capabilities", {}).get("canAddChildren"):
+        raise HTTPException(409, "this connection can't add files to that folder: pick another, or reconnect")
+    conn.output_folder_id, conn.output_folder_name = info["id"], info["name"]
+    products.audit(db, user, "drive.folder", "drive", None, folder_id=info["id"], folder_name=info["name"])
+    db.flush()
+    return _drive_view(db)
+
+
+@router.delete("/drive")
+def drive_disconnect(db: Db, user: User) -> dict:
+    """Forget the stored connection (nothing changes in Drive)."""
+    for old in db.scalars(select(DriveConnection)):
+        db.delete(old)
+    products.audit(db, user, "drive.disconnect", "drive", None)
+    db.flush()
+    return _drive_view(db)
 
 
 app.include_router(router)

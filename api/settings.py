@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     kie_api_key: SecretStr = SecretStr("")
     fal_key: SecretStr = SecretStr("")
 
+    # Saving to Drive (HANDOVER §9): the OAuth client, and the key that encrypts the stored refresh token.
+    auth_google_id: str = ""
+    auth_google_secret: SecretStr = SecretStr("")
+    app_encryption_key: SecretStr = SecretStr("")
+
 
 @lru_cache
 def get_settings() -> Settings:

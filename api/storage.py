@@ -13,6 +13,10 @@ record/               the mockup's model answers, replayed when it's prepared ag
 
 Review designs (the test set's Patterns and Murals) live in review_designs/{pattern,mural}/ (scripts/review_designs.py).
 
+Per product (Phase 4): designs/<id>/design.<ext> is the design as uploaded, untouched; renders/<id>/ holds the review
+grid's previews (<render id>-v<version>.jpg, 1600 px) and full-size views (<render id>-v<version>-full.jpg);
+exports/<id>/{Etsy,Shopify}/ the files written at Save, as uploaded to Drive.
+
 AI and SAM results are cached by content hash in cache/ai and cache/sam3, so re-preparing (a fix, a template
 version bump) repeats no paid call whose input is unchanged.
 """
@@ -61,3 +65,15 @@ def mockup_dir(data_dir: Path, mockup_id: int) -> Path:
 
 def cache_dir(data_dir: Path, kind: str) -> Path:
     return Path(data_dir) / "cache" / kind
+
+
+def design_dir(data_dir: Path, product_id: int) -> Path:
+    return Path(data_dir) / "designs" / str(product_id)
+
+
+def render_dir(data_dir: Path, product_id: int) -> Path:
+    return Path(data_dir) / "renders" / str(product_id)
+
+
+def export_dir(data_dir: Path, product_id: int) -> Path:
+    return Path(data_dir) / "exports" / str(product_id)

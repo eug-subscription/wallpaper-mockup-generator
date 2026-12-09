@@ -1,4 +1,4 @@
-"""Background jobs on RQ (HANDOVER §4.6): Drive sync and mockup preparation.
+"""Background jobs on RQ (HANDOVER §4.6): Drive sync, mockup preparation, and a product's picks, renders and Save.
 
 Started with: rq worker-pool -n $WORKERS default prepare   (sync every 15 min: rq cron worker/cron.py)
 """
@@ -8,11 +8,13 @@ import shutil
 
 from sqlalchemy import select, update
 
+from api import products
+from api.choose import ai_provider
 from api.db import session
 from api.drive import DriveReader, load_service_account
 from api.library import get_setting, make_thumbnail, prepare_one, reap_stale, sync_listing
-from api.models import Mockup
-from api.queue import enqueue_prepare, enqueue_thumbnails, job_status, prepare_job_id
+from api.models import Mockup, Product, Render
+from api.queue import enqueue_prepare, enqueue_render, enqueue_thumbnails, job_status, prepare_job_id
 from api.settings import get_settings
 from api.storage import cache_dir, mockup_dir, thumb_name
 from engine.ai import make_provider
@@ -94,3 +96,48 @@ def on_prepare_failure(job, connection, exc_type, exc_value, tb) -> None:
         if m is not None and m.state == "preparing":
             m.state = "failed"
             m.error = f"{exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"[:2000]
+
+
+def select_product(product_id: int) -> int:
+    """Describe the design (a copy at most 1024 px), pick the 10, and queue their renders."""
+    jobs = products.select_product(product_id, ai_provider(), get_settings().data_dir)
+    for render_id, version in jobs:
+        enqueue_render(render_id, version)
+    return len(jobs)
+
+
+def on_select_failure(job, connection, exc_type, exc_value, tb) -> None:
+    with session() as db:
+        p = db.get(Product, job.args[0])
+        if p is not None and p.status == "selecting":
+            p.status = "failed"
+            p.error = f"Picking the rooms failed: {exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"[:2000]
+
+
+def render_slot(render_id: int, version: int, full: bool = False) -> str:
+    return products.render_slot(render_id, version, full, get_settings().data_dir)
+
+
+def on_render_failure(job, connection, exc_type, exc_value, tb) -> None:
+    """Also run when the worker is killed (out of memory) or the job times out."""
+    render_id, version, full = job.args
+    product_id = None
+    with session() as db:
+        r = db.get(Render, render_id)
+        if r is not None and r.version == version and not full and r.status in products.BUSY:
+            r.status, r.error = "failed", f"{exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"[:2000]
+            product_id = r.product_id
+    if product_id:
+        products.finish_rendering(product_id)
+
+
+def save_product(product_id: int) -> str:
+    return products.save_product(product_id, get_settings().data_dir, products.writer_for)
+
+
+def on_save_failure(job, connection, exc_type, exc_value, tb) -> None:
+    with session() as db:
+        p = db.get(Product, job.args[0])
+        if p is not None and p.status == "saving":
+            p.status = "review"
+            p.error = f"Save failed: {exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"[:2000]

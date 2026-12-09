@@ -1,0 +1,297 @@
+"""Products (Phase 4) end to end on SQLite with synthetic rooms and a stand-in for Drive: upload -> picks ->
+renders -> review actions -> Save, and a Save retried after a failed upload. Jobs run inline, in the order the API
+queued them."""
+
+import io
+
+import cv2
+import numpy as np
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from api import db as dbmod
+from api import products, queue
+from api.drive_write import DriveWriteError, encrypt
+from api.main import app
+from api.models import AuditLog, DriveConnection, Mockup, Product, Render, now
+from api.settings import get_settings
+from engine import choose as ch
+from engine.template import Template
+from tests.test_library import TOKEN, add, env  # noqa: F401 - env is a fixture
+from worker import jobs
+
+W, H = 800, 600
+
+
+def synthetic_room(directory, grey: int, shot: str = "wide") -> None:
+    """A frontal wall from (100, 50) to (700, 550), 8 ft high, with a sofa in front: template, plate, preview."""
+    directory.mkdir(parents=True, exist_ok=True)
+    plate = np.full((H, W, 3), 90, np.uint8)
+    plate[50:550, 100:700] = grey
+    alpha = np.zeros((H, W), np.float32)
+    alpha[50:550, 100:700] = 1.0
+    alpha[400:550, 250:550] = 0.0
+    plate[400:550, 250:550] = (60, 80, 120)
+    ppi = 500 / 96
+    Template(
+        alpha=alpha,
+        B=np.full((H, W, 3), grey, np.float32),
+        S=np.ones((H, W, 3), np.float32),
+        protect=np.zeros((H, W), bool),
+        corners_px=np.float32([[100, 50], [700, 50], [700, 550], [100, 550]]),
+        wall_w_in=600 / ppi,
+        wall_h_in=96.0,
+        px_per_in=ppi,
+        px_per_in_max=ppi,
+        area_in=(0.0, 0.0, 600 / ppi, 96.0),
+        size=(W, H),
+    ).save(directory)
+    cv2.imwrite(str(directory / "plate.png"), plate)
+    cv2.imwrite(str(directory / "preview_plate.jpg"), plate)
+
+
+def room(**kw) -> dict:
+    raw = {"room_type": "living", "style": ["modern"], "theme_tags": [], "palette_hex": ["#808080"]}
+    raw |= {"light": "neutral", "shot_type": "wide", "candid": False, "people": 0, "pets": [], "summary": "a room"}
+    return ch.normalise_room(raw | kw)
+
+
+class FakeAI:
+    def __init__(self):
+        self.design_sides = []
+
+    def describe(self, image, prompt, schema):
+        self.design_sides.append(max(image.shape[:2]))
+        return {"subject": "waves", "style": ["abstract"], "theme_tags": [], "audience": "any", "palette_hex": []}
+
+    def ask(self, prompt, schema):
+        ids = [int(line.split(":")[0]) for line in prompt.splitlines() if line[:1].isdigit()]
+        return {"ratings": [{"id": i, "score": 0.9 - i / 100, "themed": True, "reason": "fits"} for i in ids]}
+
+
+class FakeDrive:
+    """Records what Save asked of Drive. It has only the writer's create and upload calls, so a test fails if
+    Save ever tries anything else."""
+
+    def __init__(self, fail_upload_at: int | None = None):
+        self.folders, self.uploads, self.fail_at = [], [], fail_upload_at
+
+    def child_names(self, parent):
+        return {name for name, p in self.folders if p == parent} | {"EM1 – Waves"}  # a folder of that name exists
+
+    def create_folder(self, name, parent):
+        self.folders.append((name, parent))
+        return f"folder-{len(self.folders)}"
+
+    def upload(self, name, parent, data, mime="image/jpeg"):
+        if self.fail_at is not None and len(self.uploads) == self.fail_at:
+            self.fail_at = None
+            raise DriveWriteError("Drive answered 500")
+        self.uploads.append((name, parent, len(data)))
+        return f"file-{len(self.uploads)}"
+
+
+@pytest.fixture
+def app_env(env, monkeypatch):  # noqa: F811
+    key = Fernet.generate_key().decode()
+    monkeypatch.setenv("APP_ENCRYPTION_KEY", key)
+    get_settings.cache_clear()
+    jobs_queued = []
+    monkeypatch.setattr(queue, "enqueue_select", lambda pid: jobs_queued.append(("select", pid)))
+    monkeypatch.setattr(
+        queue, "enqueue_render", lambda rid, v, full=False: jobs_queued.append(("render", rid, v, full))
+    )
+    monkeypatch.setattr(queue, "enqueue_save", lambda pid: jobs_queued.append(("save", pid)))
+    monkeypatch.setattr(jobs, "enqueue_render", lambda rid, v, full=False: jobs_queued.append(("render", rid, v, full)))
+    ai = FakeAI()
+    monkeypatch.setattr(jobs, "ai_provider", lambda: ai)
+    data_dir = env / "data"
+    approved = {"state": "ready", "approved_at": now(), "approved_by": "owner", "width": W, "height": H}
+    rooms = {}
+    types = (
+        "living",
+        "bedroom",
+        "dining",
+        "hall",
+        "office",
+        "kids",
+        "kitchen",
+        "bathroom",
+        "nursery",
+        "other",
+        "living",
+    )
+    for k, kind in enumerate(types):  # more rooms than slots, so a swap has rooms left to offer
+        grey = 220 - 10 * k
+        mid = add(drive_file_id=f"m{k}", name=f"For murals/{k}.png", **approved)
+        synthetic_room(data_dir / "mockups" / str(mid), grey)
+        rooms[mid] = room(room_type=kind)
+    with dbmod.session() as s:
+        for mid, r in rooms.items():
+            s.get(Mockup, mid).descriptor_json = {"room": r}
+    client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": "owner@example.com"})
+
+    def run():
+        while jobs_queued:
+            job = jobs_queued.pop(0)
+            if job[0] == "select":
+                jobs.select_product(job[1])
+            elif job[0] == "render":
+                jobs.render_slot(*job[1:])
+            else:
+                jobs.save_product(job[1])
+
+    return client, run, data_dir, ai, key
+
+
+def design_png() -> bytes:
+    rng = np.random.default_rng(3)
+    img = cv2.GaussianBlur((rng.random((900, 450, 3)) * 60 + 120).astype(np.uint8), (0, 0), 3)
+    cv2.circle(img, (150, 300), 90, (30, 60, 200), -1)
+    return cv2.imencode(".png", img)[1].tobytes()
+
+
+def new_product(client, run, **query) -> dict:
+    q = {"kind": "mural", "sku": "EM1", "name": "Waves", "filename": "waves.png"} | query
+    r = client.post("/products", params=q, content=design_png())
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "selecting"
+    run()
+    return client.get(f"/products/{r.json()['id']}").json()
+
+
+def test_upload_to_review(app_env):
+    client, run, data_dir, ai, _ = app_env
+    p = new_product(client, run)
+    assert ai.design_sides == [900] and p["status"] == "review"
+    assert (data_dir / "designs" / str(p["id"]) / "design.png").read_bytes() == design_png()  # kept as uploaded
+    shown = [r for r in p["renders"] if r["status"] != "empty"]
+    assert len(shown) == 10  # nine rooms and a close-up of the first
+    assert all(r["status"] == "done" and r["preview"] for r in shown), [r["error"] for r in shown]
+    assert [r["slot"] for r in p["renders"]] == list(range(1, 11))
+    close = next(r for r in shown if r["crop"])
+    assert close["frame"] != [0, 0, 1, 1] and close["mockup_id"] == shown[0]["mockup_id"]
+    assert shown[0]["lead"] and shown[0]["etsy_shape"] == "landscape"
+    assert p["gaps"] and all(g["slot"] for g in p["gaps"])
+    img = client.get(f"/products/{p['id']}/files/{shown[0]['preview']}")
+    assert img.status_code == 200 and cv2.imdecode(np.frombuffer(img.content, np.uint8), 1).shape[1] == 1600
+    assert client.get(f"/products/{p['id']}/files/design.png").status_code == 404  # previews only
+    assert shown[1]["alternatives"] and all(a["mockup_id"] != shown[1]["mockup_id"] for a in shown[1]["alternatives"])
+
+
+def test_rejects_a_bad_upload(app_env):
+    client, *_ = app_env
+    q = {"kind": "mural", "sku": "EM1", "name": "Waves", "filename": "waves.png"}
+    assert client.post("/products", params=q, content=b"not an image").status_code == 409
+    assert client.post("/products", params=q | {"filename": "a.gif"}, content=design_png()).status_code == 409
+    assert client.post("/products", params=q | {"sku": " "}, content=design_png()).status_code == 409
+
+
+def test_review_actions(app_env):
+    client, run, *_ = app_env
+    p = new_product(client, run)
+    pid, rs = p["id"], [r for r in p["renders"] if r["status"] != "empty"]
+    first, second = rs[0], rs[1]
+
+    # move the mural: re-rendered, decision back to pending, offset kept inside the spare artwork
+    client.post(f"/renders/{second['id']}/decision", json={"decision": "approved"})
+    r = client.post(f"/renders/{second['id']}/adjust", json={"offset": [0, -9999]}).json()
+    moved = next(x for x in r["renders"] if x["id"] == second["id"])
+    assert moved["status"] == "queued" and moved["decision"] == "pending"
+    run()
+    moved = next(x for x in client.get(f"/products/{pid}").json()["renders"] if x["id"] == second["id"])
+    spare = moved["mural_in"][1] - 96.0
+    assert moved["status"] == "done" and moved["offset"][1] == pytest.approx(-spare, abs=0.05)
+
+    # swap to the first choice offered; the old room becomes a choice to swap back to
+    choice = second["alternatives"][0]["mockup_id"]
+    r = client.post(f"/renders/{second['id']}/swap", json={"mockup_id": choice})
+    assert r.status_code == 200
+    run()
+    swapped = next(x for x in client.get(f"/products/{pid}").json()["renders"] if x["id"] == second["id"])
+    assert swapped["mockup_id"] == choice and swapped["status"] == "done"
+    assert second["mockup_id"] in [a["mockup_id"] for a in swapped["alternatives"]]
+    assert client.post(f"/renders/{second['id']}/swap", json={"mockup_id": 999}).status_code == 409
+
+    # Etsy shape: the lead stays 4:3; others can change; crops are dragged within the photo
+    assert client.post(f"/renders/{first['id']}/adjust", json={"etsy_shape": "square"}).status_code == 409
+    r = client.post(f"/renders/{second['id']}/adjust", json={"etsy_shape": "square"}).json()
+    sq = next(x for x in r["renders"] if x["id"] == second["id"])
+    assert sq["etsy_shape"] == "square"
+    x, y, w, h = sq["crops"]["etsy"]
+    assert w * W == pytest.approx(h * H, abs=2)
+    r = client.post(f"/renders/{second['id']}/adjust", json={"crop": {"platform": "etsy", "x": 5, "y": 0}}).json()
+    moved_crop = next(x for x in r["renders"] if x["id"] == second["id"])["crops"]["etsy"]
+    assert moved_crop[0] + moved_crop[2] == pytest.approx(1.0) and moved_crop[2] == pytest.approx(w)
+
+    # reject the lead: the next slot becomes the listing's first photo, always 4:3
+    client.post(f"/renders/{first['id']}/decision", json={"decision": "rejected"})
+    p2 = client.get(f"/products/{pid}").json()
+    lead = next(x for x in p2["renders"] if x["lead"])
+    assert lead["id"] == second["id"] and lead["etsy_shape"] == "landscape"
+
+    # full size at 100%: the frame at the plate's resolution
+    client.post(f"/renders/{second['id']}/full")
+    run()
+    full = next(x for x in client.get(f"/products/{pid}").json()["renders"] if x["id"] == second["id"])["full"]
+    assert full and client.get(f"/products/{pid}/files/{full}").status_code == 200
+
+    n = len([x for x in p2["renders"] if x["status"] == "done" and x["decision"] == "pending"])
+    after = client.post(f"/products/{pid}/approve-all").json()
+    assert sum(x["decision"] == "approved" for x in after["renders"]) == n
+    with dbmod.session() as s:
+        actions = {a.action for a in s.query(AuditLog)}
+    assert {"product.create", "render.move", "render.swap", "render.rejected", "product.approve_all"} <= actions
+
+
+def connect_drive(key: str) -> None:
+    with dbmod.session() as s:
+        s.add(
+            DriveConnection(
+                google_email="shop@example.com",
+                refresh_token_enc=encrypt(key, "refresh-token"),
+                output_folder_id="out",
+                output_folder_name="Auto-Generated Designs + Mockups",
+                connected_by="owner@example.com",
+            )
+        )
+
+
+def test_save_to_drive(app_env, monkeypatch):
+    client, run, data_dir, _, key = app_env
+    p = new_product(client, run)
+    pid = p["id"]
+    assert client.post(f"/products/{pid}/save").status_code == 409  # nothing approved
+    client.post(f"/products/{pid}/approve-all")
+    assert client.post(f"/products/{pid}/save").status_code == 409  # Drive not connected
+    connect_drive(key)
+    drive = FakeDrive(fail_upload_at=3)
+    monkeypatch.setattr(products, "writer_for", lambda conn: drive)
+
+    assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
+    assert client.post(f"/renders/{p['renders'][0]['id']}/decision", json={"decision": "rejected"}).status_code == 409
+    run()
+    failed = client.get(f"/products/{pid}").json()
+    assert failed["status"] == "review" and "Save failed" in failed["error"] and len(drive.uploads) == 3
+
+    client.post(f"/products/{pid}/save")
+    run()
+    saved = client.get(f"/products/{pid}").json()
+    assert saved["status"] == "saved" and saved["drive_folder"] == "EM1 – Waves (2)"
+    n = sum(r["decision"] == "approved" for r in saved["renders"])
+    assert len(drive.uploads) == 2 * n  # the retry skipped the 3 files already uploaded
+    assert [f[0] for f in drive.folders] == ["EM1 – Waves (2)", "Etsy", "Shopify"]
+    etsy = sorted(u[0] for u in drive.uploads if u[1] == "folder-2")
+    assert etsy[0] == "01-living-room-wide.jpg" and etsy[2].startswith("03-") and etsy[2].endswith("-detail.jpg")
+    first = Image.open(io.BytesIO((data_dir / "exports" / str(pid) / "Etsy" / etsy[0]).read_bytes()))
+    assert first.size == (3000, 2250) and first.info.get("icc_profile")
+    shop = Image.open(data_dir / "exports" / str(pid) / "Shopify" / etsy[0])
+    assert shop.size == (2048, 2048)
+    assert client.post(f"/products/{pid}/save").status_code == 409  # saved once; never overwritten
+    history = client.get("/products").json()["products"]
+    assert history[0]["id"] == pid and history[0]["drive_url"].endswith("folder-1")
+    with dbmod.session() as s:
+        assert s.get(Product, pid).saved_by == "owner@example.com"
+        assert all(r.exports_json["etsy"]["drive_file_id"] for r in s.query(Render) if r.decision == "approved")
