@@ -2,6 +2,7 @@
 import { ChartTooltip, KPIGroup, Segment, Widget } from "@heroui-pro/react";
 import { BarChart } from "@heroui-pro/react/bar-chart";
 import { KPI } from "@heroui-pro/react/kpi";
+import { Button, Drawer } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { Hover } from "@/lib/hover";
@@ -43,6 +44,13 @@ const PURPOSE_TIP: Record<CostPurpose, string> = {
 // en-US so dollars read "$9.94" (en-GB writes "US$9.94"); dates stay British
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const usdSmall = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumSignificantDigits: 2 });
+// a price per call keeps its third decimal: $0.045, $0.005
+const usdEach = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+});
 const usdTick = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -85,21 +93,24 @@ export function CostsView({ byPeriod, initialPeriod }: Props) {
             What this app spent on AI, recorded call by call. Other projects on the same accounts aren&apos;t counted.
           </p>
         </div>
-        <Segment aria-label="Period" selectedKey={period} onSelectionChange={(k) => choose(k as CostPeriod)}>
-          {COST_PERIODS.map(([p, label]) => (
-            <Segment.Item key={p} id={p} className="max-sm:px-2.5">
-              {/* "Last 30 days" is "30 days" on phones, so the four fit */}
-              {p === "30d" ? (
-                <>
-                  <span className="sm:hidden">30 days</span>
-                  <span className="max-sm:hidden">{label}</span>
-                </>
-              ) : (
-                label
-              )}
-            </Segment.Item>
-          ))}
-        </Segment>
+        <div className="flex flex-wrap items-center gap-3">
+          <Segment aria-label="Period" selectedKey={period} onSelectionChange={(k) => choose(k as CostPeriod)}>
+            {COST_PERIODS.map(([p, label]) => (
+              <Segment.Item key={p} id={p} className="max-sm:px-2.5">
+                {/* "Last 30 days" is "30 days" on phones, so the four fit */}
+                {p === "30d" ? (
+                  <>
+                    <span className="sm:hidden">30 days</span>
+                    <span className="max-sm:hidden">{label}</span>
+                  </>
+                ) : (
+                  label
+                )}
+              </Segment.Item>
+            ))}
+          </Segment>
+          <Details c={c} period={period} />
+        </div>
       </header>
 
       <KPIGroup className="max-md:flex-col">
@@ -177,7 +188,7 @@ export function CostsView({ byPeriod, initialPeriod }: Props) {
                     <Hover label={`About ${PURPOSE_LABEL[p.purpose]}`} tip={PURPOSE_TIP[p.purpose]}>
                       <span className="underline decoration-dotted underline-offset-2">
                         {p.purpose === "estimate" && c.estimated
-                          ? `Before ${day(c.estimated.until, { day: "numeric", month: "short" })}, estimated`
+                          ? `Until ${day(c.estimated.until, { day: "numeric", month: "short" })}, estimated`
                           : PURPOSE_LABEL[p.purpose]}
                       </span>
                     </Hover>
@@ -281,6 +292,7 @@ function measured(c: Costs): string {
   return `Measured on calls recorded since ${day(c.units.since, { day: "numeric", month: "short" })}.`;
 }
 
+const SHORT_DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
 const LONG_MONTH: Intl.DateTimeFormatOptions = { month: "long", year: "numeric" };
 const LONG_DAY: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" };
 
@@ -326,5 +338,106 @@ function SpendChart({ c }: { c: Costs }) {
         }}
       />
     </BarChart>
+  );
+}
+
+const PERIOD_LABEL = Object.fromEntries(COST_PERIODS) as Record<CostPeriod, string>;
+
+// "nano-banana-2-1" -> "Nano Banana 2.1", "gemini-3-6-flash" -> "Gemini 3.6 Flash", "sam-3" -> "SAM 3"
+function modelName(model: string): string {
+  if (model === "sam-3") return "SAM 3";
+  const words: string[] = [];
+  for (const part of model.split("-")) {
+    const last = words.at(-1);
+    if (/^\d+$/.test(part) && last && /^\d+(\.\d+)*$/.test(last)) words[words.length - 1] = `${last}.${part}`;
+    else words.push(part.charAt(0).toUpperCase() + part.slice(1));
+  }
+  return words.join(" ");
+}
+
+function Details({ c, period }: { c: Costs; period: CostPeriod }) {
+  const since = day(c.recording_since, { day: "numeric", month: "short" });
+  const range = `${day(c.first_day, { day: "numeric", month: "short" })} – ${day(c.last_day, SHORT_DATE)}`;
+  return (
+    <Drawer>
+      <Button variant="outline">Details</Button>
+      <Drawer.Backdrop>
+        <Drawer.Content placement="right">
+          <Drawer.Dialog className="sm:max-w-md">
+            <Drawer.CloseTrigger />
+            <Drawer.Header>
+              <Drawer.Heading>Details</Drawer.Heading>
+              <p className="text-sm text-muted">
+                {PERIOD_LABEL[period]}, {range}
+              </p>
+            </Drawer.Header>
+            <Drawer.Body className="flex flex-col gap-8">
+              <section className="flex flex-col gap-3">
+                <h3 className="text-sm font-medium">By model</h3>
+                {c.models.length === 0 ? (
+                  <p className="text-sm text-muted">No calls in this period.</p>
+                ) : (
+                  <dl className="flex flex-col gap-3">
+                    {c.models.map((m) => (
+                      <div
+                        key={`${m.provider}-${m.kind}-${m.model}-${m.size}-${m.estimated}`}
+                        className="flex items-baseline justify-between gap-4 text-sm"
+                      >
+                        <dt className="flex min-w-0 flex-col">
+                          <span>
+                            {modelName(m.model)}
+                            {m.size && `, ${m.size}`}
+                            <span className="text-muted">
+                              {" "}
+                              · {m.provider === "kie" ? "kie.ai" : "fal.ai"}
+                              {m.estimated && ", estimated"}
+                            </span>
+                          </span>
+                          <span className="text-xs text-muted tabular-nums">
+                            {m.each_usd === null
+                              ? `${plural(m.calls, "call")}, ${usdEach.format(m.usd / m.calls)} on average`
+                              : `${count.format(m.calls)} × ${usdEach.format(m.each_usd)}`}
+                          </span>
+                        </dt>
+                        <dd className="font-medium tabular-nums">{money(m.usd)}</dd>
+                      </div>
+                    ))}
+                    <div className="flex items-baseline justify-between gap-4 border-t border-separator pt-3 text-sm">
+                      <dt className="font-medium">Total</dt>
+                      <dd className="font-semibold tabular-nums">{money(c.total_usd)}</dd>
+                    </div>
+                  </dl>
+                )}
+              </section>
+              <section className="flex flex-col gap-3">
+                <h3 className="text-sm font-medium">How it&apos;s counted</h3>
+                <ul className="flex list-disc flex-col gap-2 pl-5 text-sm text-muted">
+                  <li>
+                    <span className="text-foreground">kie.ai: exact.</span> Each answer reports the credits it used,
+                    and a credit costs $0.005.
+                  </li>
+                  <li>
+                    <span className="text-foreground">fal.ai: list price.</span> SAM 3 reports no cost, so each
+                    request counts as $0.005.
+                  </li>
+                  <li>
+                    Failed calls cost nothing at either, so they aren&apos;t counted. Nor are answers the app had
+                    already saved.
+                  </li>
+                  <li>
+                    Until {since}, estimated once from the answers the app had saved, each one a paid call: Gemini at
+                    about $0.001, Nano Banana by size ($0.045 at 4K, $0.03 at 2K), SAM 3 at $0.005.
+                  </li>
+                  <li>
+                    Only this app&apos;s calls count, not your other projects on the same accounts. The server and the
+                    Mac each count their own.
+                  </li>
+                </ul>
+              </section>
+            </Drawer.Body>
+          </Drawer.Dialog>
+        </Drawer.Content>
+      </Drawer.Backdrop>
+    </Drawer>
   );
 }

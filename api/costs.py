@@ -72,8 +72,12 @@ def _png_long_side(path: Path) -> int:
     return max(w, h)
 
 
+IMAGE_MODEL = "nano-banana-2-1"  # the only image model used so far, for the estimate
+IMAGE_SIZES = {9.0: "4K", 6.0: "2K", 4.0: "1K"}  # its credits per image (HANDOVER §12)
+
+
 def _image_credits(long_side: int) -> float:
-    """Nano Banana 2.1 by output size: 4K 9 credits, 2K 6, 1K 4 (HANDOVER §12)."""
+    """Nano Banana 2.1 by output size: 4K 9 credits, 2K 6, 1K 4."""
     return 9.0 if long_side >= 3000 else 6.0 if long_side >= 1500 else 4.0
 
 
@@ -90,18 +94,25 @@ def estimate_past(db: Session, data_dir: Path) -> int:
         at = datetime.fromtimestamp(path.stat().st_mtime, UTC)
         if at >= until:
             continue
-        if path.suffix == ".json":
-            provider, kind, credits = "kie", "chat", CHAT_CREDITS
+        if path.suffix == ".json":  # which Gemini answered isn't kept with the answer
+            provider, kind, model, credits = "kie", "chat", "gemini", CHAT_CREDITS
         elif path.suffix == ".png":
-            provider, kind, credits = "kie", "image", _image_credits(_png_long_side(path))
+            provider, kind, model, credits = "kie", "image", IMAGE_MODEL, _image_credits(_png_long_side(path))
         elif path.suffix == ".npz":
-            provider, kind, credits = "fal", "segment", None
+            provider, kind, model, credits = "fal", "segment", "sam-3", None
         else:
             continue
         usd = credits * USD_PER_CREDIT if credits is not None else USD_PER_REQUEST
         rows.append(
             AICall(
-                at=at, provider=provider, kind=kind, credits=credits, cost_usd=usd, purpose="estimate", estimated=True
+                at=at,
+                provider=provider,
+                kind=kind,
+                model=model,
+                credits=credits,
+                cost_usd=usd,
+                purpose="estimate",
+                estimated=True,
             )
         )
     db.add_all(rows)
@@ -166,17 +177,24 @@ def _usd(x: float) -> float:
 
 def summary(db: Session, period: str, today: date | None = None) -> dict:
     """The Costs page for a period: totals by provider, spend per day (per month on a long All time), what it went
-    on, activity and unit costs. Unit costs are measured on recorded calls only, against the activity since
-    recording began, so the estimate never skews them."""
+    on, activity, unit costs, and the spend by model and image size (the Details drawer). Unit costs are measured on
+    recorded calls only, against the activity since recording began, so the estimate never skews them."""
     today = today or datetime.now(TZ).date()
     first_at = db.scalar(select(func.min(AICall.at)))
     first_day = _aware(first_at).astimezone(TZ).date() if first_at else None
     first, last = bounds(period, today, first_day)
     start, end = _midnight(first), _midnight(last + timedelta(days=1))
     calls = db.execute(
-        select(AICall.at, AICall.provider, AICall.cost_usd, AICall.purpose, AICall.estimated).where(
-            AICall.at >= start, AICall.at < end
-        )
+        select(
+            AICall.at,
+            AICall.provider,
+            AICall.cost_usd,
+            AICall.purpose,
+            AICall.estimated,
+            AICall.kind,
+            AICall.model,
+            AICall.credits,
+        ).where(AICall.at >= start, AICall.at < end)
     ).all()
 
     monthly = (last - first).days >= MONTHLY_AFTER_DAYS
@@ -189,7 +207,13 @@ def summary(db: Session, period: str, today: date | None = None) -> dict:
     providers = {p: {"usd": 0.0, "calls": 0} for p in PROVIDERS}
     purposes = {p: {"usd": 0.0, "calls": 0} for p in PURPOSES}
     estimated = 0.0
-    for at, provider, usd, purpose, est in calls:
+    models: dict[tuple, dict] = {}  # by provider, kind, model, image size and estimated
+    for at, provider, usd, purpose, est, kind, model, credits in calls:
+        size = IMAGE_SIZES.get(credits) if kind == "image" and model == IMAGE_MODEL else None
+        m = models.setdefault((provider, kind, model, size, est), {"usd": 0.0, "calls": 0, "low": usd, "high": usd})
+        m["usd"] += usd
+        m["calls"] += 1
+        m["low"], m["high"] = min(m["low"], usd), max(m["high"], usd)
         day = _aware(at).astimezone(TZ).date()
         series[day.replace(day=1) if monthly else day][provider] += usd
         providers[provider]["usd"] += usd
@@ -251,6 +275,20 @@ def summary(db: Session, period: str, today: date | None = None) -> dict:
             if estimated and estimate is not None
             else None
         ),
+        "models": [
+            {
+                "provider": provider,
+                "kind": kind,
+                "model": model,
+                "size": size,
+                "estimated": est,
+                "calls": m["calls"],
+                "usd": _usd(m["usd"]),
+                "each_usd": _usd(m["low"]) if m["low"] == m["high"] else None,  # None: it varies (chat)
+            }
+            for (provider, kind, model, size, est), m in sorted(models.items(), key=lambda kv: -kv[1]["usd"])
+        ],
+        "recording_since": recording_since(db).astimezone(TZ).date().isoformat(),
         "balance": kie_balance(),
     }
 

@@ -90,11 +90,11 @@ def test_estimate_counts_the_cache_once(env):
     with dbmod.session() as s:
         assert costs.estimate_past(s, env / "data") == 0  # once only
         rows = s.scalars(select(AICall).where(AICall.estimated)).all()
-        assert sorted((r.provider, r.kind, r.credits) for r in rows) == [
-            ("fal", "segment", None),
-            ("kie", "chat", 0.2),
-            ("kie", "image", 6.0),
-            ("kie", "image", 9.0),
+        assert sorted((r.provider, r.kind, r.model, r.credits) for r in rows) == [
+            ("fal", "segment", "sam-3", None),
+            ("kie", "chat", "gemini", 0.2),
+            ("kie", "image", "nano-banana-2-1", 6.0),
+            ("kie", "image", "nano-banana-2-1", 9.0),
         ]
         assert {r.purpose for r in rows} == {"estimate"}
         assert round(sum(r.cost_usd for r in rows), 4) == round(0.001 + 0.045 + 0.03 + 0.005, 4)
@@ -164,6 +164,54 @@ def test_summary_this_month(env):
     assert out["units"] == {"per_mockup": 0.05, "per_product": 0.001, "per_image": 0.0255, "since": "2026-12-08"}
     assert out["estimated"] == {"usd": 0.035, "until": "2026-12-08"}
     assert out["balance"] is None
+
+
+def test_summary_by_model(env):
+    def img(when, credits, est=False):
+        return AICall(
+            at=when,
+            provider="kie",
+            kind="image",
+            model="nano-banana-2-1",
+            credits=credits,
+            cost_usd=credits * 0.005,
+            purpose="estimate" if est else "prepare",
+            estimated=est,
+        )
+
+    with dbmod.session() as s:
+        s.add_all(
+            [
+                img(at(2026, 12, 9), 9.0),
+                img(at(2026, 12, 9), 9.0),
+                img(at(2026, 12, 9), 6.0),
+                img(at(2026, 12, 2), 9.0, est=True),
+            ]
+        )
+        s.add_all(
+            [
+                AICall(
+                    at=at(2026, 12, 9),
+                    provider="kie",
+                    kind="chat",
+                    model="gemini-3-6-flash",
+                    credits=c,
+                    cost_usd=c * 0.005,
+                    purpose="product",
+                )
+                for c in (0.2, 0.4)
+            ]
+        )
+    with dbmod.session() as s:
+        out = costs.summary(s, "month", today=date(2026, 12, 10))
+    rows = [(m["model"], m["size"], m["estimated"], m["calls"], m["usd"], m["each_usd"]) for m in out["models"]]
+    assert rows == [
+        ("nano-banana-2-1", "4K", False, 2, 0.09, 0.045),
+        ("nano-banana-2-1", "4K", True, 1, 0.045, 0.045),
+        ("nano-banana-2-1", "2K", False, 1, 0.03, 0.03),
+        ("gemini-3-6-flash", None, False, 2, 0.003, None),  # chat varies: no price each
+    ]
+    assert out["recording_since"] == "2026-12-09"  # no estimate ran: the first recorded call
 
 
 def test_summary_other_periods(env):

@@ -185,5 +185,17 @@ export type Costs = {
   // measured on recorded calls against the activity since `since`, so the estimate never skews them
   units: { per_mockup: number | null; per_product: number | null; per_image: number | null; since: string };
   estimated: { usd: number; until: string } | null; // the part of the period estimated from the cache
+  // by model and image size, costliest first; each_usd is null when the price varies per call (chat)
+  models: {
+    provider: CostProvider;
+    kind: "chat" | "image" | "segment";
+    model: string;
+    size: string | null;
+    estimated: boolean;
+    calls: number;
+    usd: number;
+    each_usd: number | null;
+  }[];
+  recording_since: string;
   balance: { credits: number; usd: number } | null; // kie.ai's whole account
 };
