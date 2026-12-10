@@ -3,6 +3,7 @@ the admin's fixes, and the API's gate. Runs on SQLite; production is Postgres (s
 
 import hashlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -319,6 +320,19 @@ def test_api_preparing_card_and_reason(client):
 def test_api_sync_says_what_changed(client, monkeypatch):
     monkeypatch.setattr(queue, "sync_drive", lambda wait: ("done", {"listed": 3, "new": 1}))
     assert client.post("/mockups/sync").json() == {"status": "done", "result": {"listed": 3, "new": 1}}
+
+
+def test_sync_polls_for_the_result(monkeypatch):
+    from rq.results import Result
+
+    answers = [None, None, SimpleNamespace(type=Result.Type.SUCCESSFUL, return_value={"new": 2})]
+    job = SimpleNamespace(latest_result=lambda: answers.pop(0))  # a non-blocking read each time
+    monkeypatch.setattr(queue, "redis", lambda: None)
+    monkeypatch.setattr(queue, "Queue", lambda *a, **kw: SimpleNamespace(enqueue=lambda *a, **kw: job))
+    monkeypatch.setattr(queue.time, "sleep", lambda s: None)
+    assert queue.sync_drive(wait=20) == ("done", {"new": 2})
+    job.latest_result = lambda: None
+    assert queue.sync_drive(wait=0) == ("waiting", None)
 
 
 def test_api_settings(client):

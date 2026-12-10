@@ -2,6 +2,7 @@
 renders and Save) and `prepare` for mockup preparation (minutes each), so a long library run never holds up a render.
 Jobs are named by import path, so the API needn't load the engine to queue them."""
 
+import time
 from datetime import datetime
 from functools import lru_cache
 
@@ -68,11 +69,14 @@ def enqueue_thumbnails() -> bool:
     return True
 
 
-def sync_drive(wait: int) -> tuple[str, dict | None]:
+def sync_drive(wait: float) -> tuple[str, dict | None]:
     """Queue a Drive sync and wait up to `wait` seconds for it: ("done", its counts from worker.jobs.sync_drive),
-    ("failed", None), or ("waiting", None) while it's still behind other jobs."""
+    ("failed", None), or ("waiting", None) while it's still behind other jobs. Polled, not a blocking read: redis-py
+    gives up on a read after 5 s, and a sync can take longer."""
     job = Queue("default", connection=redis()).enqueue("worker.jobs.sync_drive", job_timeout=15 * 60)
-    result = job.latest_result(timeout=wait)
+    deadline = time.monotonic() + wait
+    while (result := job.latest_result()) is None and time.monotonic() < deadline:
+        time.sleep(0.5)
     if result is None:
         return "waiting", None
     return ("done", result.return_value) if result.type == Result.Type.SUCCESSFUL else ("failed", None)
