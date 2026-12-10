@@ -7,9 +7,23 @@ import { type ReactNode, useState } from "react";
 import { Hover } from "@/lib/hover";
 import { COST_PERIODS, type CostPeriod, type CostProvider, type CostPurpose, type Costs } from "@/lib/types";
 
-const PROVIDERS: { key: CostProvider; label: string; color: string }[] = [
-  { key: "kie", label: "kie.ai", color: "var(--cost-kie)" },
-  { key: "fal", label: "fal.ai", color: "var(--cost-fal)" },
+const PROVIDERS: { key: CostProvider; label: string; color: string; use: string }[] = [
+  {
+    key: "kie",
+    label: "kie.ai",
+    color: "var(--cost-kie)",
+    use:
+      "Nano Banana cleans and upscales each room photo and paints its walls a key colour for the mask. " +
+      "Gemini describes rooms and designs, and rates the rooms for each design.",
+  },
+  {
+    key: "fal",
+    label: "fal.ai",
+    color: "var(--cost-fal)",
+    use:
+      "SAM 3 finds the walls, floor, ceiling and the things in front of them in each room photo " +
+      "(about 11 calls a mockup), and people and pets for the crops.",
+  },
 ];
 
 const PURPOSE_LABEL: Record<CostPurpose, string> = {
@@ -92,7 +106,15 @@ export function CostsView({ byPeriod, initialPeriod }: Props) {
         <Metric title="Total" value={c.total_usd} note={plural(calls, "call")} />
         {PROVIDERS.map((p) => (
           <Separated key={p.key}>
-            <Metric title={p.label} value={c.providers[p.key].usd} note={plural(c.providers[p.key].calls, "call")} />
+            <Metric
+              title={
+                <Hover label={`What ${p.label} is used for`} tip={p.use}>
+                  <span className="underline decoration-dotted underline-offset-2">{p.label}</span>
+                </Hover>
+              }
+              value={c.providers[p.key].usd}
+              note={plural(c.providers[p.key].calls, "call")}
+            />
           </Separated>
         ))}
         <Separated>
@@ -218,7 +240,7 @@ function Separated({ children }: { children: ReactNode }) {
   );
 }
 
-function Metric({ title, value, note }: { title: string; value: number; note: ReactNode }) {
+function Metric({ title, value, note }: { title: ReactNode; value: number; note: ReactNode }) {
   return (
     <KPI>
       <KPI.Header>
