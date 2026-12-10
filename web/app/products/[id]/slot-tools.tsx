@@ -1,17 +1,17 @@
 "use client";
-// A slot's tools (swap, move or scale): dialogs from its card, the same panels in popovers in the image viewer, and the
-// helpers both use.
+// A slot's tools (move or scale): dialogs from its card, the same panels in popovers in the image viewer, and the
+// helpers both use. Swap happens in the viewer (viewer.tsx).
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from "@gravity-ui/icons";
 import { Segment } from "@heroui-pro/react";
 import { Button, Chip, Kbd, Label, Modal, NumberField, Popover, Tooltip } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { type ComponentProps, type ReactNode, useState, useSyncExternalStore, useTransition } from "react";
-import { DECISION_COLOR, roomLabel } from "@/lib/product-display";
+import { DECISION_COLOR } from "@/lib/product-display";
 import { previewUrl, type ActionResult, type Box, type RenderView } from "@/lib/types";
 import { inCm } from "@/lib/units";
-import { moveMural, setRepeat, swap } from "../actions";
+import { moveMural, setRepeat } from "../actions";
 
-export type ToolName = "swap" | "move" | "scale";
+export type ToolName = "move" | "scale";
 export type Run = (fn: () => Promise<ActionResult>, then?: () => void) => void;
 
 export const BUSY = new Set(["queued", "rendering"]);
@@ -179,15 +179,11 @@ export function ToolDialog({
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Heading>
-              {tool === "swap" && `Swap slot ${r.slot}: ${r.label}`}
               {tool === "move" && `Move the mural: slot ${r.slot}`}
               {tool === "scale" && `Pattern scale: slot ${r.slot}`}
             </Modal.Heading>
           </Modal.Header>
           <Modal.Body>
-            {tool === "swap" && (
-              <SwapList r={r} pending={pending} onPick={(id) => run(() => swap(r.id, id), onClose)} />
-            )}
             {tool === "move" && <MovePanel productId={productId} r={r} pending={pending} run={run} />}
             {tool === "scale" && (
               <ScalePanel r={r} pending={pending} onApply={(v) => run(() => setRepeat(r.id, v), onClose)} />
@@ -197,41 +193,6 @@ export function ToolDialog({
         </Modal.Dialog>
       </Modal.Container>
     </Modal.Backdrop>
-  );
-}
-
-export function SwapList({ r, pending, onPick }: { r: RenderView; pending: boolean; onPick: (id: number) => void }) {
-  const n = r.alternatives.length;
-  const best = n === 1 ? "The only room" : `The best ${n} rooms`;
-  const order = n === 1 ? "" : ", best first";
-  return (
-    <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted">
-        {/* what it's chosen from, so it squares with the "Next best" tip's count of all the folder's rooms */}
-        {r.crop
-          ? `${best} for a close-up${order}. A close-up can show a room another slot uses.`
-          : `${best} for this slot that no other slot uses${order}.`}{" "}
-        The new room renders in a few seconds.
-      </p>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {r.alternatives.map((a) => (
-          <button
-            key={a.mockup_id}
-            type="button"
-            disabled={pending}
-            onClick={() => onPick(a.mockup_id)}
-            className="flex cursor-[var(--cursor-interactive)] flex-col gap-1 overflow-hidden rounded-2xl bg-surface-secondary text-left outline-none hover:ring-2 hover:ring-accent/40 focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element -- the room photo through our proxy */}
-            <img src={`/files/${a.mockup_id}/${a.thumb}`} alt="" className="aspect-[4/3] w-full object-cover" />
-            <span className="px-3 pt-1 text-sm font-medium">
-              {roomLabel(a.room_type)} #{a.mockup_id}
-            </span>
-            <span className="mx-3 mb-3 line-clamp-2 text-xs text-muted">{a.summary}</span>
-          </button>
-        ))}
-      </div>
-    </div>
   );
 }
 

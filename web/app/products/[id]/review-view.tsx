@@ -28,7 +28,8 @@ const RESOLUTION_LABEL = { soft: "Low resolution", close_ups: "Soft close-ups" }
 export function ReviewView({ product: p, drive }: { product: ProductDetail; drive: DriveStatus }) {
   const { pending, error, run } = useAction();
   const [waitingFull, setWaitingFull] = useState<number[]>([]);
-  const [viewing, setViewing] = useState<{ id: number; frame?: Frame } | null>(null); // the render open in the viewer
+  // the render open in the viewer, and what it opens on: an export's frame, or Swap
+  const [viewing, setViewing] = useState<{ id: number; open?: Frame | "swap" } | null>(null);
   const [tool, setTool] = useState<{ id: number; name: ToolName } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const busy = p.renders.some((r) => BUSY.has(r.status));
@@ -148,7 +149,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                   pool={pool}
                   waitingFull={waitingFull.includes(r.id) && !r.full}
                   onWaitFull={onWaitFull}
-                  onView={(frame) => setViewing({ id: r.id, frame })}
+                  onView={(open) => setViewing({ id: r.id, open })}
                   onTool={(name) => setTool({ id: r.id, name })}
                 />
               ))}
@@ -162,7 +163,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
           renders={p.renders}
           id={viewing.id}
           editable={editable}
-          initialFrame={viewing.frame}
+          initial={viewing.open}
           pool={pool}
           waitingFull={waitingFull}
           onShow={(id) => setViewing({ id })}
@@ -380,7 +381,7 @@ function SlotCard({
   pool?: string;
   waitingFull: boolean;
   onWaitFull: (id: number) => void;
-  onView: (frame?: Frame) => void;
+  onView: (open?: Frame | "swap") => void;
   onTool: (name: ToolName) => void;
 }) {
   const { pending, error, run } = useAction();
@@ -468,7 +469,7 @@ function SlotCard({
                   <Tool
                     label="Swap room"
                     isDisabled={saving || !r.alternatives.length || busy}
-                    onPress={() => onTool("swap")}
+                    onPress={() => onView("swap")}
                   >
                     <ArrowRightArrowLeft />
                   </Tool>

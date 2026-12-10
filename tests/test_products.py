@@ -105,6 +105,7 @@ def app_env(env, monkeypatch):  # noqa: F811
         queue, "enqueue_render", lambda rid, v, full=False: jobs_queued.append(("render", rid, v, full))
     )
     monkeypatch.setattr(queue, "enqueue_save", lambda pid: jobs_queued.append(("save", pid)))
+    monkeypatch.setattr(queue, "enqueue_try", lambda rid, mid: jobs_queued.append(("try", rid, mid)))
     monkeypatch.setattr(jobs, "enqueue_render", lambda rid, v, full=False: jobs_queued.append(("render", rid, v, full)))
     ai = FakeAI()
     monkeypatch.setattr(jobs, "ai_provider", lambda: ai)
@@ -141,6 +142,8 @@ def app_env(env, monkeypatch):  # noqa: F811
                 jobs.select_product(job[1])
             elif job[0] == "render":
                 jobs.render_slot(*job[1:])
+            elif job[0] == "try":
+                jobs.try_room(*job[1:])
             else:
                 jobs.save_product(job[1])
 
@@ -313,6 +316,37 @@ def test_review_actions(app_env):
     with dbmod.session() as s:
         actions = {a.action for a in s.query(AuditLog)}
     assert {"product.create", "render.move", "render.swap", "render.rejected", "product.approve_all"} <= actions
+
+
+def test_swap_candidates(app_env):
+    # Swap in the viewer (owner, 10 Dec 2026): the best 5 rooms, Show more for the rest, each previewed with the
+    # design without changing the slot, on its cleaned room's thumbnail
+    client, run, data_dir, *_ = app_env
+    p = new_product(client, run)
+    second = [r for r in p["renders"] if r["status"] != "empty"][1]
+    best = client.get(f"/renders/{second['id']}/choices").json()
+    every = client.get(f"/renders/{second['id']}/choices", params={"all": True}).json()
+    assert 0 < len(best["choices"]) <= 5 and best["total"] == every["total"] == len(every["choices"])
+    assert [c["mockup_id"] for c in every["choices"][: len(best["choices"])]] == [
+        c["mockup_id"] for c in best["choices"]
+    ]
+    assert all(c["try"] is None and c["thumb"] == "thumb_plate.jpg" for c in every["choices"])
+    pick = every["choices"][-1]["mockup_id"]
+    assert client.post(f"/renders/{second['id']}/try", json={"mockup_ids": [999]}).status_code == 409
+    assert client.post(f"/renders/{second['id']}/try", json={"mockup_ids": [pick, pick]}).json()["queued"] == [pick]
+    run()
+    tried = next(
+        c for c in client.get(f"/renders/{second['id']}/choices?all=true").json()["choices"] if c["mockup_id"] == pick
+    )
+    assert tried["try"] and not tried["failed"]
+    img = client.get(f"/products/{p['id']}/files/{tried['try']}")
+    assert img.status_code == 200 and cv2.imdecode(np.frombuffer(img.content, np.uint8), 1).shape[1] == 1600
+    assert client.post(f"/renders/{second['id']}/try", json={"mockup_ids": [pick]}).json()["queued"] == []  # once
+    now_ = next(r for r in client.get(f"/products/{p['id']}").json()["renders"] if r["id"] == second["id"])
+    assert now_["mockup_id"] == second["mockup_id"] and now_["version"] == second["version"]  # the slot unchanged
+    thumb = client.get(f"/mockups/{pick}/files/thumb_plate.jpg")
+    assert thumb.status_code == 200 and (data_dir / "mockups" / str(pick) / "thumb_plate.jpg").is_file()
+    assert client.post(f"/renders/{second['id']}/swap", json={"mockup_id": pick}).status_code == 200  # from Show more
 
 
 def connect_drive(key: str) -> None:

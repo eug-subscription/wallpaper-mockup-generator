@@ -121,6 +121,10 @@ def render_slot(render_id: int, version: int, full: bool = False) -> str:
     return products.render_slot(render_id, version, full, get_settings().data_dir)
 
 
+def try_room(render_id: int, mockup_id: int) -> str:
+    return products.try_room(render_id, mockup_id, get_settings().data_dir)
+
+
 def on_render_failure(job, connection, exc_type, exc_value, tb) -> None:
     """Also run when the worker is killed (out of memory) or the job times out."""
     render_id, version, full = job.args

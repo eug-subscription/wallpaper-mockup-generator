@@ -88,7 +88,17 @@ export type ProductSummary = {
   drive_url: string | null;
 };
 
-export type SwapChoice = { mockup_id: number; room_type: string | null; summary: string; thumb: string };
+// A room a slot can swap to; `try` is its preview with this product's design (Swap in the viewer), once made.
+export type SwapChoice = {
+  mockup_id: number;
+  room_type: string | null;
+  summary: string;
+  thumb: string;
+  try: string | null;
+  failed: boolean;
+};
+
+export type SlotChoices = { choices: SwapChoice[]; total: number };
 
 export type RenderView = {
   id: number;

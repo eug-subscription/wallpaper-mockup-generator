@@ -2,7 +2,9 @@
 // The image viewer (HANDOVER §7.2): one slot's render on a dark screen, zoomed and panned, the slots in turn, its
 // decision and tools (in popovers over the toolbar). Zooming past the 1600 px preview loads the full-size render (the
 // frame at the plate's resolution) and swaps it in. On Etsy or Shopify the export's frame is dragged to reposition it,
-// and Etsy's shape is chosen. Keys: ← → slots, A approve, R reject, + − zoom, 0 fit, 1 100%, Esc close.
+// and Etsy's shape is chosen. Swap turns it into a picker: candidate rooms in a strip, the one looked at shown big with
+// this product's design. Keys: ← → slots (in Swap, rooms), A approve, R reject, + − zoom, 0 fit, 1 100%, Esc close
+// (in Swap, keep the current room).
 import {
   ArrowRightArrowLeft,
   ArrowsExpandHorizontal,
@@ -16,11 +18,11 @@ import {
   Xmark,
 } from "@gravity-ui/icons";
 import { Segment } from "@heroui-pro/react";
-import { Button, Kbd, Modal, Popover, Separator, Spinner, Tooltip } from "@heroui/react";
+import { Button, Kbd, Modal, Popover, Separator, Spinner, Tag, TagGroup, Tooltip } from "@heroui/react";
 import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { QA_LABEL, roomLabel } from "@/lib/product-display";
-import { previewUrl, type EtsyShape, type RenderView } from "@/lib/types";
-import { decide, moveCrop, requestFull, setEtsyShape, setRepeat, swap } from "../actions";
+import { previewUrl, type EtsyShape, type RenderView, type SlotChoices, type SwapChoice } from "@/lib/types";
+import { decide, moveCrop, requestFull, setEtsyShape, setRepeat, slotChoices, swap, tryRooms } from "../actions";
 import { frameAspect } from "./slot-media";
 import {
   BUSY,
@@ -31,7 +33,6 @@ import {
   MoveControls,
   ScalePanel,
   SlotChips,
-  SwapList,
   Tool,
   type ToolName,
   useAction,
@@ -56,7 +57,7 @@ type Props = {
   renders: RenderView[];
   id: number; // the render shown
   editable: boolean;
-  initialFrame?: Frame; // opened on an export's frame (the card's frames button)
+  initial?: Frame | "swap"; // opened on an export's frame (the card's frames button), or in Swap
   pool?: string; // the rooms the picker chose from, for the "Next best" chip
   waitingFull: number[];
   onShow: (id: number) => void;
@@ -70,7 +71,7 @@ export function Viewer(props: Props) {
   const i = slots.findIndex((r) => r.id === id);
   const r = slots[i];
   // kept while stepping through the slots
-  const [frame, setFrame] = useState<Frame | null>(props.initialFrame ?? null);
+  const [frame, setFrame] = useState<Frame | null>(props.initial === "swap" ? null : (props.initial ?? null));
   return (
     <Modal.Backdrop isOpen onOpenChange={(open) => !open && onClose()} className="bg-black">
       <Modal.Container size="full">
@@ -105,6 +106,7 @@ function SlotView({
   index,
   count,
   editable: productEditable,
+  initial,
   pool,
   waitingFull,
   frame,
@@ -133,7 +135,16 @@ function SlotView({
   // a frame dropped where it shows until its saved box arrives; `at` names the box it was dragged from
   const [moved, setMoved] = useState<{ at: string; pos: [number, number] } | null>(null);
   const dragging = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
-  // a new slot: fit, its own preview and full size, no error or popover from the last one
+  // Swap (owner, 10 Dec 2026): `pick` is the room looked at (null: the current one; unset: none yet, so the best is
+  // picked when the candidates arrive); `all` after Show more; `kind` a room-type filter
+  type Swapping = { pick?: number | null; all: boolean; kind: string | null };
+  const [swapping, setSwapping] = useState<Swapping | null>(
+    initial === "swap" && productEditable && !r.saved && r.alternatives.length ? { all: false, kind: null } : null,
+  );
+  const [choices, setChoices] = useState<SlotChoices | null>(null);
+  const [tried, setTried] = useState<number[]>([]); // rooms whose previews were asked for
+  const [nat, setNat] = useState<{ src: string; w: number; h: number } | null>(null); // the picture's own size
+  // a new slot: fit, its own preview and full size, no error, popover or Swap from the last one
   const [slot, setSlot] = useState(r.id);
   if (slot !== r.id) {
     setSlot(r.id);
@@ -142,6 +153,9 @@ function SlotView({
     setFullReady(null);
     setOpen(null);
     setMoved(null);
+    setSwapping(null);
+    setChoices(null);
+    setTried([]);
     clearError();
   }
 
@@ -151,10 +165,70 @@ function SlotView({
   const canEdit = editable && shown;
   const room = r.mockup_id ? `${roomLabel(r.room_type)} #${r.mockup_id}${r.crop ? " · close-up" : ""}` : "No room";
 
-  // the image as large as fits the stage; 100% is one pixel of the full-size render per screen pixel
-  const ar = frameAspect(r);
+  // Swap's candidates, as filtered; the one looked at, and its preview with the design once made
+  const swapOn = swapping !== null;
+  const all = swapping?.all ?? false;
+  const listed = (choices?.choices ?? []).filter((c) => !swapping?.kind || c.room_type === swapping.kind);
+  const kinds = [...new Set((choices?.choices ?? []).map((c) => c.room_type).filter((k): k is string => !!k))];
+  const picked = swapping?.pick ? choices?.choices.find((c) => c.mockup_id === swapping.pick) : undefined;
+  const waiting = (choices?.choices ?? []).filter((c) => tried.includes(c.mockup_id) && !c.try && !c.failed).length;
+  const trySrc = picked?.try ? previewUrl(productId, picked.try) : null;
+  const plateSrc = picked && !picked.try ? `/files/${picked.mockup_id}/preview_plate.jpg` : null; // under the wave
+  const shownRoom = picked ? `${roomLabel(picked.room_type)} #${picked.mockup_id}` : room;
+  const askFor = (ids: number[]) => {
+    if (!ids.length) return;
+    setTried((t) => [...new Set([...t, ...ids])]);
+    void tryRooms(r.id, ids);
+  };
+  const pickRoom = (c: SwapChoice | null) => {
+    setSwapping((s) => s && { ...s, pick: c ? c.mockup_id : null });
+    setZ(FIT);
+    if (c && !c.try && (c.failed || !tried.includes(c.mockup_id))) askFor([c.mockup_id]);
+  };
+  const stepRoom = (d: number) => {
+    const ids = [null, ...listed.map((c) => c.mockup_id)];
+    const to = ids[Math.min(Math.max(ids.indexOf(swapping?.pick ?? null) + d, 0), ids.length - 1)];
+    pickRoom(listed.find((c) => c.mockup_id === to) ?? null);
+  };
+  const takeRoom = () => picked && run(() => swap(r.id, picked.mockup_id), () => setSwapping(null));
+  const startSwap = () => {
+    setChoices(null);
+    setSwapping({ all: false, kind: null });
+  };
+
+  // the candidates when Swap opens, all of them on Show more; the best ones' previews are made straight away, so
+  // stepping through them is quick
+  useEffect(() => {
+    if (!swapOn) return;
+    let live = true;
+    void slotChoices(r.id, all).then((c) => {
+      if (!live || !c) return;
+      setChoices(c);
+      if (all) return;
+      const best = c.choices.filter((x) => !x.try && !x.failed).map((x) => x.mockup_id);
+      if (best.length) {
+        setTried((t) => [...new Set([...t, ...best])]);
+        void tryRooms(r.id, best);
+      }
+      setSwapping((sw) => (sw && sw.pick === undefined ? { ...sw, pick: c.choices[0]?.mockup_id ?? null } : sw));
+    });
+    return () => {
+      live = false;
+    };
+  }, [swapOn, all, r.id]);
+  // while previews are being made, look again every 1.5 s
+  useEffect(() => {
+    if (!swapOn || !waiting) return;
+    const t = setInterval(() => void slotChoices(r.id, all).then((c) => c && setChoices(c)), 1500);
+    return () => clearInterval(t);
+  }, [swapOn, all, waiting, r.id]);
+
+  // the image as large as fits the stage; 100% is one pixel of the full-size render per screen pixel (in Swap, of
+  // the candidate's preview)
+  const candidateSrc = swapping?.pick ? (trySrc ?? plateSrc) : null;
+  const ar = nat && candidateSrc && nat.src === candidateSrc ? nat.w / nat.h : frameAspect(r);
   const fit = size && (size.w / size.h > ar ? { w: size.h * ar, h: size.h } : { w: size.w, h: size.w / ar });
-  const fullW = r.plate_size ? r.frame[2] * r.plate_size[0] : previewW || 1600;
+  const fullW = swapping ? (nat?.w ?? 1600) : r.plate_size ? r.frame[2] * r.plate_size[0] : previewW || 1600;
   const actual = fit ? fullW / fit.w : 1;
   const maxS = Math.max(2, actual * 2);
 
@@ -203,8 +277,19 @@ function SlotView({
       const t = e.target as HTMLElement;
       if (e.metaKey || e.ctrlKey || e.altKey || t.closest("input, textarea")) return;
       const k = e.key.toLowerCase();
-      // the view control moves by arrows too: they're its own once it has focus (a click hands focus back, below)
-      if (k.startsWith("arrow") && t.closest("[role=radiogroup]")) return;
+      // the view control and Swap's room types move by arrows too: they're theirs once focused
+      if (k.startsWith("arrow") && t.closest("[role=radiogroup], [role=grid]")) return;
+      if (swapping) {
+        if (k === "escape") setSwapping(null);
+        else if (k === "arrowleft" || k === "arrowright") stepRoom(k === "arrowleft" ? -1 : 1);
+        else if (k === "+" || k === "=") zoom((s) => s * STEP);
+        else if (k === "-") zoom((s) => s / STEP);
+        else if (k === "0") setZ(FIT);
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (k === "arrowleft") prev?.();
       else if (k === "arrowright") next?.();
       else if (k === "a" && editable && r.status === "done" && !pending) approve();
@@ -224,7 +309,7 @@ function SlotView({
   // shown larger than the preview's own pixels: load the full-size render, asking for it once if there's none yet
   const previewSrc = r.preview ? previewUrl(productId, r.preview) : null;
   const fullSrc = r.full ? previewUrl(productId, r.full) : null;
-  const needFull = !!fit && previewW > 0 && z.s * fit.w > previewW * 1.1;
+  const needFull = !swapping && !!fit && previewW > 0 && z.s * fit.w > previewW * 1.1;
   useEffect(() => {
     if (!needFull) return;
     if (!fullSrc) {
@@ -242,11 +327,11 @@ function SlotView({
       img.onload = null;
     };
   });
-  const src = fullSrc && fullReady === fullSrc ? fullSrc : previewSrc;
+  const src = swapping?.pick ? candidateSrc : fullSrc && fullReady === fullSrc ? fullSrc : previewSrc;
   const loadingFull = needFull && src !== fullSrc;
 
   // the export's frame: a fixed-size box of its shape, dragged along the way it's free to move
-  const saved = frame ? r.crops[frame] : null;
+  const saved = frame && !swapping ? r.crops[frame] : null;
   const at = saved ? `${frame}:${saved.join()}` : "";
   const base = saved ? inFrame(saved, r.frame) : null;
   const box = base && (moved?.at === at ? ([...moved.pos, base[2], base[3]] as const) : base);
@@ -268,9 +353,7 @@ function SlotView({
     <div className="flex h-dvh flex-col">
       <header className="flex items-start justify-between gap-4 px-4 pt-4 pb-3 sm:px-6">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <p className="text-xs text-muted tabular-nums">
-            {index + 1} of {count}
-          </p>
+          <p className="text-xs text-muted tabular-nums">{swapping ? "Swap room" : `${index + 1} of ${count}`}</p>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-semibold">
               {r.slot} · {r.label}
@@ -278,13 +361,14 @@ function SlotView({
             <SlotChips r={r} pool={pool} />
             {!editable && r.decision !== "pending" && <DecisionChip r={r} />}
           </div>
-          <div className="flex items-center gap-1 text-sm">
-            {room}
-            {r.reason && (
-              <Hover label="Why this room" tip={r.reason}>
+          <div className="flex flex-wrap items-center gap-1 text-sm">
+            {shownRoom}
+            {(picked ? picked.summary : r.reason) && (
+              <Hover label={picked ? "About this room" : "Why this room"} tip={picked ? picked.summary : r.reason}>
                 <CircleInfo className="size-3.5 text-muted" />
               </Hover>
             )}
+            {swapping && <span className="text-muted">· {picked ? `instead of ${room}` : "the current room"}</span>}
           </div>
           {r.status === "qa_failed" && (
             <p className="text-sm text-danger">
@@ -349,10 +433,15 @@ function SlotView({
             {/* eslint-disable-next-line @next/next/no-img-element -- our own preview or full-size render */}
             <img
               src={src}
-              alt={`Slot ${r.slot}: ${r.label}, ${room}`}
+              alt={`Slot ${r.slot}: ${r.label}, ${shownRoom}`}
               draggable={false}
-              className="size-full"
-              onLoad={(e) => src === previewSrc && setPreviewW(e.currentTarget.naturalWidth)}
+              // in Swap, the cleaned room shows faintly while its preview is made
+              className={`size-full object-contain ${src === plateSrc ? "opacity-40" : ""}`}
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (src === previewSrc) setPreviewW(img.naturalWidth);
+                setNat({ src: img.getAttribute("src") ?? "", w: img.naturalWidth, h: img.naturalHeight });
+              }}
             />
             {box && (
               <>
@@ -405,7 +494,7 @@ function SlotView({
             )}
           </div>
         )}
-        {busy && <div className="halftone" />}
+        {(swapping?.pick ? !!plateSrc && !picked?.failed : busy) && <div className="halftone" />}
         {frame === "etsy" && canEdit && (
           // over the image, so the toolbar doesn't shift; a click hands focus back, as on the view control
           <div
@@ -437,23 +526,86 @@ function SlotView({
             )}
           </div>
         )}
-        {loadingFull && (
+        {(loadingFull || plateSrc) && (
           <div className={`${PILL} absolute top-3 left-1/2 -translate-x-1/2 gap-2 px-3 text-sm`}>
-            <Spinner size="sm" />
-            Loading full size
+            {picked?.failed ? (
+              <span className="text-danger">This room couldn&apos;t be shown</span>
+            ) : (
+              <>
+                <Spinner size="sm" />
+                {plateSrc ? "Hanging the wallpaper in this room" : "Loading full size"}
+              </>
+            )}
           </div>
         )}
-        <Hint label="Previous" k="←" className="absolute top-1/2 left-3 -translate-y-1/2 sm:left-6">
-          <Button isIconOnly variant="tertiary" aria-label="Previous" isDisabled={!prev} onPress={prev}>
-            <ChevronLeft />
-          </Button>
-        </Hint>
-        <Hint label="Next" k="→" className="absolute top-1/2 right-3 -translate-y-1/2 sm:right-6">
-          <Button isIconOnly variant="tertiary" aria-label="Next" isDisabled={!next} onPress={next}>
-            <ChevronRight />
-          </Button>
-        </Hint>
+        {!swapping && (
+          <>
+            <Hint label="Previous" k="←" className="absolute top-1/2 left-3 -translate-y-1/2 sm:left-6">
+              <Button isIconOnly variant="tertiary" aria-label="Previous" isDisabled={!prev} onPress={prev}>
+                <ChevronLeft />
+              </Button>
+            </Hint>
+            <Hint label="Next" k="→" className="absolute top-1/2 right-3 -translate-y-1/2 sm:right-6">
+              <Button isIconOnly variant="tertiary" aria-label="Next" isDisabled={!next} onPress={next}>
+                <ChevronRight />
+              </Button>
+            </Hint>
+          </>
+        )}
       </div>
+
+      {swapping && (
+        // Swap's candidates: the current room first, then the best ones; Show more lists every one, by room type
+        <div
+          className="flex flex-col gap-2 px-4 pt-3 sm:px-6"
+          onPointerUp={() => stage.current?.focus({ preventScroll: true })}
+        >
+          {all && kinds.length > 1 && (
+            <TagGroup
+              aria-label="Room type"
+              selectionMode="single"
+              size="sm"
+              selectedKeys={[swapping.kind ?? "all"]}
+              onSelectionChange={(keys) => {
+                const k = [...keys][0];
+                setSwapping((sw) => sw && { ...sw, kind: k === undefined || k === "all" ? null : String(k) });
+              }}
+            >
+              <TagGroup.List>
+                <Tag id="all">All</Tag>
+                {kinds.map((k) => (
+                  <Tag key={k} id={k}>
+                    {roomLabel(k)}
+                  </Tag>
+                ))}
+              </TagGroup.List>
+            </TagGroup>
+          )}
+          <div className="flex items-start gap-2 overflow-x-auto pb-1">
+            <RoomButton label="Current" src={previewSrc} on={swapping.pick === null} onPress={() => pickRoom(null)} />
+            {listed.map((c) => (
+              <RoomButton
+                key={c.mockup_id}
+                label={`${roomLabel(c.room_type)} #${c.mockup_id}`}
+                src={c.try ? previewUrl(productId, c.try) : `/files/${c.mockup_id}/${c.thumb}`}
+                on={swapping.pick === c.mockup_id}
+                working={tried.includes(c.mockup_id) && !c.try && !c.failed}
+                onPress={() => pickRoom(c)}
+              />
+            ))}
+            {!all && choices && choices.total > choices.choices.length && (
+              <Button
+                size="sm"
+                variant="tertiary"
+                className="shrink-0 self-center"
+                onPress={() => setSwapping((sw) => sw && { ...sw, all: true })}
+              >
+                Show all {choices.total}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
 
       <footer className="flex flex-wrap items-center justify-center gap-2 px-4 pt-3 pb-4">
         <div className={PILL}>
@@ -477,8 +629,24 @@ function SlotView({
           </Hint>
         </div>
 
+        {swapping && (
+          <div className={PILL}>
+            <Hint label="Keep the current room" k="Esc">
+              <Button size="sm" variant="ghost" onPress={() => setSwapping(null)}>
+                Keep current
+              </Button>
+            </Hint>
+            <Button size="sm" isDisabled={!picked} isPending={pending} onPress={takeRoom}>
+              Use this room
+            </Button>
+          </div>
+        )}
+
         {/* a click hands focus back to the image, so the arrow keys go on stepping through the slots */}
-        <div className={PILL} onPointerUp={() => stage.current?.focus({ preventScroll: true })}>
+        <div
+          className={`${PILL} ${swapping ? "hidden" : ""}`}
+          onPointerUp={() => stage.current?.focus({ preventScroll: true })}
+        >
           <Segment
             aria-label="View"
             size="sm"
@@ -496,7 +664,7 @@ function SlotView({
           </Segment>
         </div>
 
-        {editable && (
+        {editable && !swapping && (
           <div className={PILL}>
             <Hint label={r.decision === "approved" ? "Back to pending" : "Approve"} k="A">
               <Button
@@ -521,17 +689,9 @@ function SlotView({
               </Button>
             </Hint>
             <Separator orientation="vertical" className="mx-1 h-5" />
-            <PopTool
-              name="swap"
-              label="Swap room"
-              icon={<ArrowRightArrowLeft />}
-              isDisabled={!r.alternatives.length || busy}
-              open={open}
-              onOpen={setOpen}
-              className="w-[34rem]"
-            >
-              <SwapList r={r} pending={pending} onPick={(id) => run(() => swap(r.id, id), () => setOpen(null))} />
-            </PopTool>
+            <Tool label="Swap room" isDisabled={!r.alternatives.length || busy} onPress={startSwap}>
+              <ArrowRightArrowLeft />
+            </Tool>
             {kind === "mural" ? (
               <PopTool
                 name="move"
@@ -609,6 +769,45 @@ function PopTool({
         </Popover.Dialog>
       </Popover.Content>
     </Popover>
+  );
+}
+
+// A room in Swap's strip: its picture (the preview with the design once made, else the cleaned room) and its name.
+function RoomButton({
+  label,
+  src,
+  on,
+  working = false,
+  onPress,
+}: {
+  label: string;
+  src: string | null;
+  on: boolean;
+  working?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onPress}
+      className="group flex w-28 shrink-0 cursor-[var(--cursor-interactive)] flex-col gap-1 rounded-lg text-left outline-none"
+    >
+      <span
+        className={`relative block aspect-[4/3] overflow-hidden rounded-lg bg-surface-secondary ring-2 group-focus-visible:ring-focus ${
+          on ? "ring-accent" : "ring-transparent"
+        }`}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element -- our own previews and thumbnails */}
+        {src && <img src={src} alt="" loading="lazy" draggable={false} className="size-full object-cover" />}
+        {working && (
+          <span className="absolute inset-0 flex items-center justify-center bg-black/40">
+            <Spinner size="sm" />
+          </span>
+        )}
+      </span>
+      <span className={`truncate text-xs ${on ? "text-foreground" : "text-muted"}`}>{label}</span>
+    </button>
   );
 }
 

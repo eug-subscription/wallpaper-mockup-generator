@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import choose, products, queue
+from api import choose, library, products, queue
 from api.db import session
 from api.drive_write import SCOPES, DriveWriteError, encrypt, exchange_code
 from api.models import DEFAULT_SETTINGS, DriveConnection, Mockup, Render, Setting, now
@@ -145,6 +145,8 @@ def mockup_file(mockup_id: int, name: str, db: Db) -> FileResponse:
     _mockup(db, mockup_id)
     if name not in PREVIEWS:
         raise HTTPException(404, "no such file")
+    if name == "thumb_plate.jpg":
+        library.plate_thumb(mockup_dir(get_settings().data_dir, mockup_id))
     path = mockup_dir(get_settings().data_dir, mockup_id) / name
     if not path.is_file():
         raise HTTPException(404, "no such file")
@@ -419,6 +421,25 @@ def swap(render_id: int, body: Swap, db: Db, user: User) -> dict:
     db.commit()
     queue.enqueue_render(*job)
     return products.product_view(db, _render_product(db, render_id))
+
+
+@router.get("/renders/{render_id}/choices")
+def render_choices(render_id: int, db: Db, all: bool = False) -> dict:  # noqa: A002 - the query parameter's name
+    """Swap's candidate rooms for a slot, best first: the best 5, or with `all` every one (Show more)."""
+    return _call(products.slot_choices, db, render_id, all)
+
+
+class Tries(BaseModel):
+    mockup_ids: list[int] = Field(max_length=300)
+
+
+@router.post("/renders/{render_id}/try")
+def try_rooms(render_id: int, body: Tries, db: Db) -> dict:
+    """Make the previews of candidate rooms in Swap (this product's design on each; the slot doesn't change)."""
+    todo = _call(products.request_tries, db, render_id, body.mockup_ids)
+    for mid in todo:
+        queue.enqueue_try(render_id, mid)
+    return {"queued": todo}
 
 
 class CropMove(BaseModel):

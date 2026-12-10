@@ -33,6 +33,7 @@ PREVIEWS = (
     "preview_mask.png",
     "thumb.jpg",
     "thumb_original.jpg",
+    "thumb_plate.jpg",  # the cleaned room at grid size, made on first request (library.plate_thumb)
     "preview_pattern.jpg",
     "preview_mural.jpg",
     "render_pattern.jpg",

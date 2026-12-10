@@ -11,6 +11,7 @@ Used by the API (create, review actions) and the worker (select, render and save
 
 import json
 import logging
+import os
 import re
 from collections.abc import Callable
 from math import ceil
@@ -69,7 +70,8 @@ SWAP_CHOICES = 5
 # A product's slots can change in review and after Save, all but the images in Drive (owner, 10 Dec 2026)
 EDITABLE = ("rendering", "review", "saved")
 BUSY = ("queued", "rendering")
-PREVIEW_NAME = re.compile(r"^\d+-v\d+(-full)?\.jpg$")
+# a slot's preview or full size; a candidate room's preview in Swap (try_name)
+PREVIEW_NAME = re.compile(r"^(\d+-v\d+(-full)?|try-\d+-\d+-[a-z0-9.]+)\.jpg$")
 DESIGN_PREVIEW = "preview.jpg"  # in designs/<id>/, beside the design as uploaded
 FOLDER_DASH = " – "  # `SKU – Design name` (decision 2)
 
@@ -470,34 +472,102 @@ def rename(db: Session, product_id: int, sku: str, name: str, user: str) -> None
     audit(db, user, "product.rename", "product", product_id, sku=p.sku, name=p.name)
 
 
-def swap_choices(db: Session, renders: list[Render], r: Render) -> list[dict]:
-    """The next SWAP_CHOICES rooms for a slot: from its ranked alternatives, still selectable, not already used by
-    another slot (a close-up may use a room shown elsewhere in the set)."""
+def try_name(r: Render, mockup_id: int) -> str:
+    """The file of a candidate room's preview in Swap (owner, 10 Dec 2026): this product's design on that room as the
+    slot would show it (a close-up stays a close-up, a pattern at the slot's repeat: a new repeat, a new file)."""
+    repeat = r.params_json.get("repeat_in")
+    return f"try-{r.id}-{mockup_id}-{f'r{repeat:g}' if repeat else 'm'}.jpg"
+
+
+def swap_choices(db: Session, renders: list[Render], r: Render, limit: int | None = SWAP_CHOICES) -> list[dict]:
+    """The rooms a slot can swap to, best first (all of them with `limit` None): from its ranked alternatives, still
+    selectable, not already used by another slot (a close-up may use a room shown elsewhere in the set). Each with
+    its preview in Swap once made (`try`), or `failed`."""
     used = {x.mockup_id for x in renders if x.id != r.id and x.mockup_id and not x.crop}
     if r.crop:
         used = set()
     ids = [i for i in r.alternatives_json if i not in used and i != r.mockup_id]
     rows = {m.id: m for m in db.scalars(select(Mockup).where(Mockup.id.in_(ids)))} if ids else {}
+    tries = render_dir(get_settings().data_dir, r.product_id)
     out = []
     for i in ids:
         m = rows.get(i)
         if m is not None and m.selectable:
             room = (m.descriptor_json or {}).get("room", {})
-            # the Drive photo's thumbnail; rooms prepared before thumbnails existed show their plate instead
-            has_thumb = (mockup_dir(get_settings().data_dir, i) / "thumb_original.jpg").is_file()
-            thumb = "thumb_original.jpg" if has_thumb else "preview_plate.jpg"
+            tried = tries / try_name(r, i)
             out.append(
-                {"mockup_id": i, "room_type": room.get("room_type"), "summary": room.get("summary", ""), "thumb": thumb}
+                {
+                    "mockup_id": i,
+                    "room_type": room.get("room_type"),
+                    "summary": room.get("summary", ""),
+                    "thumb": "thumb_plate.jpg",  # the cleaned room, not the Drive photo with its old wallpaper
+                    "try": tried.name if tried.is_file() else None,
+                    "failed": tried.with_suffix(".failed").is_file(),
+                }
             )
-        if len(out) == SWAP_CHOICES:
+        if limit and len(out) == limit:
             break
     return out
+
+
+def slot_choices(db: Session, render_id: int, everything: bool) -> dict:
+    """Swap's candidates for a slot: the best SWAP_CHOICES, or with `everything` all of them, and how many there are."""
+    r = db.get(Render, render_id)
+    if r is None:
+        raise LookupError("render not found")
+    every = swap_choices(db, renders_of(db, r.product_id), r, None)
+    return {"choices": every if everything else every[:SWAP_CHOICES], "total": len(every)}
+
+
+def request_tries(db: Session, render_id: int, mockup_ids: list[int]) -> list[int]:
+    """The candidate rooms whose previews in Swap need making (each once; a failed one is tried again)."""
+    r, _ = _render(db, render_id)
+    _unsaved(r)
+    allowed = {c["mockup_id"] for c in swap_choices(db, renders_of(db, r.product_id), r, None)}
+    if not set(mockup_ids) <= allowed:
+        raise ProductError("that room isn't one of this slot's choices")
+    tries = render_dir(get_settings().data_dir, r.product_id)
+    todo = []
+    for mid in dict.fromkeys(mockup_ids):
+        path = tries / try_name(r, mid)
+        if not path.is_file():
+            path.with_suffix(".failed").unlink(missing_ok=True)
+            todo.append(mid)
+    return todo
+
+
+def try_room(render_id: int, mockup_id: int, data_dir: Path) -> str:
+    """The worker's job for a candidate room in Swap: its 1600 px preview with this product's design, as the slot
+    would show it. The slot itself doesn't change until the room is swapped in (which renders it again, with QA)."""
+    with session() as db:
+        r = db.get(Render, render_id)
+        if r is None:
+            return "gone"
+        p = db.get(Product, r.product_id)
+        name, kind, crop, slot, pid = try_name(r, mockup_id), p.kind, r.crop, r.slot, p.id
+        params = {"repeat_in": r.params_json["repeat_in"]} if r.params_json.get("repeat_in") else {}
+        design = load_design(data_dir, p)
+    out_dir = render_dir(data_dir, pid)
+    path = out_dir / name
+    if path.is_file():
+        return "done"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        out = preview(mockup_dir(data_dir, mockup_id), design, kind, crop, slot, params)
+        tmp = out_dir / f".{name}"  # whole or not at all: the page may ask for it any moment
+        cv2.imwrite(str(tmp), out["image"], [cv2.IMWRITE_JPEG_QUALITY, 88])
+        os.replace(tmp, path)
+    except Exception:
+        log.exception("preview of room %s for render %s failed", mockup_id, render_id)
+        path.with_suffix(".failed").touch()
+        return "failed"
+    return "done"
 
 
 def swap(db: Session, render_id: int, mockup_id: int, user: str) -> tuple[int, int]:
     r, _ = _render(db, render_id)
     _unsaved(r)
-    if mockup_id not in [c["mockup_id"] for c in swap_choices(db, renders_of(db, r.product_id), r)]:
+    if mockup_id not in [c["mockup_id"] for c in swap_choices(db, renders_of(db, r.product_id), r, None)]:
         raise ProductError("that room isn't one of this slot's choices")
     m = db.get(Mockup, mockup_id)
     old = r.mockup_id

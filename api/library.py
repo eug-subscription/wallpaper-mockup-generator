@@ -163,6 +163,17 @@ def _jpg(path: Path, img: np.ndarray, side: int, quality: int = 88) -> None:
     cv2.imwrite(str(path), resize_long_side(img, side), [cv2.IMWRITE_JPEG_QUALITY, quality])
 
 
+def plate_thumb(directory: Path) -> None:
+    """The cleaned room at grid size, for Swap's strip of candidates: made from its preview on first request (a
+    re-preparation removes it with the other previews, so it's made again from the new plate)."""
+    path = directory / "thumb_plate.jpg"
+    plate = None if path.is_file() else cv2.imread(str(directory / "preview_plate.jpg"), cv2.IMREAD_COLOR)
+    if plate is not None:
+        tmp = directory / ".thumb_plate.jpg"
+        _jpg(tmp, plate, THUMB_SIDE, 82)
+        os.replace(tmp, path)
+
+
 def _review_renders(tmp: Path, p, designs: dict[str, list[Path]], mockup_id: int) -> list[dict]:
     """One pattern and one mural on the wall, from the review designs in turn, with their render QA (RENDER_ENGINE §5),
     so the admin judges real wallpaper before approving."""
