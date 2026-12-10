@@ -61,7 +61,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   ].join(" · ");
   // the rooms the picker chose from, said where it explains something: on a "Next best" chip
   const pool = p.design.folder
-    ? `${p.design.rooms} approved ${p.kind} room${p.design.rooms === 1 ? "" : "s"} to choose from`
+    ? `${p.design.rooms} approved ${p.kind} room${p.design.rooms === 1 ? "" : "s"}`
     : undefined;
   const toolRender = tool && p.renders.find((r) => r.id === tool.id);
   const onWaitFull = (id: number) => setWaitingFull((w) => [...w, id]);

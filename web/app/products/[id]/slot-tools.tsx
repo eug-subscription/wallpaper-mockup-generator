@@ -98,7 +98,7 @@ export function SlotChips({ r, chipClass, pool }: { r: RenderView; chipClass?: s
       {r.gap && (
         <Hover
           label="Next best"
-          tip={`No approved room fitted “${r.label}” well, so this is the next best room.${pool ? ` ${pool}.` : ""}`}
+          tip={`No approved room fitted “${r.label}” well, so this is the next best ${pool ? `of the ${pool}` : "room"}.`}
         >
           <Chip size="sm" variant="soft" color="warning" className={chipClass}>
             Next best
@@ -201,11 +201,17 @@ export function ToolDialog({
 }
 
 export function SwapList({ r, pending, onPick }: { r: RenderView; pending: boolean; onPick: (id: number) => void }) {
+  const n = r.alternatives.length;
+  const best = n === 1 ? "The only room" : `The best ${n} rooms`;
+  const order = n === 1 ? "" : ", best first";
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted">
-        The next {r.alternatives.length} rooms for this slot, best first{r.crop ? ", shown as a close-up" : ""}. The new
-        room renders in a few seconds.
+        {/* what it's chosen from, so it squares with the "Next best" tip's count of all the folder's rooms */}
+        {r.crop
+          ? `${best} for a close-up${order}. A close-up can show a room another slot uses.`
+          : `${best} for this slot that no other slot uses${order}.`}{" "}
+        The new room renders in a few seconds.
       </p>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {r.alternatives.map((a) => (
