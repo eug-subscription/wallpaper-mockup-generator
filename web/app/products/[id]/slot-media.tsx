@@ -106,10 +106,13 @@ export function SlotMedia({
       </div>
       {working && <div className="halftone" style={{ "--ht-delay": `${-index * 1.7}s` } as CSSProperties} />}
       {onOpen && (
+        // for the mouse and touch, so no focus ring: closing the viewer handed focus back here and the browser's ring
+        // showed, clipped by the card. Out of the Tab order too; the keyboard opens the viewer by the frames button.
         <button
           type="button"
           aria-label="View"
-          className="absolute inset-0 cursor-[var(--cursor-interactive)]"
+          tabIndex={-1}
+          className="absolute inset-0 cursor-[var(--cursor-interactive)] outline-none"
           onClick={onOpen}
         />
       )}
