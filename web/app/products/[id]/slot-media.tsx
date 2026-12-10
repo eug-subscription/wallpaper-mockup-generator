@@ -61,7 +61,8 @@ export function SlotMedia({
   const plate = r?.mockup_id ? `/files/${r.mockup_id}/preview_plate.jpg` : null;
 
   return (
-    <div className="relative aspect-[4/3] overflow-hidden bg-surface-secondary [container-type:size]">
+    // no background of its own: a photo narrower or wider than 4:3 sits on the card, which keeps its outline
+    <div className="relative aspect-[4/3] overflow-hidden [container-type:size]">
       {/* the frame's own shape, as large as fits: the room photo and the render line up inside it */}
       <div
         className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden transition-[opacity,filter] ${dim ? "opacity-40 grayscale" : ""}`}
