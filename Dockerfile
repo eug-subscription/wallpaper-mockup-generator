@@ -23,4 +23,5 @@ RUN useradd --system --uid 10001 --home-dir /app app && mkdir -p /data && chown 
 ENTRYPOINT ["docker-entrypoint.sh"]
 
 EXPOSE 8000
-CMD ["sh", "-c", "alembic -c api/alembic.ini upgrade head && exec uvicorn api.main:app --host 0.0.0.0 --port 8000"]
+# The cost estimate runs once (api/costs.py) and never stops the API from starting.
+CMD ["sh", "-c", "alembic -c api/alembic.ini upgrade head && (python -m api.costs estimate || true) && exec uvicorn api.main:app --host 0.0.0.0 --port 8000"]

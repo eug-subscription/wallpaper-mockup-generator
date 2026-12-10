@@ -108,7 +108,7 @@ def app_env(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(queue, "enqueue_try", lambda rid, mid: jobs_queued.append(("try", rid, mid)))
     monkeypatch.setattr(jobs, "enqueue_render", lambda rid, v, full=False: jobs_queued.append(("render", rid, v, full)))
     ai = FakeAI()
-    monkeypatch.setattr(jobs, "ai_provider", lambda: ai)
+    monkeypatch.setattr(jobs, "ai_provider", lambda meter=None: ai)
     data_dir = env / "data"
     approved = {"state": "ready", "approved_at": now(), "approved_by": "owner", "width": W, "height": H}
     rooms = {}

@@ -1,6 +1,6 @@
 """REST API (HANDOVER §4.5). Phase 2: the mockup library (list, previews, approve, exclude, prepare, fix, sync).
 Phase 3: choosing the 10 for a design, and the library-gaps report. Phase 4: products (new product, review actions,
-Save to Drive), the Drive connection and the audit log.
+Save to Drive), the Drive connection and the audit log. Then (10 Dec 2026): what the app spends on AI.
 
 Every route but /health needs `Authorization: Bearer <INTERNAL_API_TOKEN>`: only the web app's server calls the API.
 The web app passes the acting user in `X-User-Email`; it's recorded on approvals, exclusions, fixes and in the audit
@@ -22,7 +22,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import choose, library, products, queue
+from api import choose, costs, library, products, queue
+from api.costs import meter
 from api.db import session
 from api.drive_write import SCOPES, DriveWriteError, encrypt, exchange_code
 from api.models import DEFAULT_SETTINGS, DriveConnection, Mockup, Render, Setting, now
@@ -315,7 +316,7 @@ def choose_(body: Choose, db: Db) -> dict:
     except (binascii.Error, ValueError) as e:
         raise HTTPException(422, "image is not a base64 JPEG or PNG") from e
     try:
-        return choose.choose_for(db, image, body.kind, choose.ai_provider(), get_settings().data_dir)
+        return choose.choose_for(db, image, body.kind, choose.ai_provider(meter("other")), get_settings().data_dir)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     except AIError as e:
@@ -325,6 +326,12 @@ def choose_(body: Choose, db: Db) -> dict:
 @router.get("/library/gaps")
 def library_gaps(db: Db) -> dict:
     return choose.gaps(db)
+
+
+@router.get("/costs")
+def costs_(db: Db, period: Literal["month", "last_month", "30d", "all"] = "month") -> dict:
+    """What the app spent on kie.ai and fal.ai in a period (HANDOVER §7.2, Costs), and kie.ai's balance."""
+    return costs.summary(db, period)
 
 
 # --- Products (Phase 4) ------------------------------------------------------------------------------------------

@@ -267,7 +267,7 @@ def test_api_choose_from_the_designs_folder(client, env, monkeypatch):  # noqa: 
         d.mkdir(parents=True)
         cv2.imwrite(str(d / "preview_plate.jpg"), np.full((60, 80, 3), 10 * mid, np.uint8))
     fake = FakeAI({ids["wide"]: room(shot_type="wide"), ids["person"]: room(people=2, room_type="hall")})
-    monkeypatch.setattr(api_choose, "ai_provider", lambda: fake)
+    monkeypatch.setattr(api_choose, "ai_provider", lambda meter=None: fake)
 
     r = client.post("/choose", json={"kind": "mural", "image": b64(800)})
     assert r.status_code == 200, r.text

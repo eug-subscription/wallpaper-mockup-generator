@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 
 from api import products
 from api.choose import ai_provider
+from api.costs import meter
 from api.db import session
 from api.drive import DriveReader, load_service_account
 from api.library import get_setting, make_thumbnail, prepare_one, reap_stale, sync_listing
@@ -77,13 +78,15 @@ def thumbnails() -> int:
 def prepare(mockup_id: int) -> str:
     s = get_settings()
     drive = DriveReader(load_service_account(s))
-    sam = FalSam3(s.fal_key.get_secret_value(), cache_dir=cache_dir(s.data_dir, "sam3"))
+    paid = meter("prepare", mockup_id=mockup_id)
+    sam = FalSam3(s.fal_key.get_secret_value(), cache_dir=cache_dir(s.data_dir, "sam3"), meter=paid)
     ai = make_provider(
         s.ai_provider,
         kie_api_key=s.kie_api_key.get_secret_value(),
         vision_model=s.ai_vision_model,
         image_model=s.ai_image_model,
         cache_dir=cache_dir(s.data_dir, "ai"),
+        meter=paid,
     )
     return prepare_one(mockup_id, drive=drive, sam=sam, ai=ai, data_dir=s.data_dir)
 
@@ -102,8 +105,10 @@ def select_product(product_id: int) -> int:
     """Describe the design (a copy at most 1024 px), pick the 10, and queue their renders."""
     s = get_settings()
     key = s.fal_key.get_secret_value()
-    sam = FalSam3(key, cache_dir=cache_dir(s.data_dir, "sam3")) if key else None  # finds people and pets for the crops
-    jobs = products.select_product(product_id, ai_provider(), s.data_dir, sam)
+    paid = meter("product", product_id=product_id)
+    # SAM finds people and pets for the crops
+    sam = FalSam3(key, cache_dir=cache_dir(s.data_dir, "sam3"), meter=paid) if key else None
+    jobs = products.select_product(product_id, ai_provider(paid), s.data_dir, sam)
     for render_id, version in jobs:
         enqueue_render(render_id, version)
     return len(jobs)

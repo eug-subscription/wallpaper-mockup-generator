@@ -31,7 +31,8 @@ MAX_DESIGN_SIDE = 1024  # the chat model may see the design at most this size (C
 DESCRIBE_AT_ONCE = 4
 
 
-def ai_provider():
+def ai_provider(meter=None):
+    """The configured provider; `meter` records its paid calls (api/costs.py)."""
     s = get_settings()
     return make_provider(
         s.ai_provider,
@@ -39,6 +40,7 @@ def ai_provider():
         vision_model=s.ai_vision_model,
         image_model=s.ai_image_model,
         cache_dir=cache_dir(s.data_dir, "ai"),
+        meter=meter,
     )
 
 

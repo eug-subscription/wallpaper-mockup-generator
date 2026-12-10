@@ -29,8 +29,10 @@ def kie(handler, **kw):
     )
 
 
-def chat_reply(content):
-    return httpx.Response(200, json={"choices": [{"message": {"content": content}}], "usage": {}})
+def chat_reply(content, credits=0.25):
+    return httpx.Response(
+        200, json={"id": "c1", "choices": [{"message": {"content": content}}], "usage": {}, "credits_consumed": credits}
+    )
 
 
 def test_describe_sends_schema_and_image(caplog):
@@ -100,6 +102,7 @@ def task_handler(results, states):
             data = {"state": state}
             if state == "success":
                 data["resultJson"] = json.dumps({"resultUrls": [results.pop(0)]})
+                data["creditsConsumed"] = 9.0
             if state == "fail":
                 data.update(failCode="500", failMsg="boom")
             return httpx.Response(200, json={"code": 200, "data": data})
@@ -149,8 +152,49 @@ def test_non_retryable_error_is_not_retried():
     assert len(calls) == 2  # once per model, no retries
 
 
-def fal(handler):
-    return FalSam3(FAL, client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda s: None)
+def test_meter_gets_each_paid_chat_once(tmp_path):
+    charges = []
+    p = kie(lambda req: chat_reply('{"room": "hall"}', credits=0.25), cache_dir=tmp_path, meter=charges.append)
+    p.describe(IMG, "q", SCHEMA)
+    p.describe(IMG, "q", SCHEMA)  # from the cache: not paid again
+    assert charges == [
+        {"provider": "kie", "kind": "chat", "model": "gemini-a", "credits": 0.25, "usd": 0.00125, "ref": "c1"}
+    ]
+
+
+def test_meter_counts_an_unreadable_answer_but_not_a_refused_call():
+    def handler(req):
+        if "gemini-a" in str(req.url):
+            return httpx.Response(200, json={"code": 503, "msg": "channel_paused"})  # refused: not charged
+        return chat_reply("not json", credits=0.1)  # answered, so charged
+
+    charges = []
+    with pytest.raises(AIError):
+        kie(handler, meter=charges.append).describe(IMG, "q", SCHEMA)
+    assert [(c["model"], c["credits"]) for c in charges] == [("gemini-b", 0.1)]
+
+
+def test_meter_counts_finished_tasks_only():
+    handler, _ = task_handler(["https://result.example/ok.png"], ["fail", "success"])
+    charges = []
+    kie(handler, meter=charges.append).edit_image(IMG, "x")
+    assert charges == [
+        {"provider": "kie", "kind": "image", "model": "nano-banana-2-1", "credits": 9.0, "usd": 0.045, "ref": "t1"}
+    ]
+
+
+def test_balance_reads_the_account_credits():
+    def handler(req):
+        assert req.url.path == "/api/v1/chat/credit" and req.headers["Authorization"] == f"Bearer {KEY}"
+        return httpx.Response(200, json={"code": 200, "msg": "success", "data": 8043.8})
+
+    assert kie(handler).balance() == 8043.8
+    with pytest.raises(AIError):
+        kie(lambda req: httpx.Response(200, json={"code": 401, "msg": "no", "data": None})).balance()
+
+
+def fal(handler, meter=None):
+    return FalSam3(FAL, client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda s: None, meter=meter)
 
 
 def mask_png(h, w, box):
@@ -188,3 +232,12 @@ def test_sam3_request_and_masks(caplog):
 def test_sam3_retries_server_errors_and_handles_no_masks():
     responses = [httpx.Response(503), httpx.Response(200, json={"masks": [], "scores": []})]
     assert fal(lambda req: responses.pop(0)).segment(IMG, "elephant") == []
+
+
+def test_sam3_meter_gets_the_listed_price_per_request():
+    responses = [httpx.Response(503), httpx.Response(200, json={"masks": []}, headers={"x-fal-request-id": "r1"})]
+    charges = []
+    fal(lambda req: responses.pop(0), meter=charges.append).segment(IMG, "wall")
+    assert charges == [
+        {"provider": "fal", "kind": "segment", "model": "sam-3", "credits": None, "usd": 0.005, "ref": "r1"}
+    ]

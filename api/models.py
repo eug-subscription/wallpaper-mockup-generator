@@ -1,5 +1,6 @@
 """Database model (HANDOVER §4.4): users, settings and mockups (Phase 2); products, their renders, the Drive
-connection and the audit log (Phase 4). Change it only together with an Alembic migration (api/migrations)."""
+connection and the audit log (Phase 4); the paid AI calls (10 Dec 2026). Change it only together with an Alembic
+migration (api/migrations)."""
 
 from datetime import UTC, datetime
 from typing import Any
@@ -170,3 +171,24 @@ class AuditLog(Base):
     entity_id: Mapped[int | None]
     data_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
     at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
+
+
+class AICall(Base):
+    """One paid call to kie.ai or fal.ai, recorded as it's made (api/costs.py), so the Costs page counts only this
+    app's spend on accounts shared with other services. `estimated` rows were counted from the cache once, for the
+    spend before recording began. No foreign keys: the record outlives a mockup deleted from Drive."""
+
+    __tablename__ = "ai_calls"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
+    provider: Mapped[str] = mapped_column(String(8))  # kie | fal
+    kind: Mapped[str] = mapped_column(String(16))  # chat | image | segment
+    model: Mapped[str] = mapped_column(String(64), default="")
+    credits: Mapped[float | None]  # kie.ai's own count; None for fal.ai
+    cost_usd: Mapped[float]
+    purpose: Mapped[str] = mapped_column(String(16))  # prepare | product | other
+    mockup_id: Mapped[int | None]
+    product_id: Mapped[int | None]
+    ref: Mapped[str | None] = mapped_column(String(100))  # the provider's task or request id
+    estimated: Mapped[bool] = mapped_column(default=False)

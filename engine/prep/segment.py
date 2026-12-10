@@ -3,7 +3,7 @@
 As tested on 7 Dec 2026: `fal-ai/sam-3/image` takes one text prompt per request, accepts the photo as a data URI,
 and with `sync_mode` returns each mask inline as a black-and-white PNG at the input size, with a score. An absent
 object returns no masks. `X-Fal-Store-IO: 0` asks fal not to keep the request, so neither the photo nor the masks
-are stored on fal's servers or public CDN.
+are stored on fal's servers or public CDN. fal reports no cost per request, so `meter` gets the listed price.
 """
 
 import base64
@@ -12,6 +12,7 @@ import logging
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,7 @@ from engine.imaging import content_hash, data_uri, decode, encode, resize_long_s
 
 ENDPOINT = "https://fal.run/fal-ai/sam-3/image"
 SEGMENT_MAX_SIDE = 2048
+USD_PER_REQUEST = 0.005  # fal.ai's price for sam-3/image (HANDOVER §14 item 2)
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +49,7 @@ class FalSam3:
         attempts: int = 3,
         max_side: int = SEGMENT_MAX_SIDE,
         sleep=time.sleep,
+        meter: Callable[[dict], None] | None = None,
     ):
         if not fal_key:
             raise SegmentError("FAL_KEY is not set")
@@ -56,6 +59,7 @@ class FalSam3:
         self._attempts = attempts
         self.max_side = max_side
         self._sleep = sleep
+        self._meter = meter
         self.stats: Counter = Counter()  # requests actually made (not cached)
         self._lock = threading.Lock()
 
@@ -79,7 +83,18 @@ class FalSam3:
         }
         with self._lock:
             self.stats["sam3"] += 1
-        out = self._call(body)
+        out, request_id = self._call(body)
+        if self._meter:
+            self._meter(
+                {
+                    "provider": "fal",
+                    "kind": "segment",
+                    "model": "sam-3",
+                    "credits": None,
+                    "usd": USD_PER_REQUEST,
+                    "ref": request_id,
+                }
+            )
         masks = []
         scores = out.get("scores") or []
         for i, m in enumerate(out.get("masks", [])):
@@ -104,7 +119,8 @@ class FalSam3:
         with ThreadPoolExecutor(workers) as ex:
             return dict(zip(prompts, ex.map(lambda p: self.segment(image, p), prompts), strict=True))
 
-    def _call(self, body: dict) -> dict:
+    def _call(self, body: dict) -> tuple[dict, str | None]:
+        """The answer and fal's request id."""
         last = ""
         for attempt in range(1, self._attempts + 1):
             t0 = time.perf_counter()
@@ -118,7 +134,7 @@ class FalSam3:
             else:
                 log.info("fal sam-3 %r -> HTTP %d in %.1f s", body["prompt"], r.status_code, time.perf_counter() - t0)
                 if r.status_code == 200:
-                    return r.json()
+                    return r.json(), r.headers.get("x-fal-request-id")
                 last = f"HTTP {r.status_code}: {r.text[:200]}"
                 if r.status_code < 500 and r.status_code != 429:
                     raise SegmentError(f"fal sam-3: {last}")

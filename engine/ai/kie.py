@@ -8,6 +8,9 @@ What kie.ai's API does, as tested on 7 Dec 2026:
 - Image models only take input images by URL: the photo is first uploaded to kie.ai's file host (kept 24 hours).
   They run as tasks: createTask, then poll recordInfo until `success` or `fail`. Results are deleted after 14 days,
   so they're downloaded straight away. Failed tasks aren't charged.
+- Both report what a call cost: `credits_consumed` on a chat answer and `creditsConsumed` on a finished task
+  (checked against the balance, 10 Dec 2026). `meter` receives each paid call, so the app can count only its own
+  spend on a shared account (api/costs.py).
 """
 
 import json
@@ -15,6 +18,7 @@ import logging
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -27,6 +31,7 @@ API = "https://api.kie.ai"
 UPLOAD = "https://kieai.redpandaai.co/api/file-base64-upload"
 RETRY_CODES = {429, 455, 500, 501, 502, 503, 504}
 DESCRIBE_MAX_SIDE = 1024
+USD_PER_CREDIT = 0.005  # kie.ai sells 1,000 credits for $5 (kie.ai/pricing, HANDOVER §12)
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +48,7 @@ class KieProvider:
         poll_interval: float = 3.0,
         task_deadline: float = 600.0,
         sleep=time.sleep,
+        meter: Callable[[dict], None] | None = None,
     ):
         if not api_key:
             raise AIError("KIE_API_KEY is not set")
@@ -55,12 +61,34 @@ class KieProvider:
         self._poll = poll_interval
         self._deadline = task_deadline
         self._sleep = sleep
+        self._meter = meter
         self.stats: Counter = Counter()  # calls actually made (not cached), for cost reports
         self._lock = threading.Lock()
 
     def _count(self, what: str) -> None:
         with self._lock:
             self.stats[what] += 1
+
+    def _charge(self, kind: str, model: str, credits, ref: str | None) -> None:
+        """Pass one paid call to the meter, priced by the credits kie.ai says it took."""
+        if credits is None:
+            log.warning("kie %s %s reported no credits", kind, ref)
+        if self._meter:
+            c = float(credits or 0)
+            self._meter(
+                {"provider": "kie", "kind": kind, "model": model, "credits": c, "usd": c * USD_PER_CREDIT, "ref": ref}
+            )
+
+    def balance(self) -> float:
+        """Credits left on the kie.ai account (the whole account, not only this app's use). One try, 10 s."""
+        try:
+            r = self._http.get(
+                f"{API}/api/v1/chat/credit", headers={"Authorization": f"Bearer {self._key}"}, timeout=10.0
+            )
+            body = r.json()
+            return float(body["data"])
+        except (httpx.TransportError, json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+            raise AIError(f"kie balance: {type(e).__name__}") from e
 
     # ---------- HTTP with retries ----------
     def _call(self, method: str, url: str, **kwargs) -> dict:
@@ -133,9 +161,14 @@ class KieProvider:
             try:
                 self._count("chat")
                 out = self._call("POST", f"{API}/{model}-openai/v1/chat/completions", json=body)
+            except AIError as e:
+                errors.append(f"{model}: {e}")
+                continue
+            self._charge("chat", model, out.get("credits_consumed"), out.get("id"))  # paid, even if unreadable
+            try:
                 text = out["choices"][0]["message"]["content"]
                 result = json.loads(_strip_fences(text))
-            except (AIError, KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
+            except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
                 errors.append(f"{model}: {e}")
                 continue
             self._cache_put(key, ".json", json.dumps(result).encode())
@@ -187,6 +220,7 @@ class KieProvider:
             data = self._call("GET", f"{API}/api/v1/jobs/recordInfo", params={"taskId": task_id})["data"]
             if data["state"] == "success":
                 log.info("kie task %s succeeded, %s credits", task_id, data.get("creditsConsumed"))
+                self._charge("image", self.image_model, data.get("creditsConsumed"), task_id)
                 return data
             if data["state"] == "fail":
                 raise AIError(f"task {task_id} failed: {data.get('failCode')} {data.get('failMsg')}")
