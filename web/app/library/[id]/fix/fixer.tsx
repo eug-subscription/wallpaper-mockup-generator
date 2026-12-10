@@ -1,8 +1,9 @@
 "use client";
-import { Button, Label, NumberField, Slider, ToggleButton, ToggleButtonGroup } from "@heroui/react";
+import { Minus, Plus } from "@gravity-ui/icons";
+import { Button, Kbd, Label, NumberField, Slider, ToggleButton, ToggleButtonGroup, Tooltip } from "@heroui/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { inchesText, issueLabel } from "@/lib/issues";
 import { fileUrl, type FixInput, type MockupDetail, type Stroke } from "@/lib/types";
 import { saveFix } from "../../actions";
@@ -10,6 +11,7 @@ import { saveFix } from "../../actions";
 type Tool = "corners" | "add" | "remove" | "wall";
 type Pt = [number, number];
 type Box = { left: number; top: number; width: number; height: number };
+type View = { s: number; x: number; y: number }; // zoom over the fitted size; offset of the photo's centre, px
 
 const TINT = "rgb(236, 0, 140)"; // the wallpaper area
 const ERASE = "rgb(0, 190, 255)"; // remove strokes, when the mask is hidden
@@ -29,7 +31,36 @@ const HINT: Record<Tool, string> = {
   wall: "Paint over a lamp, plant or other fine object, with some wall round it: when saved, the wall between its parts (and its shadow) gets paper and the object doesn't.",
 };
 
+const FIT: View = { s: 1, x: 0, y: 0 };
+const MAX_ZOOM = 8;
+const STEP = 1.5;
+const MARGIN = 24; // room round the fitted photo, for corners outside it
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const typing = (e: KeyboardEvent) => (e.target as HTMLElement).closest("input, textarea, [contenteditable]") !== null;
+
+// An icon button named by its tooltip, with its key.
+function ZoomTool({ label, k, onPress, isDisabled, children }: {
+  label: string;
+  k: string;
+  onPress: () => void;
+  isDisabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <Button isIconOnly size="sm" variant="ghost" aria-label={label} isDisabled={isDisabled} onPress={onPress}>
+        {children}
+      </Button>
+      <Tooltip.Content className="flex items-center gap-2">
+        {label}
+        <Kbd>
+          <Kbd.Content>{k}</Kbd.Content>
+        </Kbd>
+      </Tooltip.Content>
+    </Tooltip>
+  );
+}
 
 export function Fixer({ m }: { m: MockupDetail }) {
   const router = useRouter();
@@ -43,15 +74,22 @@ export function Fixer({ m }: { m: MockupDetail }) {
   const initialCeiling = Math.round(m.ceiling_in ?? 96);
   const [ceiling, setCeiling] = useState(initialCeiling);
   const [showMask, setShowMask] = useState(true);
-  const [box, setBox] = useState<Box | null>(null);
+  const [line, setLine] = useState(false); // straight strokes: press at one end, release at the other
   const [cursor, setCursor] = useState<Pt | null>(null);
+  const [view, setView] = useState<View>(FIT);
+  const [stage, setStage] = useState<{ w: number; h: number } | null>(null);
+  const [aspect, setAspect] = useState(m.plate_size ? m.plate_size[0] / m.plate_size[1] : 4 / 3);
+  const [space, setSpace] = useState(false); // held: drag to move around
 
   const stageRef = useRef<HTMLDivElement>(null);
   const imgBoxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const maskLayer = useRef<HTMLCanvasElement | null>(null); // the stored mask, tinted, at preview size
   const drawing = useRef<Stroke | null>(null);
+  const straight = useRef(false); // the stroke being drawn is a straight line
   const dragging = useRef<number | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const panning = useRef(false);
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -116,28 +154,107 @@ export function Fixer({ m }: { m: MockupDetail }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per mockup version
   }, [m.id, m.prepared_at]);
 
-  // where the image sits inside the stage, for the corner overlay
+  // the stage's size, to fit the photo in it
   useEffect(() => {
-    const el = imgBoxRef.current;
+    const el = stageRef.current;
     if (!el) return;
-    const measure = () =>
-      setBox({ left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight });
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(() => setStage({ w: el.clientWidth, h: el.clientHeight }));
     ro.observe(el);
-    measure();
     return () => ro.disconnect();
   }, []);
+
+  // the photo as large as fits the stage, then zoomed and moved; `box` is where it sits, for the overlay
+  const fit = stage && {
+    w: Math.min(stage.w - 2 * MARGIN, (stage.h - 2 * MARGIN) * aspect),
+    h: Math.min(stage.h - 2 * MARGIN, (stage.w - 2 * MARGIN) / aspect),
+  };
+  const box: Box | null =
+    stage && fit
+      ? {
+          left: stage.w / 2 + view.x - (fit.w * view.s) / 2,
+          top: stage.h / 2 + view.y - (fit.h * view.s) / 2,
+          width: fit.w * view.s,
+          height: fit.h * view.s,
+        }
+      : null;
+  const clampView = (s: number, x: number, y: number): View => {
+    if (!stage || !fit) return FIT;
+    const t = clamp(s, 1, MAX_ZOOM);
+    // a photo larger than the stage moves only as far as its edges (and the margin); a smaller one stays centred
+    const lim = (v: number, img: number, room: number) => {
+      const slack = (img + 2 * MARGIN - room) / 2;
+      return slack > 0 ? clamp(v, -slack, slack) : 0;
+    };
+    return { s: t, x: lim(x, fit.w * t, stage.w), y: lim(y, fit.h * t, stage.h) };
+  };
+  // zoom to f(zoom), keeping the point (px, py) from the stage's centre where it is
+  const zoom = (f: (s: number) => number, px = 0, py = 0) =>
+    setView((c) => {
+      const t = clamp(f(c.s), 1, MAX_ZOOM);
+      return clampView(t, px - (px - c.x) * (t / c.s), py - (py - c.y) * (t / c.s));
+    });
+  const fromCentre = (clientX: number, clientY: number): [number, number] => {
+    const b = stageRef.current!.getBoundingClientRect();
+    return [clientX - b.left - b.width / 2, clientY - b.top - b.height / 2];
+  };
+
+  // the wheel (or a trackpad pinch) zooms the photo, not the page (a passive listener can't prevent scrolling)
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const [px, py] = fromCentre(e.clientX, e.clientY);
+      zoom((s) => s * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), px, py);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  });
+
+  // + − zoom, 0 fits, Space held moves around
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === " ") {
+        e.preventDefault();
+        setSpace(true);
+      } else if (e.key === "+" || e.key === "=") zoom((s) => s * STEP);
+      else if (e.key === "-") zoom((s) => s / STEP);
+      else if (e.key === "0") setView(FIT);
+    };
+    const up = (e: KeyboardEvent) => e.key === " " && setSpace(false);
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  });
 
   const toImage = (e: React.PointerEvent): Pt => {
     const r = imgBoxRef.current!.getBoundingClientRect();
     return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
   };
 
+  const inPhoto = (p: Pt): Pt => [clamp(p[0], -0.05, 1.05), clamp(p[1], -0.05, 1.05)];
+
+  // One finger or the mouse paints (or, in Corners, with Space held or the middle button, moves the photo); a
+  // second finger turns it into a pinch.
   const onPointerDown = (e: React.PointerEvent) => {
-    if (tool === "corners") return;
-    (e.target as Element).setPointerCapture(e.pointerId);
-    const [x, y] = toImage(e);
-    drawing.current = { mode: tool, r: radius / 100, points: [[clamp(x, -0.05, 1.05), clamp(y, -0.05, 1.05)]] };
+    stageRef.current!.setPointerCapture(e.pointerId);
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.current.size > 1) {
+      drawing.current = null;
+      panning.current = true;
+      redraw();
+      return;
+    }
+    if (space || e.button === 1 || tool === "corners") {
+      panning.current = true;
+      return;
+    }
+    straight.current = line || e.shiftKey;
+    drawing.current = { mode: tool, r: radius / 100, points: [inPhoto(toImage(e))] };
     redraw();
   };
 
@@ -150,22 +267,45 @@ export function Fixer({ m }: { m: MockupDetail }) {
       setCornersMoved(true);
       return;
     }
+    const ps = pointers.current;
+    const last = ps.get(e.pointerId);
+    if (last) ps.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (panning.current && last) {
+      if (ps.size === 1) setView((c) => clampView(c.s, c.x + e.clientX - last.x, c.y + e.clientY - last.y));
+      else {
+        // pinch: the change in distance between the two fingers, about their midpoint
+        const other = [...ps.entries()].find(([pid]) => pid !== e.pointerId)![1];
+        const d0 = Math.hypot(last.x - other.x, last.y - other.y);
+        const d1 = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+        const [px, py] = fromCentre((e.clientX + other.x) / 2, (e.clientY + other.y) / 2);
+        if (d0 > 0) zoom((s) => (s * d1) / d0, px, py);
+      }
+      return;
+    }
     const s = drawing.current;
     if (!s || !box) return;
-    const last = s.points[s.points.length - 1];
+    if (straight.current) {
+      s.points = [s.points[0], inPhoto(p)];
+      redraw();
+      return;
+    }
+    const prev = s.points[s.points.length - 1];
     const long = Math.max(box.width, box.height);
-    const dist = Math.hypot((p[0] - last[0]) * box.width, (p[1] - last[1]) * box.height);
+    const dist = Math.hypot((p[0] - prev[0]) * box.width, (p[1] - prev[1]) * box.height);
     if (dist > (s.r * long) / 3) {
-      s.points.push([clamp(p[0], -0.05, 1.05), clamp(p[1], -0.05, 1.05)]);
+      s.points.push(inPhoto(p));
       redraw();
     }
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (e: React.PointerEvent) => {
+    pointers.current.delete(e.pointerId);
+    if (pointers.current.size === 0) panning.current = false;
     dragging.current = null;
     const s = drawing.current;
     drawing.current = null;
-    if (s) setStrokes((all) => [...all, s]);
+    if (s && e.type === "pointerup") setStrokes((all) => [...all, s]);
+    else if (s) redraw(); // cancelled: dropped
   };
 
   const fix: FixInput = {};
@@ -215,6 +355,21 @@ export function Fixer({ m }: { m: MockupDetail }) {
             Corners
           </ToggleButton>
         </ToggleButtonGroup>
+        <ToggleButtonGroup
+          size="sm"
+          aria-label="Stroke shape"
+          selectionMode="single"
+          disallowEmptySelection
+          selectedKeys={[line ? "line" : "free"]}
+          onSelectionChange={(keys) => setLine([...keys][0] === "line")}
+          isDisabled={tool === "corners"}
+        >
+          <ToggleButton id="free">Freehand</ToggleButton>
+          <ToggleButton id="line">
+            <ToggleButtonGroup.Separator />
+            Straight
+          </ToggleButton>
+        </ToggleButtonGroup>
         <Slider
           className="w-48"
           minValue={0.3}
@@ -246,24 +401,44 @@ export function Fixer({ m }: { m: MockupDetail }) {
           </NumberField.Group>
         </NumberField>
         <span className="pb-2 text-sm text-muted">{inchesText(ceiling)}</span>
-        <ToggleButton isSelected={showMask} onChange={setShowMask} size="sm">
-          {showMask ? "Hide mask" : "Show mask"}
-        </ToggleButton>
       </div>
-      <p className="text-sm text-muted">{HINT[tool]}</p>
+      <p className="text-sm text-muted">
+        {HINT[tool]}
+        {tool !== "corners" &&
+          (line ? " Press at one end and drag to the other." : " Hold Shift for a straight line.")}{" "}
+        Scroll or pinch to zoom; drag with Space held, or with two fingers, to move around.
+      </p>
 
+      {/* sized to the window, so the whole photo and the buttons below fit on screen */}
       <div
         ref={stageRef}
-        className="relative touch-none bg-surface-secondary p-10 select-none"
-        style={{ cursor: tool === "corners" ? "default" : "none" }}
+        className={`relative h-[max(24rem,calc(100dvh-23rem))] touch-none overflow-hidden bg-surface-secondary ${
+          space || tool === "corners" ? "cursor-grab active:cursor-grabbing" : "cursor-none"
+        } select-none`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
         onPointerLeave={() => setCursor(null)}
       >
-        <div ref={imgBoxRef} className="relative">
+        {/* always there (no size until the stage is measured), so the mask's canvas is ready when it loads */}
+        <div
+          ref={imgBoxRef}
+          className="absolute top-1/2 left-1/2"
+          style={{
+            width: fit?.w ?? 0,
+            height: fit?.h ?? 0,
+            transform: `translate(-50%, -50%) translate(${view.x}px, ${view.y}px) scale(${view.s})`,
+          }}
+        >
           {/* eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized */}
-          <img src={fileUrl(m, "preview_plate.jpg")} alt="" className="block w-full" draggable={false} />
+          <img
+            src={fileUrl(m, "preview_plate.jpg")}
+            alt=""
+            className="block size-full"
+            draggable={false}
+            onLoad={(e) => setAspect(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)}
+          />
           <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
         </div>
         {box && (
@@ -295,7 +470,7 @@ export function Fixer({ m }: { m: MockupDetail }) {
                   }}
                 />
               ))}
-            {tool !== "corners" && cursor && (
+            {tool !== "corners" && cursor && !space && (
               <circle
                 cx={pos(cursor).x}
                 cy={pos(cursor).y}
@@ -307,6 +482,34 @@ export function Fixer({ m }: { m: MockupDetail }) {
             )}
           </svg>
         )}
+        <div
+          className="absolute right-3 bottom-3 flex cursor-auto items-center gap-1 rounded-full bg-surface p-1 shadow"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerMove={(e) => e.stopPropagation()}
+          onPointerEnter={() => setCursor(null)}
+        >
+          <ToggleButton isSelected={showMask} onChange={setShowMask} size="sm" className="me-1">
+            {showMask ? "Hide mask" : "Show mask"}
+          </ToggleButton>
+          <ZoomTool label="Zoom out" k="−" isDisabled={view.s <= 1} onPress={() => zoom((s) => s / STEP)}>
+            <Minus />
+          </ZoomTool>
+          <span className="w-10 text-center text-sm tabular-nums">{view.s.toFixed(1)}×</span>
+          <ZoomTool label="Zoom in" k="+" isDisabled={view.s >= MAX_ZOOM} onPress={() => zoom((s) => s * STEP)}>
+            <Plus />
+          </ZoomTool>
+          <Tooltip>
+            <Button size="sm" variant="ghost" isDisabled={view.s === 1} onPress={() => setView(FIT)}>
+              Fit
+            </Button>
+            <Tooltip.Content className="flex items-center gap-2">
+              Fit to screen
+              <Kbd>
+                <Kbd.Content>0</Kbd.Content>
+              </Kbd>
+            </Tooltip.Content>
+          </Tooltip>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
