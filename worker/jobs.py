@@ -8,14 +8,14 @@ import shutil
 
 from sqlalchemy import select, update
 
-from api import products
+from api import alerts, products
 from api.choose import ai_provider
 from api.costs import meter
 from api.db import session
 from api.drive import DriveReader, load_service_account
 from api.library import get_setting, make_thumbnail, prepare_one, reap_stale, sync_listing
 from api.models import Mockup, Product, Render
-from api.queue import enqueue_prepare, enqueue_render, enqueue_thumbnails, job_status, prepare_job_id
+from api.queue import enqueue_prepare, enqueue_render, enqueue_thumbnails, job_status, prepare_job_id, redis
 from api.settings import get_settings
 from api.storage import cache_dir, mockup_dir, thumb_name
 from engine.ai import make_provider
@@ -56,6 +56,12 @@ def sync_drive() -> dict:
     counts = result.counts() | {"queued": len(queued), "reaped": reaped, "thumbnails_missing": len(missing)}
     log.info("drive sync: %s", counts)
     return counts
+
+
+def watch() -> dict:
+    """Every minute (worker/cron.py): failed jobs, stuck products and low disk become alerts under the bell."""
+    with session() as db:
+        return alerts.watch(db, redis(), get_settings().data_dir)
 
 
 def thumbnails() -> int:

@@ -11,6 +11,7 @@ export class ApiError extends Error {
     message: string,
   ) {
     super(message);
+    this.name = "ApiError"; // instrumentation.ts leaves these to the API's own record
   }
 }
 

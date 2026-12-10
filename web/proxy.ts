@@ -52,6 +52,6 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 }
 
 export const config = {
-  // the container health check and Next's static files stay open (the sign-in page needs its scripts and styles)
-  matcher: ["/((?!healthz|_next/static|_next/image|favicon.ico).*)"],
+  // the container health check, Next's static files and the tab icon stay open (the sign-in page needs them too)
+  matcher: ["/((?!healthz|_next/static|_next/image|favicon.ico|icon.png).*)"],
 };

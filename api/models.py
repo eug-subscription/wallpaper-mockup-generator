@@ -1,6 +1,6 @@
 """Database model (HANDOVER §4.4): users, settings and mockups (Phase 2); products, their renders, the Drive
-connection and the audit log (Phase 4); the paid AI calls (10 Dec 2026). Change it only together with an Alembic
-migration (api/migrations)."""
+connection and the audit log (Phase 4); the paid AI calls and the errors under the bell (10 Dec 2026). Change it only
+together with an Alembic migration (api/migrations)."""
 
 from datetime import UTC, datetime
 from typing import Any
@@ -195,3 +195,22 @@ class AICall(Base):
     product_id: Mapped[int | None]
     ref: Mapped[str | None] = mapped_column(String(100))  # the provider's task or request id
     estimated: Mapped[bool] = mapped_column(default=False)
+
+
+class Alert(Base):
+    """An error shown under the bell in the top bar (api/alerts.py; owner, 10 Dec 2026: in the app, not by email or
+    Telegram). The same error again within an hour, while unread, counts up on its row."""
+
+    __tablename__ = "alerts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))  # job | api | web | stuck | disk
+    key: Mapped[str] = mapped_column(String(200), index=True)  # what makes two errors the same one
+    title: Mapped[str] = mapped_column(String(300))
+    message: Mapped[str] = mapped_column(String(1000), default="")  # the error's last line
+    detail: Mapped[str] = mapped_column(Text, default="")  # the traceback, for Claude
+    link: Mapped[str | None] = mapped_column(String(200))  # the app page it's about
+    count: Mapped[int] = mapped_column(default=1)
+    first_at: Mapped[datetime] = mapped_column(default=now, server_default=func.now())
+    last_at: Mapped[datetime] = mapped_column(default=now, server_default=func.now(), index=True)
+    seen_at: Mapped[datetime | None]

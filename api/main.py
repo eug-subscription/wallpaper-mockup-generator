@@ -1,28 +1,31 @@
 """REST API (HANDOVER §4.5). Phase 2: the mockup library (list, previews, approve, exclude, prepare, fix, sync).
 Phase 3: choosing the 10 for a design, and the library-gaps report. Phase 4: products (new product, review actions,
-Save to Drive), the Drive connection and the audit log. Then (10 Dec 2026): what the app spends on AI.
+Save to Drive), the Drive connection and the audit log. Then (10 Dec 2026): what the app spends on AI, and the
+errors under the bell (api/alerts.py), including this API's own unhandled ones.
 
 Every route but /health needs `Authorization: Bearer <INTERNAL_API_TOKEN>`: only the web app's server calls the API.
 The web app passes the acting user in `X-User-Email`; it's recorded on approvals, exclusions, fixes and in the audit
-log. Roles come with Google sign-in, which the owner moved out of Phase 4 (9 Dec 2026): until then the whole app is
-behind the web app's password.
+log: the signed-in account with Google sign-in (one account, no roles; owner, 10 Dec 2026), or the first ADMIN_EMAILS
+address behind the web app's password.
 """
 
 import base64
 import binascii
 import hmac
 import json
+import logging
+import traceback
 from collections import Counter
 from collections.abc import Iterator
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import about, choose, costs, library, products, queue
+from api import about, alerts, choose, costs, library, products, queue
 from api.costs import meter
 from api.db import session
 from api.drive_write import SCOPES, DriveWriteError, encrypt, exchange_code
@@ -33,7 +36,27 @@ from engine.ai import AIError
 from engine.imaging import decode
 from engine.prep.fix import validate
 
+log = logging.getLogger(__name__)
 app = FastAPI(title="Mockup Generator API")
+
+
+@app.exception_handler(Exception)
+def server_error(request: Request, exc: Exception) -> JSONResponse:
+    """An unhandled error: shown under the bell (one row per route and error type, counted up), then a plain 500."""
+    route = getattr(request.scope.get("route"), "path", request.url.path)
+    try:
+        with session() as db:
+            alerts.record(
+                db,
+                "api",
+                f"api:{request.method} {route}:{type(exc).__name__}",
+                f"Server error on {request.method} {route}",
+                f"{type(exc).__name__}: {exc}",
+                "".join(traceback.format_exception(exc)),
+            )
+    except Exception:  # noqa: BLE001 - recording must never hide the error itself
+        log.exception("couldn't record the alert")
+    return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
 
 
 @app.get("/health")
@@ -340,6 +363,32 @@ def library_gaps(db: Db) -> dict:
 def costs_(db: Db, period: Literal["month", "last_month", "30d", "all"] = "month") -> dict:
     """What the app spent on kie.ai and fal.ai in a period (HANDOVER §7.2, Costs), and kie.ai's balance."""
     return costs.summary(db, period)
+
+
+class WebError(BaseModel):
+    key: str = Field(max_length=200)
+    title: str = Field(max_length=300)
+    message: str = Field("", max_length=1000)
+    detail: str = Field("", max_length=8000)
+    link: str | None = Field(None, max_length=200)
+
+
+@router.get("/alerts")
+def alerts_(db: Db, limit: int = Query(50, ge=0, le=200)) -> dict:
+    """The errors under the bell, newest first, and how many are unread (limit=0 for the count alone)."""
+    return alerts.listing(db, limit)
+
+
+@router.post("/alerts/seen")
+def alerts_seen(db: Db) -> dict:
+    return {"seen": alerts.mark_seen(db)}
+
+
+@router.post("/alerts")
+def alerts_add(body: WebError, db: Db) -> dict:
+    """A server error in the web app (web/instrumentation.ts)."""
+    a = alerts.record(db, "web", f"web:{body.key}", body.title, body.message, body.detail, body.link)
+    return {"id": a.id if a else None}
 
 
 # --- Products (Phase 4) ------------------------------------------------------------------------------------------

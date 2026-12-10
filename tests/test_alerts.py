@@ -1,0 +1,186 @@
+"""Errors under the bell (api/alerts.py): counting repeats, failed jobs from RQ's registries, stuck products, low
+disk, the API's own 500s, and the endpoints the web app reads. On SQLite; RQ is stood in for."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from api import about, alerts
+from api import db as dbmod
+from api.main import app
+from api.models import Alert, Product, Render
+from tests.test_library import TOKEN, env  # noqa: F401 - env is a fixture
+
+HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+pytestmark = pytest.mark.usefixtures("env")  # SQLite and DATA_DIR in tmp_path, for every test
+
+
+def product(db, status="review", sku="TESY-1", updated_at=None) -> Product:
+    p = Product(sku=sku, name="Leaves", kind="mural", design_file="designs/1/d.jpg", design_w=10, design_h=10)
+    p.status = status
+    db.add(p)
+    db.flush()
+    if updated_at is not None:
+        p.updated_at = updated_at
+        db.flush()
+    return p
+
+
+def test_repeats_count_up_while_unread():
+    with dbmod.session() as db:
+        a = alerts.record(db, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'a'")
+        b = alerts.record(db, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'b'")
+        assert a.id == b.id and b.count == 2 and b.message == "KeyError: 'b'"
+        alerts.mark_seen(db)
+        c = alerts.record(db, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'c'")
+        assert c.id != a.id and c.count == 1  # once read, the next one is news again
+        # an hour after the last one, also a new row
+        c.last_at = datetime.now(UTC) - timedelta(hours=2)
+        db.flush()
+        assert alerts.record(db, "api", "api:GET /x:KeyError", "Server error").id != c.id
+
+
+def test_once_records_a_key_a_single_time():
+    with dbmod.session() as db:
+        assert alerts.record(db, "disk", "disk:2026-12-10", "Low", once=True) is not None
+        alerts.mark_seen(db)
+        assert alerts.record(db, "disk", "disk:2026-12-10", "Low", once=True) is None
+
+
+def test_job_titles_name_what_failed():
+    with dbmod.session() as db:
+        p = product(db)
+        r = Render(product_id=p.id, slot=1, need="wide", label="Living room, wide", status="failed")
+        db.add(r)
+        db.flush()
+        assert alerts.describe_job(db, "worker.jobs.prepare", (12,)) == ("Preparing mockup #12 failed", "/library/12")
+        assert alerts.describe_job(db, "worker.jobs.select_product", (p.id,)) == (
+            "Picking the rooms failed for TESY-1",
+            f"/products/{p.id}",
+        )
+        assert alerts.describe_job(db, "worker.jobs.save_product", (p.id,))[0] == "Saving to Drive failed for TESY-1"
+        assert alerts.describe_job(db, "worker.jobs.render_slot", (r.id, 1, False)) == (
+            "A render failed on TESY-1",
+            f"/products/{p.id}",
+        )
+        assert alerts.describe_job(db, "worker.jobs.sync_drive", ())[1] == "/library"
+        assert alerts.describe_job(db, "worker.jobs.select_product", (999,)) == (
+            "Picking the rooms failed for a product",
+            None,
+        )
+        assert alerts.describe_job(db, "worker.jobs.mystery", ()) == ("A background job failed (mystery)", None)
+
+
+def fake_rq(monkeypatch, jobs_by_queue: dict[str, list]):
+    """FailedJobRegistry and Job.fetch_many over in-memory jobs."""
+    every = {j.id: j for js in jobs_by_queue.values() for j in js}
+    monkeypatch.setattr(
+        alerts,
+        "FailedJobRegistry",
+        lambda name, connection: SimpleNamespace(get_job_ids=lambda: [j.id for j in jobs_by_queue.get(name, [])]),
+    )
+    monkeypatch.setattr(alerts.Job, "fetch_many", lambda ids, connection: [every.get(i) for i in ids])
+
+
+def job(id_, func, args, exc, ended_ago=timedelta(minutes=1)):
+    result = SimpleNamespace(exc_string=exc) if exc is not None else None
+    return SimpleNamespace(
+        id=id_,
+        func_name=func,
+        args=args,
+        ended_at=datetime.now(UTC) - ended_ago,
+        latest_result=lambda: result,
+    )
+
+
+TRACE = 'Traceback (most recent call last):\n  File "x.py", line 1\nhttpx.ReadTimeout: timed out\n'
+
+
+def test_failed_jobs_become_alerts_once(tmp_path, monkeypatch):
+    fake_rq(
+        monkeypatch,
+        {
+            "prepare": [job("prepare-7", "worker.jobs.prepare", (7,), TRACE)],
+            "default": [
+                job("a1", "worker.jobs.sync_drive", (), None),  # killed: no result to read
+                job("old", "worker.jobs.sync_drive", (), TRACE, ended_ago=timedelta(days=3)),
+            ],
+        },
+    )
+    with dbmod.session() as db:
+        assert alerts.failed_jobs(db, None) == 2
+        assert alerts.failed_jobs(db, None) == 0  # the next minute: nothing new
+        rows = {a.key: a for a in db.scalars(select(Alert))}
+    assert set(rows) == {"job:prepare-7", "job:a1"}  # three days old isn't news
+    assert rows["job:prepare-7"].message == "httpx.ReadTimeout: timed out"
+    assert rows["job:prepare-7"].detail == TRACE and rows["job:prepare-7"].link == "/library/7"
+    assert rows["job:a1"].message == "Stopped"
+
+
+def test_stuck_products_are_told_once():
+    long_ago = datetime.now(UTC) - timedelta(minutes=45)
+    with dbmod.session() as db:
+        stuck = product(db, "rendering", "STUCK-1", long_ago)
+        product(db, "rendering", "FRESH-1")  # just started
+        product(db, "review", "DONE-1", long_ago)  # not busy
+        assert alerts.stuck_products(db) == 1
+        assert alerts.stuck_products(db) == 0
+        a = db.scalar(select(Alert))
+    assert a.title == "STUCK-1 has been rendering for over 30 minutes" and a.link == f"/products/{stuck.id}"
+
+
+def test_low_disk_once_a_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=2 * 1024**3))
+    with dbmod.session() as db:
+        assert alerts.disk(db, tmp_path) is True
+        assert alerts.disk(db, tmp_path) is False
+        assert db.scalar(select(Alert)).title == "Disk space is low: 2.0 GB free"
+    monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=50 * 1024**3))
+    with dbmod.session() as db:
+        assert alerts.disk(db, tmp_path) is False
+
+
+def test_watch_prunes_old_alerts(tmp_path, monkeypatch):
+    fake_rq(monkeypatch, {})
+    monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=50 * 1024**3))
+    with dbmod.session() as db:
+        old = alerts.record(db, "api", "api:old", "Old")
+        old.last_at = datetime.now(UTC) - timedelta(days=100)
+        alerts.record(db, "api", "api:new", "New")
+        db.flush()
+        assert alerts.watch(db, None, tmp_path) == {"jobs": 0, "stuck": 0, "disk_low": False, "pruned": 1}
+        assert [a.key for a in db.scalars(select(Alert))] == ["api:new"]
+
+
+@pytest.fixture
+def client():
+    return TestClient(app, headers=HEADERS, raise_server_exceptions=False)
+
+
+def test_endpoints_list_count_and_mark_read(client):
+    assert client.get("/alerts").json() == {"unread": 0, "alerts": []}
+    body = {"key": "/products/[id]:TypeError", "title": "Page error on /products/[id]", "message": "TypeError: x"}
+    assert client.post("/alerts", json=body).json()["id"]
+    client.post("/alerts", json=body)
+    listed = client.get("/alerts").json()
+    assert listed["unread"] == 1 and listed["alerts"][0]["count"] == 2 and listed["alerts"][0]["kind"] == "web"
+    assert client.get("/alerts?limit=0").json() == {"unread": 1, "alerts": []}
+    assert client.post("/alerts/seen").json() == {"seen": 1}
+    assert client.get("/alerts").json()["alerts"][0]["seen"] is True
+    assert TestClient(app).get("/alerts").status_code == 401  # the internal token, as everywhere
+
+
+def test_an_unhandled_api_error_shows_under_the_bell(client, monkeypatch):
+    def broken():
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(about, "about", broken)
+    res = client.get("/about")
+    assert res.status_code == 500 and res.json() == {"detail": "Internal Server Error"}
+    client.get("/about")
+    (a,) = client.get("/alerts").json()["alerts"]
+    assert a["title"] == "Server error on GET /about" and a["message"] == "RuntimeError: disk on fire"
+    assert a["count"] == 2 and "Traceback" in a["detail"]

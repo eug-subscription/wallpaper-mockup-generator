@@ -1,11 +1,12 @@
 "use client";
-// The top bar on every screen: a sticky glass bar with the sections, the theme switch and the account (with Google
-// sign-in); a menu on phones. The sign-in page shows only the name and the theme switch.
+// The top bar on every screen: a sticky glass bar with the sections, the errors bell, the theme switch and the account
+// (with Google sign-in); a menu on phones. The sign-in page shows only the name and the theme switch.
 import { Navbar } from "@heroui-pro/react";
 import { Avatar, Dropdown, Label } from "@heroui/react";
 import { signOut } from "next-auth/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { AlertsBell } from "./alerts-bell";
 import { ThemeSwitch } from "./theme-switch";
 
 type User = { email: string; name: string | null };
@@ -62,7 +63,11 @@ function Bar({ path, user }: { path: string | null; user: User | null }) {
           </Navbar.Content>
         )}
         <Navbar.Spacer />
-        <ThemeSwitch />
+        {sections && <AlertsBell />}
+        {/* on phones it moves into the menu, so the bell and the account fit beside the name */}
+        <div className={sections ? "hidden sm:block" : undefined}>
+          <ThemeSwitch />
+        </div>
         {user && <Account user={user} />}
       </Navbar.Header>
       <Navbar.Menu>
@@ -71,6 +76,10 @@ function Bar({ path, user }: { path: string | null; user: User | null }) {
             {n.label}
           </Navbar.MenuItem>
         ))}
+        <div className="flex items-center justify-between px-3 pt-4 sm:hidden">
+          <span className="text-sm text-muted">Theme</span>
+          <ThemeSwitch />
+        </div>
       </Navbar.Menu>
     </Navbar>
   );

@@ -231,3 +231,19 @@ export type Costs = {
   recording_since: string;
   balance: { credits: number; usd: number } | null; // kie.ai's whole account
 };
+
+// The errors under the bell in the top bar (API GET /alerts, api/alerts.py).
+export type AlertItem = {
+  id: number;
+  kind: "job" | "api" | "web" | "stuck" | "disk";
+  title: string;
+  message: string;
+  detail: string;
+  link: string | null;
+  count: number;
+  first_at: string;
+  last_at: string;
+  seen: boolean;
+};
+
+export type AlertList = { unread: number; alerts: AlertItem[] };
