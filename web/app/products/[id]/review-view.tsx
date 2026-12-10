@@ -143,6 +143,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                   r={r}
                   index={i}
                   editable={editable}
+                  saving={p.status === "saving"}
                   waitingFull={waitingFull.includes(r.id) && !r.full}
                   onWaitFull={onWaitFull}
                   onView={(frame) => setViewing({ id: r.id, frame })}
@@ -233,7 +234,10 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                 onPress={() => run(() => saveToDrive(p.id))}
               >
                 {/* on phones the counts give way, so the note beside them stays readable */}
-                Save<span className="hidden sm:inline">&nbsp;{toSave} {saved ? "more" : "to Drive"}</span>
+                Save
+                <span className="hidden sm:inline">
+                  &nbsp;{toSave || ""} {saved ? "more" : "to Drive"}
+                </span>
               </Button>
             </ActionBar.Content>
           </>
@@ -357,6 +361,7 @@ function SlotCard({
   r,
   index,
   editable,
+  saving,
   waitingFull,
   onWaitFull,
   onView,
@@ -367,6 +372,7 @@ function SlotCard({
   r: RenderView;
   index: number;
   editable: boolean;
+  saving: boolean; // Save is running: the controls wait, disabled, where they are
   waitingFull: boolean;
   onWaitFull: (id: number) => void;
   onView: (frame?: Frame) => void;
@@ -407,7 +413,7 @@ function SlotCard({
             <span className="truncate text-sm font-medium">
               {r.slot} · {r.label}
             </span>
-            {(r.saved || !editable) && r.decision !== "pending" && <DecisionChip r={r} />}
+            {!editable && !saving && r.decision !== "pending" && <DecisionChip r={r} />}
           </div>
           <div className="flex min-w-0 items-center gap-1 text-xs text-muted">
             <span className="truncate">{room}</span>
@@ -424,51 +430,64 @@ function SlotCard({
           </p>
         )}
         {error && <p className="text-xs text-danger">{error}</p>}
-        {editable && !r.saved && r.status !== "empty" && (
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant={r.decision === "approved" ? "primary" : "secondary"}
-                isDisabled={r.status !== "done"}
-                isPending={pending}
-                onPress={() => run(() => decide(r.id, r.decision === "approved" ? "pending" : "approved"))}
-              >
-                {r.decision === "approved" ? "Approved" : "Approve"}
-              </Button>
-              <Button
-                size="sm"
-                variant={r.decision === "rejected" ? "danger" : "danger-soft"}
-                isDisabled={busy}
-                isPending={pending}
-                onPress={() => run(() => decide(r.id, r.decision === "rejected" ? "pending" : "rejected"))}
-              >
-                {r.decision === "rejected" ? "Rejected" : "Reject"}
-              </Button>
-            </div>
+        {(editable || saving) && r.status !== "empty" && (
+          // one row in every state, so the cards keep their height while Save runs and as images are saved
+          <div className="mt-auto flex min-h-8 flex-wrap items-center justify-between gap-2 pt-1">
+            {r.saved ? (
+              <DecisionChip r={r} />
+            ) : (
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant={r.decision === "approved" ? "primary" : "secondary"}
+                  isDisabled={saving || r.status !== "done"}
+                  isPending={pending}
+                  onPress={() => run(() => decide(r.id, r.decision === "approved" ? "pending" : "approved"))}
+                >
+                  {r.decision === "approved" ? "Approved" : "Approve"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant={r.decision === "rejected" ? "danger" : "danger-soft"}
+                  isDisabled={saving || busy}
+                  isPending={pending}
+                  onPress={() => run(() => decide(r.id, r.decision === "rejected" ? "pending" : "rejected"))}
+                >
+                  {r.decision === "rejected" ? "Rejected" : "Reject"}
+                </Button>
+              </div>
+            )}
             <div className="flex">
-              <Tool label="Swap room" isDisabled={!r.alternatives.length || busy} onPress={() => onTool("swap")}>
-                <ArrowRightArrowLeft />
-              </Tool>
-              {kind === "mural" ? (
-                <Tool label="Move the mural" isDisabled={!canEdit} onPress={() => onTool("move")}>
-                  <Hand />
-                </Tool>
-              ) : (
-                <Tool label="Pattern scale" isDisabled={!canEdit} onPress={() => onTool("scale")}>
-                  <ArrowsExpandHorizontal />
-                </Tool>
+              {!r.saved && (
+                <>
+                  <Tool
+                    label="Swap room"
+                    isDisabled={saving || !r.alternatives.length || busy}
+                    onPress={() => onTool("swap")}
+                  >
+                    <ArrowRightArrowLeft />
+                  </Tool>
+                  {kind === "mural" ? (
+                    <Tool label="Move the mural" isDisabled={!canEdit} onPress={() => onTool("move")}>
+                      <Hand />
+                    </Tool>
+                  ) : (
+                    <Tool label="Pattern scale" isDisabled={!canEdit} onPress={() => onTool("scale")}>
+                      <ArrowsExpandHorizontal />
+                    </Tool>
+                  )}
+                </>
               )}
               <Tool
-                label="Reposition the Etsy and Shopify frames"
-                isDisabled={!canEdit}
+                label={r.saved ? "See the Etsy and Shopify frames" : "Reposition the Etsy and Shopify frames"}
+                isDisabled={r.saved ? !shown : !canEdit}
                 onPress={() => onView("etsy")}
               >
                 <Crop />
               </Tool>
               <Tool
                 label={r.full ? "Open full size" : "Full size"}
-                isDisabled={!shown || busy}
+                isDisabled={!shown || busy || (saving && !r.full)}
                 isPending={waitingFull}
                 onPress={() =>
                   r.full
@@ -480,12 +499,6 @@ function SlotCard({
               </Tool>
             </div>
           </div>
-        )}
-        {r.saved && r.exports.etsy && (
-          <p className="text-xs text-muted tabular-nums">
-            {r.exports.etsy.name} · Etsy {r.exports.etsy.width} × {r.exports.etsy.height},{" "}
-            {(r.exports.etsy.bytes / 2 ** 20).toFixed(1)} MB · Shopify 2048 × 2048
-          </p>
         )}
       </div>
     </Card>

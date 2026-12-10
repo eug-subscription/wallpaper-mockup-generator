@@ -115,16 +115,27 @@ export function SlotChips({ r, chipClass }: { r: RenderView; chipClass?: string 
   );
 }
 
-// A slot's decision where it can't change: "Saved" for an image in Drive (its file on hover), else Approved or Rejected.
+// A slot's decision where it can't change: "Saved" for an image in Drive (its files on hover), else Approved or Rejected.
 export function DecisionChip({ r }: { r: RenderView }) {
-  if (r.saved)
+  if (r.saved) {
+    const { etsy, shopify } = r.exports;
+    const file = (e: RenderView["exports"][string]) => `${e.width} × ${e.height}, ${(e.bytes / 2 ** 20).toFixed(1)} MB`;
+    const tip = (
+      <span className="flex flex-col gap-1">
+        <span>In Drive as {(etsy ?? shopify)?.name}. A saved image can&apos;t change.</span>
+        <span className="tabular-nums">
+          {[etsy && `Etsy ${file(etsy)}`, shopify && `Shopify ${file(shopify)}`].filter(Boolean).join(" · ")}
+        </span>
+      </span>
+    );
     return (
-      <Hover label="Saved" tip={`In Drive as ${(r.exports.etsy ?? r.exports.shopify)?.name}. A saved image can't change.`}>
+      <Hover label="Saved" tip={tip}>
         <Chip size="sm" variant="soft" color="success">
           Saved
         </Chip>
       </Hover>
     );
+  }
   return (
     <Chip size="sm" variant="soft" color={DECISION_COLOR[r.decision]}>
       {r.decision === "approved" ? "Approved" : "Rejected"}
