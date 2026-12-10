@@ -117,6 +117,8 @@ class Product(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=now)
     saved_by: Mapped[str | None] = mapped_column(String(320))
     saved_at: Mapped[datetime | None]
+    # review images, export copies and the design file deleted, 30 days after the last Save or change (api/cleanup.py)
+    cleared_at: Mapped[datetime | None]
 
 
 class Render(Base):

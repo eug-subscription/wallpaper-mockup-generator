@@ -86,6 +86,14 @@ class ProductError(Exception):
     """A request that can't be done in the product's current state; the message is shown to the user."""
 
 
+CLEARED = "this product's images and design file were cleared from the app after 30 days, so it can't change"
+
+
+def _not_cleared(p: Product) -> None:
+    if p.cleared_at is not None:
+        raise ProductError(CLEARED)
+
+
 def audit(db: Session, user: str, action: str, entity: str, entity_id: int | None, **data: Any) -> None:
     db.add(AuditLog(user_email=user or "admin", action=action, entity=entity, entity_id=entity_id, data_json=data))
 
@@ -414,6 +422,7 @@ def _render(db: Session, render_id: int) -> tuple[Render, Product]:
     if r is None:
         raise LookupError("render not found")
     p = db.get(Product, r.product_id)
+    _not_cleared(p)
     if p.status not in EDITABLE:
         raise ProductError("this product can't be changed now")
     return r, p
@@ -475,6 +484,7 @@ def decide(db: Session, render_id: int, decision: str, user: str) -> None:
 
 def approve_all(db: Session, product_id: int, user: str) -> int:
     p = _product(db, product_id)
+    _not_cleared(p)
     if p.status not in EDITABLE:
         raise ProductError("this product can't be changed now")
     n = 0
@@ -489,6 +499,7 @@ def rename(db: Session, product_id: int, sku: str, name: str, user: str) -> None
     """A new SKU and name (owner, 10 Dec 2026). They name the Drive folder, so only until Save has made it: the app
     never renames anything in Drive (CLAUDE.md non-negotiable 3)."""
     p = _product(db, product_id)
+    _not_cleared(p)
     if p.status not in ("selecting", *EDITABLE) or (p.drive_json or {}).get("folder_id"):
         raise ProductError("the Drive folder is made, so the SKU and name can't change now")
     p.sku, p.name = _names(sku, name)
@@ -657,6 +668,7 @@ def request_full(db: Session, render_id: int) -> tuple[int, int] | None:
     r = db.get(Render, render_id)
     if r is None:
         raise LookupError("render not found")
+    _not_cleared(db.get(Product, r.product_id))
     if r.status not in ("done", "qa_failed"):
         raise ProductError("wait until this slot has rendered")
     if r.params_json.get("full_version") == r.version:
@@ -680,6 +692,7 @@ def product_summary(p: Product, renders: list[Render]) -> dict:
         "created_by": p.created_by,
         "created_at": p.created_at.isoformat() if p.created_at else None,
         "saved_at": p.saved_at.isoformat() if p.saved_at else None,
+        "cleared_at": p.cleared_at.isoformat() if p.cleared_at else None,
         "approved": count(lambda r: r.decision == "approved"),
         "rejected": count(lambda r: r.decision == "rejected"),
         "slots": count(lambda r: r.status != "empty"),
@@ -717,7 +730,7 @@ def render_view(db: Session, p: Product, r: Render, renders: list[Render], lead:
             size = (ex["etsy"]["width"], ex["etsy"]["height"])
             shape = next(k for k, v in ETSY_SHAPES.items() if (v.width, v.height) == size)
     params = r.params_json
-    shown = r.status in ("done", "qa_failed")
+    shown = r.status in ("done", "qa_failed") and p.cleared_at is None  # cleared: its images are gone (api/cleanup.py)
     stretch = enlargement(p, r, shape, crops) if shown else None
     return {
         "id": r.id,
@@ -797,6 +810,7 @@ def writer_for(conn: DriveConnection) -> DriveWriter:
 
 def start_save(db: Session, product_id: int, user: str) -> None:
     p = _product(db, product_id)
+    _not_cleared(p)
     if p.status not in ("review", "saved"):
         raise ProductError("only a product in review can be saved")
     renders = renders_of(db, product_id)

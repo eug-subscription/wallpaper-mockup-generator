@@ -109,6 +109,13 @@ export function SettingsView({ settings, about }: { settings: AppSettings; about
             description={`Landscape ${px(ex.etsy.landscape)}, portrait ${px(ex.etsy.portrait)} or square ${px(ex.etsy.square)}: the shape closest to the photo, and always landscape for the first. At most ${Math.round(ex.etsy_max_bytes / 2 ** 20)} MB each.`}
           />,
           <Row key="shopify" title="Shopify" description={`Square ${px(ex.shopify)}.`} />,
+          <Row
+            key="cleanup"
+            title="Clean-up"
+            description={`A product’s images and design file are cleared from the app ${about.clear_after_days} days after it was last saved or changed. It stays in Products with its Drive folder; the files in Drive are never touched.`}
+          >
+            {about.clear_after_days} days
+          </Row>,
         ])}
       </Section>
 

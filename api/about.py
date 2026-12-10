@@ -7,6 +7,7 @@ import re
 import shutil
 from pathlib import Path
 
+from api.cleanup import KEEP
 from api.models import now
 from api.settings import get_settings
 from engine import choose as ch
@@ -85,4 +86,5 @@ def about() -> dict:
         },
         "ceiling_in": DEFAULT_CEILING_IN,
         "ceiling_tolerance": CEILING_TOLERANCE,
+        "clear_after_days": KEEP.days,
     }

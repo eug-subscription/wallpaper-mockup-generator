@@ -86,6 +86,7 @@ export type ProductSummary = {
   created_by: string;
   created_at: string | null;
   saved_at: string | null;
+  cleared_at: string | null; // its images and design file were cleared (api/cleanup.py): read-only
   approved: number;
   rejected: number;
   slots: number;
@@ -176,6 +177,7 @@ export type About = {
   };
   ceiling_in: number;
   ceiling_tolerance: number;
+  clear_after_days: number; // a product's images and design file go this long after its last Save or change
 };
 
 // GET /library/gaps, per folder ("For murals", "For patterns"); `rows` is the Library's Gaps table (api/choose.py)

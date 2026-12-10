@@ -67,6 +67,7 @@ def test_job_titles_name_what_failed():
             f"/products/{p.id}",
         )
         assert alerts.describe_job(db, "worker.jobs.sync_drive", ())[1] == "/library"
+        assert alerts.describe_job(db, "worker.jobs.clean_up", ())[1] == "/products"
         assert alerts.describe_job(db, "worker.jobs.select_product", (999,)) == (
             "Picking the rooms failed for a product",
             None,

@@ -13,7 +13,7 @@ import { ActionBar, Loader, TextShimmer } from "@heroui-pro/react";
 import { Alert, Breadcrumbs, Button, Card, Chip, Modal, Separator, Skeleton, Tooltip } from "@heroui/react";
 import { useEffect, useState } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
-import { PRODUCT_COLOR, PRODUCT_LABEL, QA_LABEL, RENDER_LABEL, roomLabel } from "@/lib/product-display";
+import { QA_LABEL, RENDER_LABEL, productColor, productLabel, roomLabel } from "@/lib/product-display";
 import { previewUrl, type DriveStatus, type ProductDetail, type RenderView } from "@/lib/types";
 import { inCm } from "@/lib/units";
 import { approveAll, decide, requestFull, saveToDrive } from "../actions";
@@ -38,7 +38,9 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   const waiting = waitingFull.some((id) => !p.renders.find((r) => r.id === id)?.full);
   const live = ["selecting", "rendering", "saving"].includes(p.status) || busy || waiting;
   // after Save too: the images not yet in Drive can still change, and be saved into the same folder
-  const editable = p.status === "rendering" || p.status === "review" || p.status === "saved";
+  // cleared after 30 days (api/cleanup.py): its images and design file are gone, so it's read-only
+  const cleared = p.cleared_at !== null;
+  const editable = (p.status === "rendering" || p.status === "review" || p.status === "saved") && !cleared;
   // the SKU and name make the Drive folder's name, so they're fixed once Save has made it
   const renamable = (p.status === "selecting" || editable) && !p.drive_folder;
   const rooms = p.renders.filter((r) => r.status !== "empty").length;
@@ -83,8 +85,8 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {/* a long unbroken SKU breaks where it must instead of running off a phone's screen */}
               <h1 className="min-w-0 text-2xl font-semibold tracking-tight wrap-anywhere">{p.sku}</h1>
-              <Chip variant="soft" color={PRODUCT_COLOR[p.status]}>
-                {PRODUCT_LABEL[p.status]}
+              <Chip variant="soft" color={productColor(p)}>
+                {productLabel(p)}
               </Chip>
               {renamable && (
                 <Tooltip delay={300}>
@@ -125,38 +127,42 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
         )}
       </header>
 
-      <section className="flex flex-col gap-4">
-        {(p.status === "selecting" || p.status === "rendering") && (
-          <Working
-            text={
-              p.status === "selecting"
-                ? "Reading the design and picking 10 rooms"
-                : `Hanging the wallpaper: ${rendered} of ${rooms} rooms done`
-            }
-            since={p.created_at}
-          />
-        )}
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-          {p.status === "selecting"
-            ? Array.from({ length: SLOTS }, (_, i) => <PlaceholderCard key={i} index={i} />)
-            : p.renders.map((r, i) => (
-                <SlotCard
-                  key={r.id}
-                  productId={p.id}
-                  kind={p.kind}
-                  r={r}
-                  index={i}
-                  editable={editable}
-                  saving={p.status === "saving"}
-                  pool={pool}
-                  waitingFull={waitingFull.includes(r.id) && !r.full}
-                  onWaitFull={onWaitFull}
-                  onView={(open) => setViewing({ id: r.id, open })}
-                  onTool={(name) => setTool({ id: r.id, name })}
-                />
-              ))}
-        </div>
-      </section>
+      {cleared ? (
+        <Cleared p={p} />
+      ) : (
+        <section className="flex flex-col gap-4">
+          {(p.status === "selecting" || p.status === "rendering") && (
+            <Working
+              text={
+                p.status === "selecting"
+                  ? "Reading the design and picking 10 rooms"
+                  : `Hanging the wallpaper: ${rendered} of ${rooms} rooms done`
+              }
+              since={p.created_at}
+            />
+          )}
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {p.status === "selecting"
+              ? Array.from({ length: SLOTS }, (_, i) => <PlaceholderCard key={i} index={i} />)
+              : p.renders.map((r, i) => (
+                  <SlotCard
+                    key={r.id}
+                    productId={p.id}
+                    kind={p.kind}
+                    r={r}
+                    index={i}
+                    editable={editable}
+                    saving={p.status === "saving"}
+                    pool={pool}
+                    waitingFull={waitingFull.includes(r.id) && !r.full}
+                    onWaitFull={onWaitFull}
+                    onView={(open) => setViewing({ id: r.id, open })}
+                    onTool={(name) => setTool({ id: r.id, name })}
+                  />
+                ))}
+          </div>
+        </section>
+      )}
 
       {viewing !== null && (
         <Viewer
@@ -250,6 +256,61 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
         )}
       </ActionBar>
     </main>
+  );
+}
+
+// A product cleared after 30 days (api/cleanup.py): what happened, its Drive folder, and its slots as a list.
+function Cleared({ p }: { p: ProductDetail }) {
+  const date = new Date(p.cleared_at ?? "").toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+  return (
+    <section className="flex flex-col gap-4">
+      <Alert status="default" className="bg-surface-secondary">
+        <Alert.Indicator />
+        <Alert.Content>
+          <Alert.Title>Images cleared on {date}</Alert.Title>
+          <Alert.Description>
+            {p.drive_url
+              ? "The images and the design file were cleared from the app 30 days after this product was last saved or changed. The saved files are in Drive, untouched."
+              : "The images and the design file were cleared from the app 30 days after this product was last changed. Nothing was saved to Drive: to make it again, start a new product with the design file."}
+          </Alert.Description>
+        </Alert.Content>
+        {p.drive_url && (
+          <Button size="sm" onPress={() => p.drive_url && window.open(p.drive_url, "_blank", "noopener")}>
+            Open in Drive
+          </Button>
+        )}
+      </Alert>
+      <Card className="p-0">
+        <ul className="divide-y divide-separator">
+          {p.renders
+            .filter((r) => r.status !== "empty")
+            .map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-3 text-sm">
+                <span className="min-w-0">
+                  <span className="font-medium">
+                    {r.slot} · {r.label}
+                  </span>
+                  <span className="text-muted">
+                    {" "}
+                    · {roomLabel(r.room_type)}
+                    {r.mockup_id ? ` #${r.mockup_id}` : ""}
+                    {r.crop ? " · close-up" : ""}
+                  </span>
+                </span>
+                {r.saved || r.decision !== "pending" ? (
+                  <DecisionChip r={r} />
+                ) : (
+                  <span className="text-muted">Not approved</span>
+                )}
+              </li>
+            ))}
+        </ul>
+      </Card>
+    </section>
   );
 }
 

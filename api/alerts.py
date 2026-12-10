@@ -100,6 +100,8 @@ def describe_job(db: Session, func_name: str, args: tuple) -> tuple[str, str | N
         return "The check of Drive for new mockups failed", "/library"
     if name == "thumbnails":
         return "Making the library's thumbnails failed", "/library"
+    if name == "clean_up":
+        return "The daily clean-up of old products failed", "/products"
     return f"A background job failed ({name})", None
 
 

@@ -494,3 +494,69 @@ def test_default_crops_keep_a_pet_whole(app_env, monkeypatch):
     assert x <= 0.01 and x + w >= 0.08 and y <= 0.8 and y + h >= 0.95
     new_product(client, run, sku="EM2")
     assert sam.prompts == ["cat"]  # kept with the room: not asked again
+
+
+def test_clean_up_after_30_days(app_env, monkeypatch):
+    # 30 days after a product was last saved or changed, its review images, export copies and design file go; the
+    # product stays, read-only, with its thumbnail and Drive link, and nothing in Drive is touched (owner, 10 Dec 2026)
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from api import cleanup
+
+    client, run, data_dir, _, key = app_env
+    saved = new_product(client, run)
+    pid = saved["id"]
+    client.post(f"/products/{pid}/approve-all")
+    connect_drive(key)
+    drive = FakeDrive()
+    monkeypatch.setattr(products, "writer_for", lambda conn: drive)
+    client.post(f"/products/{pid}/save")
+    run()
+    unsaved = new_product(client, run, sku="EM2")
+    busy = new_product(client, run, sku="EM3")
+    with dbmod.session() as s:
+        s.get(Product, busy["id"]).status = "rendering"
+    design = data_dir / "designs" / str(pid) / "design.png"
+    renders, exports = data_dir / "renders" / str(pid), data_dir / "exports" / str(pid)
+    assert design.is_file() and any(renders.iterdir()) and any(exports.rglob("*.webp"))
+    uploads = len(drive.uploads)
+
+    with dbmod.session() as s:
+        assert cleanup.clear_old(s, data_dir)["cleared"] == []  # all made today
+    later = now() + timedelta(days=31)
+    with dbmod.session() as s:  # someone changed a slot of the unsaved one 20 days from now: it stays
+        r = s.scalars(select(Render).where(Render.product_id == unsaved["id"])).first()
+        s.execute(update(Render).where(Render.id == r.id).values(updated_at=now() + timedelta(days=20)))
+    with dbmod.session() as s:
+        result = cleanup.clear_old(s, data_dir, at=later)
+    assert result["cleared"] == [pid] and result["freed_mb"] > 0
+
+    assert not design.exists() and not renders.exists() and not exports.exists()
+    assert (data_dir / "designs" / str(pid) / "preview.jpg").is_file()  # the list's thumbnail is made from it
+    assert client.get(f"/products/{pid}/thumb").status_code == 200
+    assert client.get(f"/products/{pid}/design").status_code == 200
+    view = client.get(f"/products/{pid}").json()
+    assert view["cleared_at"] and view["status"] == "saved" and view["drive_url"].endswith("folder-1")
+    assert all(r["preview"] is None and r["full"] is None and not r["alternatives"] for r in view["renders"])
+    shown = next(r for r in view["renders"] if r["status"] == "done")
+    for path, body in (
+        (f"/renders/{shown['id']}/decision", {"decision": "rejected"}),
+        (f"/renders/{shown['id']}/adjust", {"crop": {"platform": "shopify", "x": 0.1, "y": 0}}),
+        (f"/renders/{shown['id']}/full", None),
+        (f"/products/{pid}/approve-all", None),
+        (f"/products/{pid}/save", None),
+        (f"/products/{pid}/rename", {"sku": "X", "name": "Y"}),
+    ):
+        r = client.post(path, json=body)
+        assert r.status_code == 409 and "cleared" in r.json()["detail"], (path, r.text)
+    assert len(drive.uploads) == uploads  # Drive untouched: the stand-in has no other calls to make
+
+    with dbmod.session() as s:
+        assert s.scalars(select(AuditLog).where(AuditLog.action == "product.cleared")).one().entity_id == pid
+        assert cleanup.clear_old(s, data_dir, at=later)["cleared"] == []  # once only
+    with dbmod.session() as s:  # 30 days after that change, the unsaved one goes too; a busy one never does
+        result = cleanup.clear_old(s, data_dir, at=now() + timedelta(days=51))
+    assert result["cleared"] == [unsaved["id"]]
+    assert (data_dir / "designs" / str(busy["id"]) / "design.png").is_file()

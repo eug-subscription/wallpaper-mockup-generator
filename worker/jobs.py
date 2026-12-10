@@ -8,7 +8,7 @@ import shutil
 
 from sqlalchemy import select, update
 
-from api import alerts, products
+from api import alerts, cleanup, products
 from api.choose import ai_provider
 from api.costs import meter
 from api.db import session
@@ -62,6 +62,12 @@ def watch() -> dict:
     """Every minute (worker/cron.py): failed jobs, stuck products and low disk become alerts under the bell."""
     with session() as db:
         return alerts.watch(db, redis(), get_settings().data_dir)
+
+
+def clean_up() -> dict:
+    """Daily (worker/cron.py): products last saved or changed over 30 days ago lose their images and design file."""
+    with session() as db:
+        return cleanup.clear_old(db, get_settings().data_dir)
 
 
 def thumbnails() -> int:

@@ -9,7 +9,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { OneLine } from "@/lib/one-line";
-import { PRODUCT_COLOR, PRODUCT_LABEL, PRODUCTS_VIEW_COOKIE, day, when } from "@/lib/product-display";
+import { PRODUCTS_VIEW_COOKIE, day, productColor, productLabel, when } from "@/lib/product-display";
 import { previewUrl, type ProductSummary } from "@/lib/types";
 
 type View = "list" | "grid";
@@ -18,14 +18,14 @@ type Kind = "all" | ProductSummary["kind"];
 // The first three always show; the last two only while they hold something (or are open), so the others never move.
 const TABS: { id: string; label: string; always?: boolean; match: (p: ProductSummary) => boolean }[] = [
   { id: "all", label: "All", always: true, match: () => true },
-  { id: "review", label: "In review", always: true, match: (p) => p.status === "review" },
+  { id: "review", label: "In review", always: true, match: (p) => p.status === "review" && !p.cleared_at },
   { id: "saved", label: "Saved", always: true, match: (p) => p.status === "saved" },
   {
     id: "working",
     label: "In progress",
     match: (p) => p.status === "selecting" || p.status === "rendering" || p.status === "saving",
   },
-  { id: "failed", label: "Failed", match: (p) => p.status === "failed" },
+  { id: "failed", label: "Failed", match: (p) => p.status === "failed" && !p.cleared_at },
 ];
 
 const KINDS: { id: Kind; label: string }[] = [
@@ -203,8 +203,8 @@ function Thumb({ p, className }: { p: ProductSummary; className: string }) {
 
 function StatusChip({ p }: { p: ProductSummary }) {
   return (
-    <Chip size="sm" variant="soft" color={PRODUCT_COLOR[p.status]} className="whitespace-nowrap">
-      {PRODUCT_LABEL[p.status]}
+    <Chip size="sm" variant="soft" color={productColor(p)} className="whitespace-nowrap">
+      {productLabel(p)}
     </Chip>
   );
 }

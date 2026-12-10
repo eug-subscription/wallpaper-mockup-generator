@@ -21,6 +21,12 @@ export const PRODUCT_COLOR: Record<ProductStatus, Color> = {
   failed: "danger",
 };
 
+// A product cleared without a Save (api/cleanup.py) is no longer in review: "Cleared". A saved one stays "Saved".
+type Shown = { status: ProductStatus; cleared_at: string | null };
+const unsavedClear = (p: Shown) => p.cleared_at !== null && p.status !== "saved";
+export const productLabel = (p: Shown): string => (unsavedClear(p) ? "Cleared" : PRODUCT_LABEL[p.status]);
+export const productColor = (p: Shown): Color => (unsavedClear(p) ? "default" : PRODUCT_COLOR[p.status]);
+
 // The Products page's List | Grid choice, kept in a cookie so the page renders it straight away
 export const PRODUCTS_VIEW_COOKIE = "products_view";
 
