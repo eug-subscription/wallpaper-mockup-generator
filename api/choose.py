@@ -14,7 +14,7 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api.models import Mockup
+from api.models import Mockup, Product, Render
 from api.settings import get_settings
 from api.storage import cache_dir, mockup_dir
 from engine import choose as ch
@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 FOLDERS = {"mural": "For murals/", "pattern": "For patterns/"}
 MAX_DESIGN_SIDE = 1024  # the chat model may see the design at most this size (CLAUDE.md non-negotiable 1)
 DESCRIBE_AT_ONCE = 4
+RECENT_PRODUCTS = 20  # the gaps report counts the next best in a folder's latest products
 
 
 def ai_provider(meter=None):
@@ -126,10 +127,48 @@ def choose_for(db: Session, design_image: np.ndarray, kind: str, ai, data_dir: P
 
 
 def gaps(db: Session) -> dict:
-    """The library-gaps report per folder, from the rooms described so far (no model calls)."""
+    """The library-gaps report per folder, from the rooms described so far (no model calls). `rows` is the Library's
+    Gaps table: what a set of 10 needs against the approved rooms that have it, and in how many of the folder's
+    latest products those slots got the next best room or none. Also the folder's photos still to review or prepare.
+    """
     out = {}
     for kind, folder in FOLDERS.items():
         mockups = selectable(db, kind)
         rooms = rooms_of(db, mockups, None, Path())
-        out[folder.rstrip("/")] = ch.library_gaps(rooms) | {"not_described": len(mockups) - len(rooms)}
+        report = ch.library_gaps(rooms)
+        recent = recent_gaps(db, kind)
+        in_folder = list(db.scalars(select(Mockup).where(Mockup.name.startswith(folder), Mockup.in_drive)))
+        out[folder.rstrip("/")] = report | {
+            "not_described": len(mockups) - len(rooms),
+            "to_review": sum(m.state == "needs_fix" or (m.state == "ready" and not m.approved_at) for m in in_folder),
+            "not_prepared": sum(m.state == "new" for m in in_folder),
+            "products": len(recent),
+            "rows": gap_rows(report["counts"], recent),
+        }
     return out
+
+
+def recent_gaps(db: Session, kind: str) -> list[list[dict]]:
+    """The gap slots of the folder's latest products that got their picks."""
+    picked = select(Render.id).where(Render.product_id == Product.id).exists()
+    q = select(Product.gaps_json).where(Product.kind == kind, picked).order_by(Product.id.desc())
+    return [g or [] for g in db.scalars(q.limit(RECENT_PRODUCTS))]
+
+
+def gap_rows(counts: dict, recent: list[list[dict]]) -> list[dict]:
+    """One row per need: its slots, the approved rooms that have it (None for themed rooms: that depends on the
+    design), how many a set needs, and how many of the recent products were short there."""
+    slots_of: dict[str, list[int]] = {}
+    for n, need, _ in ch.SLOTS:
+        slots_of.setdefault("wide" if need == "wide_other" else need, []).append(n)
+
+    def short_in(slots: list[int]) -> int:
+        return sum(any(g["slot"] in slots for g in p) for p in recent)
+
+    empty = sum(any(g.get("empty") for g in p) for p in recent)
+    rows = [{"need": "rooms", "slots": [], "have": counts["rooms"], "needs": len(ch.SLOTS), "products_short": empty}]
+    for need, slots in slots_of.items():
+        have, needs = counts.get(need), ch.NEEDS.get(need)
+        rows.append({"need": need, "slots": slots, "have": have, "needs": needs, "products_short": short_in(slots)})
+    rows.append({"need": "kids", "slots": [], "have": counts["kids"], "needs": 1, "products_short": None})
+    return rows

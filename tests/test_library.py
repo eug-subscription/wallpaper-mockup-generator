@@ -338,6 +338,18 @@ def test_sync_polls_for_the_result(monkeypatch):
 def test_api_settings(client):
     assert client.get("/settings").json()["auto_prepare"] is False
     assert client.put("/settings", json={"auto_prepare": True}).json()["auto_prepare"] is True
+    assert client.get("/settings").json()["pattern_repeat_in"] == 28
+    assert client.put("/settings", json={"pattern_repeat_in": 27.5}).json()["pattern_repeat_in"] == 27.5
+    assert client.put("/settings", json={"pattern_repeat_in": 1}).status_code == 422
+    assert client.get("/settings").json() == {"pattern_repeat_in": 27.5, "auto_prepare": True}
+
+
+def test_api_about(client):
+    a = client.get("/about").json()
+    assert a["slots"][0] == {"slot": 1, "need": "wide", "label": "Wide room, best match"} and len(a["slots"]) == 10
+    assert a["exports"]["etsy"]["landscape"] == [3000, 2250] and a["exports"]["shopify"] == [2048, 2048]
+    assert (a["ceiling_in"], a["suits"], a["ai"]["masks"]) == (96.0, 0.6, "fal-ai/sam-3/image")
+    assert a["version"]["started_at"] and "folders" in a["disk"]
 
 
 def test_preview_files_served(client, prepared):

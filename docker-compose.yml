@@ -49,6 +49,10 @@ services:
 
   api:
     <<: *python
+    volumes:
+      - ./data:/data
+      # the checkout's .git, read-only: Settings shows which commit is live (api/about.py)
+      - ./.git:/git:ro
     ports:
       - "${BIND_IP:-127.0.0.1}:8000:8000"
     depends_on:

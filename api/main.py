@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import choose, costs, library, products, queue
+from api import about, choose, costs, library, products, queue
 from api.costs import meter
 from api.db import session
 from api.drive_write import SCOPES, DriveWriteError, encrypt, exchange_code
@@ -287,8 +287,9 @@ def get_settings_(db: Db) -> dict:
 
 
 class SettingsUpdate(BaseModel):
-    # pattern_repeat_in and ceiling_ft become editable when renders and preparation read them (Phase 3-4)
     auto_prepare: bool | None = None
+    # the repeat a new pattern starts with, and what a pattern without one uses (the same range as a product's)
+    pattern_repeat_in: float | None = Field(None, ge=2, le=200)
 
 
 @router.put("/settings")
@@ -321,6 +322,12 @@ def choose_(body: Choose, db: Db) -> dict:
         raise HTTPException(422, str(e)) from e
     except AIError as e:
         raise HTTPException(502, f"the vision model failed: {e}") from e
+
+
+@router.get("/about")
+def about_() -> dict:
+    """How the app is set up, for Settings: the live version, AI models, disk space, slot plan and export sizes."""
+    return about.about()
 
 
 @router.get("/library/gaps")

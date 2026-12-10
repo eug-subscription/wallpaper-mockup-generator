@@ -16,7 +16,6 @@ DECISIONS = ("pending", "approved", "rejected")
 # Defaults seeded by the first migration (HANDOVER §4.4); changed later on the settings page.
 DEFAULT_SETTINGS: dict[str, Any] = {
     "pattern_repeat_in": 28.0,
-    "ceiling_ft": 8.0,
     # prepare new Drive files on each sync; off until the whole library is prepared (owner, 8 Dec 2026)
     "auto_prepare": False,
 }

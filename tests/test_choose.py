@@ -212,6 +212,22 @@ def test_library_gaps():
     ]
 
 
+def test_gap_rows_count_the_products_short_per_need():
+    counts = {"rooms": 6, "wide": 1, "detail": 1, "person": 0, "pet": 1, "candid": 2, "kids": 0}
+    recent = [
+        [{"slot": 2, "empty": False}, {"slot": 5, "empty": False}, {"slot": 9, "empty": True}],
+        [{"slot": 1, "empty": False}, {"slot": 2, "empty": False}],
+        [],
+    ]
+    rows = {r["need"]: r for r in api_choose.gap_rows(counts, recent)}
+    assert list(rows) == ["rooms", "wide", "detail", "person", "pet", "candid", "themed", "kids"]
+    assert rows["rooms"] == {"need": "rooms", "slots": [], "have": 6, "needs": 10, "products_short": 1}
+    assert rows["wide"] == {"need": "wide", "slots": [1, 2], "have": 1, "needs": 2, "products_short": 2}
+    assert (rows["person"]["slots"], rows["person"]["products_short"]) == ([5], 1)
+    assert rows["themed"] == {"need": "themed", "slots": [8, 9, 10], "have": None, "needs": None, "products_short": 1}
+    assert rows["kids"]["products_short"] is None
+
+
 def test_kie_ask_is_text_only_and_cached(tmp_path):
     seen = []
 
@@ -286,6 +302,9 @@ def test_api_choose_from_the_designs_folder(client, env, monkeypatch):  # noqa: 
     gaps = client.get("/library/gaps").json()
     assert gaps["For murals"]["counts"]["rooms"] == 2
     assert gaps["For patterns"]["not_described"] == 1
+    murals = gaps["For murals"]
+    assert (murals["to_review"], murals["not_prepared"], murals["products"]) == (2, 0, 0)  # unapproved + fix
+    assert murals["rows"][0] == {"need": "rooms", "slots": [], "have": 2, "needs": 10, "products_short": 0}
 
     assert client.post("/choose", json={"kind": "mural", "image": b64(1600)}).status_code == 422
     assert client.post("/choose", json={"kind": "mural", "image": "not base64!"}).status_code == 422

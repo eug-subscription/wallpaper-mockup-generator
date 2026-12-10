@@ -749,7 +749,9 @@ def product_view(db: Session, product_id: int) -> dict:
         "repeat_in": p.repeat_in,
         "design": p.design_json,
         "design_size": [p.design_w, p.design_h],
-        "resolution": resolution(p.kind, p.design_w, p.design_h, p.repeat_in or DEFAULT_SETTINGS["pattern_repeat_in"]),
+        "resolution": resolution(
+            p.kind, p.design_w, p.design_h, p.repeat_in or float(setting(db, "pattern_repeat_in"))
+        ),
         "gaps": p.gaps_json,
         "renders": [render_view(db, p, r, renders, lead) for r in renders],
     }
