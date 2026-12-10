@@ -118,6 +118,7 @@ export type RenderView = {
   enlarged: number | null; // how far the exports stretch the design, when enough to look soft
   alternatives: SwapChoice[];
   exports: Record<string, { name: string; width: number; height: number; bytes: number; drive_file_id: string | null }>;
+  saved: boolean; // in Drive: it can't change any more
 };
 
 export type ProductDetail = ProductSummary & {

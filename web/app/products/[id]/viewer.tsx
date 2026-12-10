@@ -16,14 +16,15 @@ import {
   Xmark,
 } from "@gravity-ui/icons";
 import { Segment } from "@heroui-pro/react";
-import { Button, Chip, Kbd, Modal, Popover, Separator, Spinner, Tooltip } from "@heroui/react";
+import { Button, Kbd, Modal, Popover, Separator, Spinner, Tooltip } from "@heroui/react";
 import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { DECISION_COLOR, QA_LABEL, roomLabel } from "@/lib/product-display";
+import { QA_LABEL, roomLabel } from "@/lib/product-display";
 import { previewUrl, type EtsyShape, type RenderView } from "@/lib/types";
 import { decide, moveCrop, requestFull, setEtsyShape, setRepeat, swap } from "../actions";
 import { frameAspect } from "./slot-media";
 import {
   BUSY,
+  DecisionChip,
   Hover,
   hole,
   inFrame,
@@ -102,7 +103,7 @@ function SlotView({
   r,
   index,
   count,
-  editable,
+  editable: productEditable,
   waitingFull,
   frame,
   onFrame,
@@ -144,6 +145,7 @@ function SlotView({
 
   const busy = BUSY.has(r.status);
   const shown = r.status === "done" || r.status === "qa_failed";
+  const editable = productEditable && !r.saved; // an image in Drive can't change
   const canEdit = editable && shown;
   const room = r.mockup_id ? `${roomLabel(r.room_type)} #${r.mockup_id}${r.crop ? " · close-up" : ""}` : "No room";
 
@@ -272,11 +274,7 @@ function SlotView({
               {r.slot} · {r.label}
             </h2>
             <SlotChips r={r} />
-            {!editable && r.decision !== "pending" && (
-              <Chip size="sm" variant="soft" color={DECISION_COLOR[r.decision]}>
-                {r.decision === "approved" ? "Approved" : "Rejected"}
-              </Chip>
-            )}
+            {!editable && r.decision !== "pending" && <DecisionChip r={r} />}
           </div>
           <div className="flex items-center gap-1 text-sm">
             {room}

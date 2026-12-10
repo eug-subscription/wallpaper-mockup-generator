@@ -66,7 +66,8 @@ MURAL_CLOSE_UP_PPI = 26
 # in room shots and up to 2.5× in close-ups, so the mark lands on a few mural close-ups and the odd room shot.
 SOFT_ENLARGEMENT = 1.5
 SWAP_CHOICES = 5
-EDITABLE = ("rendering", "review")  # a product's slots can change only before Save
+# A product's slots can change in review and after Save, all but the images in Drive (owner, 10 Dec 2026)
+EDITABLE = ("rendering", "review", "saved")
 BUSY = ("queued", "rendering")
 PREVIEW_NAME = re.compile(r"^\d+-v\d+(-full)?\.jpg$")
 DESIGN_PREVIEW = "preview.jpg"  # in designs/<id>/, beside the design as uploaded
@@ -389,8 +390,23 @@ def _render(db: Session, render_id: int) -> tuple[Render, Product]:
         raise LookupError("render not found")
     p = db.get(Product, r.product_id)
     if p.status not in EDITABLE:
-        raise ProductError("this product can't be changed now" if p.status != "saved" else "this product is saved")
+        raise ProductError("this product can't be changed now")
     return r, p
+
+
+def in_drive(r: Render) -> bool:
+    """Uploaded to Drive (either file): the image is fixed from then on, as the app never changes anything there."""
+    return any(e.get("drive_file_id") for e in (r.exports_json or {}).values())
+
+
+def drive_name(r: Render) -> str:
+    """The file name an image has in Drive (the same in Etsy/ and Shopify/)."""
+    return next(e["name"] for e in r.exports_json.values() if e.get("drive_file_id"))
+
+
+def _unsaved(r: Render) -> None:
+    if in_drive(r):
+        raise ProductError("this image is saved to Drive, so it can't change")
 
 
 def renders_of(db: Session, product_id: int) -> list[Render]:
@@ -398,8 +414,12 @@ def renders_of(db: Session, product_id: int) -> list[Render]:
 
 
 def lead_id(renders: list[Render]) -> int | None:
-    """The listing's first photo: the first slot with a room that isn't rejected. Its Etsy shape is always 4:3."""
-    return next((r.id for r in renders if r.mockup_id and r.status != "empty" and r.decision != "rejected"), None)
+    """The listing's first photo: the first slot with a room that isn't rejected, or once Save has put it in Drive,
+    the image saved as 01. Its Etsy shape is always 4:3."""
+    saved = next((r.id for r in renders if in_drive(r) and drive_name(r).startswith("01-")), None)
+    return saved or next(
+        (r.id for r in renders if r.mockup_id and r.status != "empty" and r.decision != "rejected"), None
+    )
 
 
 def crops_of(r: Render, lead: bool) -> tuple[str | None, dict]:
@@ -430,6 +450,7 @@ def decide(db: Session, render_id: int, decision: str, user: str) -> None:
     if decision not in ("approved", "rejected", "pending"):
         raise ProductError("the decision is approved, rejected or pending")
     r, _ = _render(db, render_id)
+    _unsaved(r)
     if decision == "approved" and r.status != "done":
         raise ProductError("only a finished render that passed QA can be approved")
     r.decision = decision
@@ -484,6 +505,7 @@ def swap_choices(db: Session, renders: list[Render], r: Render) -> list[dict]:
 
 def swap(db: Session, render_id: int, mockup_id: int, user: str) -> tuple[int, int]:
     r, _ = _render(db, render_id)
+    _unsaved(r)
     if mockup_id not in [c["mockup_id"] for c in swap_choices(db, renders_of(db, r.product_id), r)]:
         raise ProductError("that room isn't one of this slot's choices")
     m = db.get(Mockup, mockup_id)
@@ -500,6 +522,7 @@ def swap(db: Session, render_id: int, mockup_id: int, user: str) -> tuple[int, i
 def adjust(db: Session, render_id: int, body: dict, user: str) -> tuple[int, int] | None:
     """Move the mural, set the pattern's repeat, the Etsy shape or a crop. Returns the re-render to queue, if any."""
     r, p = _render(db, render_id)
+    _unsaved(r)
     if r.status in BUSY or r.status == "empty":
         raise ProductError("wait until this slot has rendered")
     if "offset" in body:
@@ -602,6 +625,13 @@ def enlargement(p: Product, r: Render, shape: str | None, crops: dict) -> float 
 
 def render_view(db: Session, p: Product, r: Render, renders: list[Render], lead: int | None) -> dict:
     shape, crops = crops_of(r, r.id == lead)
+    saved = in_drive(r)
+    if saved:  # as exported: those files are in Drive
+        ex = r.exports_json
+        crops = {k: ex[k]["box"] if k in ex else crops[k] for k in crops}
+        if "etsy" in ex:
+            size = (ex["etsy"]["width"], ex["etsy"]["height"])
+            shape = next(k for k, v in ETSY_SHAPES.items() if (v.width, v.height) == size)
     params = r.params_json
     shown = r.status in ("done", "qa_failed")
     stretch = enlargement(p, r, shape, crops) if shown else None
@@ -633,8 +663,9 @@ def render_view(db: Session, p: Product, r: Render, renders: list[Render], lead:
         "lead": r.id == lead,
         "crops": crops,
         "enlarged": round(stretch, 1) if stretch and stretch > SOFT_ENLARGEMENT else None,
-        "alternatives": swap_choices(db, renders, r) if shown or r.status == "failed" else [],
+        "alternatives": swap_choices(db, renders, r) if (shown or r.status == "failed") and not saved else [],
         "exports": r.exports_json,
+        "saved": saved,
     }
 
 
@@ -680,13 +711,17 @@ def writer_for(conn: DriveConnection) -> DriveWriter:
 
 def start_save(db: Session, product_id: int, user: str) -> None:
     p = _product(db, product_id)
-    if p.status != "review":
-        raise ProductError("only a product in review can be saved" if p.status != "saved" else "already saved")
+    if p.status not in ("review", "saved"):
+        raise ProductError("only a product in review can be saved")
     renders = renders_of(db, product_id)
     if any(r.status in BUSY for r in renders):
         raise ProductError("wait until every slot has rendered")
-    if not any(r.decision == "approved" for r in renders):
-        raise ProductError("approve at least one image first")
+    if not any(r.decision == "approved" and not in_drive(r) for r in renders):
+        raise ProductError("approve another image first" if any(map(in_drive, renders)) else "approve an image first")
+    # the first photo is 01 in Drive, always 4:3, so the first Save needs it (rejecting it makes the next one first)
+    lead = next((r for r in renders if r.id == lead_id(renders)), None)
+    if lead and not in_drive(lead) and lead.decision != "approved":
+        raise ProductError(f"approve the first photo (slot {lead.slot}) or reject it first")
     conn = drive_connection(db)
     if conn is None or not conn.output_folder_id:
         raise ProductError("connect Drive and pick the output folder in Settings first")
@@ -708,9 +743,10 @@ def export_image(
 
 
 def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveConnection], DriveWriter]) -> str:
-    """The worker's Save job: export each approved render (Etsy in its shape, Shopify square), numbered in listing
-    order, then upload to `<output folder>/<SKU – name>/{Etsy,Shopify}/`. Every file is new; a retry after a failure
-    skips what's already uploaded. The product goes back to review with the error if anything fails."""
+    """The worker's Save job: export each approved render not yet in Drive (Etsy in its shape, Shopify square),
+    numbered in listing order after the files already there, then upload to `<output folder>/<SKU – name>/{Etsy,
+    Shopify}/`. Every file is new (nothing in Drive is renamed or replaced); a retry after a failure skips what's
+    already uploaded. The product goes back to review with the error if anything fails."""
     with session() as db:
         p = _product(db, product_id)
         if p.status != "saving":
@@ -722,10 +758,17 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
         conn = drive_connection(db)
         kind, folder_base, output = p.kind, f"{p.sku}{FOLDER_DASH}{p.name}", conn.output_folder_id
         writer = writer_for(conn)
+        n = max((int(drive_name(r).split("-", 1)[0]) for r in renders if in_drive(r)), default=0)
         work = []
-        for n, r in enumerate(approved, 1):
+        for r in approved:
+            if all(r.exports_json.get(k, {}).get("drive_file_id") for k in ("etsy", "shopify")):
+                continue  # saved before
+            if in_drive(r):
+                name = drive_name(r)  # one file uploaded before a failure: the other keeps its name
+            else:
+                n += 1
+                name = export_name(n, r.room_type, r.need, r.crop)
             shape, crops = crops_of(r, r.id == lead)
-            name = export_name(n, r.room_type, r.need, r.crop)
             work.append((r.id, r.version, r.mockup_id, dict(r.params_json), name, shape, crops))
     out = export_dir(data_dir, product_id)
     try:
@@ -735,6 +778,8 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
             for platform, spec in (("etsy", ETSY_SHAPES[shape]), ("shopify", SHOPIFY)):
                 with session() as db:
                     done = db.get(Render, rid).exports_json.get(platform, {})
+                if done.get("drive_file_id"):
+                    continue  # in Drive already: never exported again
                 if done.get("name") == name and done.get("version") == version and done.get("box") == crops[platform]:
                     continue
                 if plate is None:

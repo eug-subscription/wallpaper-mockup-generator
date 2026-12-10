@@ -6,7 +6,7 @@ import { Segment } from "@heroui-pro/react";
 import { Button, Chip, Kbd, Label, Modal, NumberField, Popover, Tooltip } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { type ComponentProps, type ReactNode, useState, useSyncExternalStore, useTransition } from "react";
-import { roomLabel } from "@/lib/product-display";
+import { DECISION_COLOR, roomLabel } from "@/lib/product-display";
 import { previewUrl, type ActionResult, type Box, type RenderView } from "@/lib/types";
 import { inCm } from "@/lib/units";
 import { moveMural, setRepeat, swap } from "../actions";
@@ -112,6 +112,23 @@ export function SlotChips({ r, chipClass }: { r: RenderView; chipClass?: string 
         </Hover>
       )}
     </>
+  );
+}
+
+// A slot's decision where it can't change: "Saved" for an image in Drive (its file on hover), else Approved or Rejected.
+export function DecisionChip({ r }: { r: RenderView }) {
+  if (r.saved)
+    return (
+      <Hover label="Saved" tip={`In Drive as ${(r.exports.etsy ?? r.exports.shopify)?.name}. A saved image can't change.`}>
+        <Chip size="sm" variant="soft" color="success">
+          Saved
+        </Chip>
+      </Hover>
+    );
+  return (
+    <Chip size="sm" variant="soft" color={DECISION_COLOR[r.decision]}>
+      {r.decision === "approved" ? "Approved" : "Rejected"}
+    </Chip>
   );
 }
 

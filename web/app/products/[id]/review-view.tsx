@@ -13,13 +13,13 @@ import { ActionBar, Loader, TextShimmer } from "@heroui-pro/react";
 import { Alert, Breadcrumbs, Button, Card, Chip, Modal, Separator, Skeleton, Tooltip } from "@heroui/react";
 import { useEffect, useRef, useState } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
-import { DECISION_COLOR, PRODUCT_COLOR, PRODUCT_LABEL, QA_LABEL, RENDER_LABEL, roomLabel } from "@/lib/product-display";
+import { PRODUCT_COLOR, PRODUCT_LABEL, QA_LABEL, RENDER_LABEL, roomLabel } from "@/lib/product-display";
 import { previewUrl, type DriveStatus, type ProductDetail, type RenderView } from "@/lib/types";
 import { inCm } from "@/lib/units";
 import { approveAll, decide, requestFull, saveToDrive } from "../actions";
 import { RenameDialog } from "./rename-dialog";
 import { SlotMedia } from "./slot-media";
-import { BUSY, Hover, SlotChips, Tool, ToolDialog, type ToolName, useAction } from "./slot-tools";
+import { BUSY, DecisionChip, Hover, SlotChips, Tool, ToolDialog, type ToolName, useAction } from "./slot-tools";
 import { type Frame, Viewer } from "./viewer";
 
 const SLOTS = 10;
@@ -34,21 +34,29 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   const busy = p.renders.some((r) => BUSY.has(r.status));
   const waiting = waitingFull.some((id) => !p.renders.find((r) => r.id === id)?.full);
   const live = ["selecting", "rendering", "saving"].includes(p.status) || busy || waiting;
-  const editable = p.status === "rendering" || p.status === "review";
+  // after Save too: the images not yet in Drive can still change, and be saved into the same folder
+  const editable = p.status === "rendering" || p.status === "review" || p.status === "saved";
   // the SKU and name make the Drive folder's name, so they're fixed once Save has made it
   const renamable = (p.status === "selecting" || editable) && !p.drive_folder;
   const rooms = p.renders.filter((r) => r.status !== "empty").length;
   const rendered = p.renders.filter((r) => r.status === "done" || r.status === "qa_failed").length;
   const approved = p.renders.filter((r) => r.decision === "approved").length;
   const toApprove = p.renders.filter((r) => r.status === "done" && r.decision === "pending").length;
+  const saved = p.renders.filter((r) => r.saved).length;
+  const toSave = p.renders.filter((r) => r.decision === "approved" && !r.saved).length;
+  const lead = p.renders.find((r) => r.lead);
   const driveReady = drive.connected && !!drive.folder_id;
   const saveBlocker = !driveReady
     ? "Set up Drive in Settings first"
     : busy
       ? "Wait until every slot has rendered"
-      : approved === 0
-        ? "Approve at least one image first"
-        : null;
+      : toSave === 0
+        ? saved
+          ? "Approve another image to save it"
+          : "Approve at least one image first"
+        : lead && !lead.saved && lead.decision !== "approved"
+          ? `Approve or reject the first photo (slot ${lead.slot}) first`
+          : null;
   const subject = [p.design.subject, ...(p.design.style ?? [])].filter(Boolean).join(", ");
   const meta = [
     p.kind === "pattern" ? `Pattern, ${inCm(p.repeat_in ?? 28)} repeat` : "Mural",
@@ -174,13 +182,13 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
 
       <ActionBar
         aria-label="Save"
-        isOpen={viewing === null && (editable || p.status === "saving" || (p.status === "saved" && !!p.drive_url))}
+        isOpen={viewing === null && (editable || p.status === "saving")}
       >
         {p.status === "saving" ? (
           <ActionBar.Prefix>
-            <Working text={`Saving ${approved} to “${drive.folder_name ?? "Drive"}”`} />
+            <Working text={`Saving ${toSave} to “${drive.folder_name ?? "Drive"}”`} />
           </ActionBar.Prefix>
-        ) : p.status === "saved" ? (
+        ) : p.status === "saved" && toApprove === 0 && toSave === 0 ? (
           <>
             <ActionBar.Prefix>
               <span className="px-2 text-sm">Saved to “{p.drive_folder}”</span>
@@ -195,11 +203,23 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
           <>
             <ActionBar.Prefix>
               <span className="px-2 text-sm text-muted tabular-nums">
-                {saveBlocker ?? `${approved} of ${rooms} approved`}
+                {saveBlocker ?? (saved ? `${saved} saved, ${toSave} to save` : `${approved} of ${rooms} approved`)}
               </span>
             </ActionBar.Prefix>
             <Separator />
             <ActionBar.Content>
+              {p.drive_url && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Open in Drive"
+                  onPress={() => p.drive_url && window.open(p.drive_url, "_blank", "noopener")}
+                >
+                  {/* an icon on phones, where the bar is full */}
+                  <ArrowUpRightFromSquare className="sm:hidden" />
+                  <span className="hidden sm:inline">Open in Drive</span>
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="secondary"
@@ -211,12 +231,12 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
               </Button>
               <Button
                 size="sm"
-                isDisabled={p.status !== "review" || saveBlocker !== null}
+                isDisabled={(p.status !== "review" && p.status !== "saved") || saveBlocker !== null}
                 isPending={pending}
                 onPress={() => run(() => saveToDrive(p.id))}
               >
                 {/* on phones the counts give way, so the note beside them stays readable */}
-                Save<span className="hidden sm:inline">&nbsp;{approved} to Drive</span>
+                Save<span className="hidden sm:inline">&nbsp;{toSave} {saved ? "more" : "to Drive"}</span>
               </Button>
             </ActionBar.Content>
           </>
@@ -390,11 +410,7 @@ function SlotCard({
             <span className="truncate text-sm font-medium">
               {r.slot} · {r.label}
             </span>
-            {!editable && r.decision !== "pending" && (
-              <Chip size="sm" variant="soft" color={DECISION_COLOR[r.decision]}>
-                {r.decision === "approved" ? "Approved" : "Rejected"}
-              </Chip>
-            )}
+            {(r.saved || !editable) && r.decision !== "pending" && <DecisionChip r={r} />}
           </div>
           <div className="flex min-w-0 items-center gap-1 text-xs text-muted">
             <span className="truncate">{room}</span>
@@ -411,7 +427,7 @@ function SlotCard({
           </p>
         )}
         {error && <p className="text-xs text-danger">{error}</p>}
-        {editable && r.status !== "empty" && (
+        {editable && !r.saved && r.status !== "empty" && (
           <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex gap-2">
               <Button
@@ -468,7 +484,7 @@ function SlotCard({
             </div>
           </div>
         )}
-        {!editable && r.exports.etsy && (
+        {r.saved && r.exports.etsy && (
           <p className="text-xs text-muted tabular-nums">
             {r.exports.etsy.name} · Etsy {r.exports.etsy.width} × {r.exports.etsy.height},{" "}
             {(r.exports.etsy.bytes / 2 ** 20).toFixed(1)} MB · Shopify 2048 × 2048

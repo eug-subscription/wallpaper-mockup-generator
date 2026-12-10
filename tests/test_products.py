@@ -334,10 +334,18 @@ def test_save_to_drive(app_env, monkeypatch):
     pid = p["id"]
     assert client.post(f"/products/{pid}/save").status_code == 409  # nothing approved
     client.post(f"/products/{pid}/approve-all")
+    shown = [r for r in p["renders"] if r["status"] != "empty"]
+    lead, late = shown[0], shown[-1]
+    client.post(f"/renders/{late['id']}/decision", json={"decision": "pending"})  # left for a later Save
     assert client.post(f"/products/{pid}/save").status_code == 409  # Drive not connected
     connect_drive(key)
     drive = FakeDrive(fail_upload_at=3)
     monkeypatch.setattr(products, "writer_for", lambda conn: drive)
+    # the first photo is 01 in Drive, so the first Save needs it approved (or rejected)
+    client.post(f"/renders/{lead['id']}/decision", json={"decision": "pending"})
+    r = client.post(f"/products/{pid}/save")
+    assert r.status_code == 409 and "first photo (slot 1)" in r.json()["detail"]
+    client.post(f"/renders/{lead['id']}/decision", json={"decision": "approved"})
 
     assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
     assert client.post(f"/renders/{p['renders'][0]['id']}/decision", json={"decision": "rejected"}).status_code == 409
@@ -358,12 +366,33 @@ def test_save_to_drive(app_env, monkeypatch):
     assert first.size == (3000, 2250) and first.info.get("icc_profile")
     shop = Image.open(data_dir / "exports" / str(pid) / "Shopify" / etsy[0])
     assert shop.size == (2048, 2048)
-    assert client.post(f"/products/{pid}/save").status_code == 409  # saved once; never overwritten
     history = client.get("/products").json()["products"]
     assert history[0]["id"] == pid and history[0]["drive_url"].endswith("folder-1")
     with dbmod.session() as s:
         assert s.get(Product, pid).saved_by == "owner@example.com"
         assert all(r.exports_json["etsy"]["drive_file_id"] for r in s.query(Render) if r.decision == "approved")
+
+    # what's in Drive is fixed; the rest can still change and be saved into the same folder (owner, 10 Dec 2026)
+    views = {r["id"]: r for r in saved["renders"]}
+    assert views[lead["id"]]["saved"] and not views[late["id"]]["saved"] and views[lead["id"]]["lead"]
+    assert client.post(f"/products/{pid}/save").status_code == 409  # nothing new approved
+    for path, body in (
+        ("decision", {"decision": "rejected"}),
+        ("swap", {"mockup_id": lead["alternatives"][0]["mockup_id"]}),
+        ("adjust", {"crop": {"platform": "shopify", "x": 0.1, "y": 0}}),
+    ):
+        r = client.post(f"/renders/{lead['id']}/{path}", json=body)
+        assert r.status_code == 409 and "saved to Drive" in r.json()["detail"]
+    assert client.post(f"/renders/{lead['id']}/full").status_code == 200  # looking at it is fine
+    assert client.post(f"/renders/{late['id']}/decision", json={"decision": "approved"}).status_code == 200
+    assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
+    run()
+    again = client.get(f"/products/{pid}").json()
+    assert again["status"] == "saved" and again["drive_folder"] == "EM1 – Waves (2)"
+    assert len(drive.folders) == 3 and len(drive.uploads) == 2 * (n + 1)  # the same folders; two new files
+    added = drive.uploads[-2:]
+    assert {u[1] for u in added} == {"folder-2", "folder-3"} and {u[0][:3] for u in added} == {f"{n + 1:02d}-"}
+    assert client.post(f"/products/{pid}/save").status_code == 409
 
 
 class FakeSam:
