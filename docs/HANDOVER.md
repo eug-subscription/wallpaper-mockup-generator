@@ -20,6 +20,7 @@ This file is the single source of truth: context, decisions, architecture, phase
 | `CLAUDE.md` | Working rules for the coding agent | repo root |
 | `docs/RENDER_ENGINE.md` | Technical spec for mockup preparation and rendering, with lessons from the demo | `docs/` |
 | `docs/MANUAL_PROCESS.md` | Today's ChatGPT process and prompt, mapped rule by rule to app requirements | `docs/` |
+| `docs/NANO_BANANA_3_TEST.md` | Plan to test Nano Banana 3 against 2.1 before Phase 5 (10 Dec 2026; not run yet) | `docs/` |
 | `reference/wall_mockup_demo.py` | Working demo from Nov 2026 (one frontal wall, classical computer vision) | `reference/` |
 | `reference/demo_mockup.png`, `demo_design.jpg`, `demo_result.jpg` | Demo inputs and output; the first golden test case | `reference/` |
 
@@ -669,7 +670,7 @@ What the app actually spends on kie.ai and fal.ai is on the Costs page (§7.2 sc
 2. ~~fal.ai SAM 3 details~~ **Verified in Phase 1 (7 Dec 2026):** `fal-ai/sam-3/image`, one text `prompt` per request; the photo as a JPEG data URI; with `sync_mode` the masks come back inline as black-and-white PNGs at the input size, best first with scores; an absent object returns no masks; `X-Fal-Store-IO: 0` accepted; about 2 s per call, $0.005 each. Masks are good: SAM separates a moulded panel from the wall around it, a mirror's reflection from the wall, and leaves out furniture, plants and people in front.
 3. ~~Elestio pipeline type for a multi-service repo (Phase 2).~~ Decided 8 Dec 2026: Docker Compose (§4.2).
 4. `drive.file` + Picker: creating files inside the picked existing folder (Phase 4). Built: the API checks `canAddChildren` on the picked folder; to confirm with the owner's real connection.
-5. Upscaler choice: **Phase 1 uses Nano Banana 2.1 at 4K** ($0.045). It kept rooms aligned to under 1 px but shifts colours slightly and invents fine texture, so the original's colours are restored afterwards (RENDER_ENGINE §3.2). A dedicated upscaler wasn't compared; revisit only if the owner sees texture artefacts.
+5. Upscaler choice: **Phase 1 uses Nano Banana 2.1 at 4K** ($0.045). It kept rooms aligned to under 1 px but shifts colours slightly and invents fine texture, so the original's colours are restored afterwards (RENDER_ENGINE §3.2). A dedicated upscaler wasn't compared; revisit only if the owner sees texture artefacts. **Nano Banana 3** (released 8 Dec 2026, the same price at 4K on kie.ai) is to be tested against 2.1 before Phase 5 prepares the rest of the library: [NANO_BANANA_3_TEST.md](NANO_BANANA_3_TEST.md) (owner, 10 Dec 2026: later).
 6. ~~Export JPG quality versus file size (Phase 4).~~ Measured 9 Dec 2026: Etsy files step down from 88 to at most 80 to fit 1 MB (§2.2).
 7. ~~Mural default size when the user gives none~~ **Confirmed by the owner, 8 Dec 2026:** wall height × the artwork's aspect, or wall width when that's too narrow to cover the wall, cropped top or bottom; never stretched (§2.2).
 8. ~~**Etsy shape versus portrait mockups** (§8).~~ Decided 7 Dec 2026: mixed 4:3, 3:4 and square, first photo 4:3; room photos upscaled to 4K.
