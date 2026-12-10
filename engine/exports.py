@@ -154,7 +154,8 @@ SLOT_WORDS = {"wide": "wide", "wide_other": "wide", "detail": "detail", "person"
 
 
 def export_name(n: int, room_type: str | None, need: str, crop: str | None = None) -> str:
-    """The file name in listing order (decision 2): 01-living-room-wide.jpg, 03-bedroom-detail.jpg, …"""
+    """The file name, numbered by slot (decision 2; owner, 10 Dec 2026): 01-living-room-wide.jpg, 03-bedroom-detail.jpg,
+    …; `n` is the slot, so a slot's file keeps its number whichever slots are saved, and when."""
     kind = "detail" if crop else SLOT_WORDS.get(need, need)
     return f"{n:02d}-{ROOM_WORDS.get(room_type, room_type)}-{kind}.jpg"
 

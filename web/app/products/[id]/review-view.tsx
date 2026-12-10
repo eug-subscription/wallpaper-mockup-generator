@@ -44,7 +44,6 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   const toApprove = p.renders.filter((r) => r.status === "done" && r.decision === "pending").length;
   const saved = p.renders.filter((r) => r.saved).length;
   const toSave = p.renders.filter((r) => r.decision === "approved" && !r.saved).length;
-  const lead = p.renders.find((r) => r.lead);
   const driveReady = drive.connected && !!drive.folder_id;
   const saveBlocker = !driveReady
     ? "Set up Drive in Settings first"
@@ -54,9 +53,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
         ? saved
           ? "Approve another image to save it"
           : "Approve at least one image first"
-        : lead && !lead.saved && lead.decision !== "approved"
-          ? `Approve or reject the first photo (slot ${lead.slot}) first`
-          : null;
+        : null;
   const subject = [p.design.subject, ...(p.design.style ?? [])].filter(Boolean).join(", ");
   const meta = [
     p.kind === "pattern" ? `Pattern, ${inCm(p.repeat_in ?? 28)} repeat` : "Mural",

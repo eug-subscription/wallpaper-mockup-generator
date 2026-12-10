@@ -399,11 +399,6 @@ def in_drive(r: Render) -> bool:
     return any(e.get("drive_file_id") for e in (r.exports_json or {}).values())
 
 
-def drive_name(r: Render) -> str:
-    """The file name an image has in Drive (the same in Etsy/ and Shopify/)."""
-    return next(e["name"] for e in r.exports_json.values() if e.get("drive_file_id"))
-
-
 def _unsaved(r: Render) -> None:
     if in_drive(r):
         raise ProductError("this image is saved to Drive, so it can't change")
@@ -414,12 +409,8 @@ def renders_of(db: Session, product_id: int) -> list[Render]:
 
 
 def lead_id(renders: list[Render]) -> int | None:
-    """The listing's first photo: the first slot with a room that isn't rejected, or once Save has put it in Drive,
-    the image saved as 01. Its Etsy shape is always 4:3."""
-    saved = next((r.id for r in renders if in_drive(r) and drive_name(r).startswith("01-")), None)
-    return saved or next(
-        (r.id for r in renders if r.mockup_id and r.status != "empty" and r.decision != "rejected"), None
-    )
+    """The listing's first photo: the first slot with a room that isn't rejected. Its Etsy shape is always 4:3."""
+    return next((r.id for r in renders if r.mockup_id and r.status != "empty" and r.decision != "rejected"), None)
 
 
 def crops_of(r: Render, lead: bool) -> tuple[str | None, dict]:
@@ -718,10 +709,6 @@ def start_save(db: Session, product_id: int, user: str) -> None:
         raise ProductError("wait until every slot has rendered")
     if not any(r.decision == "approved" and not in_drive(r) for r in renders):
         raise ProductError("approve another image first" if any(map(in_drive, renders)) else "approve an image first")
-    # the first photo is 01 in Drive, always 4:3, so the first Save needs it (rejecting it makes the next one first)
-    lead = next((r for r in renders if r.id == lead_id(renders)), None)
-    if lead and not in_drive(lead) and lead.decision != "approved":
-        raise ProductError(f"approve the first photo (slot {lead.slot}) or reject it first")
     conn = drive_connection(db)
     if conn is None or not conn.output_folder_id:
         raise ProductError("connect Drive and pick the output folder in Settings first")
@@ -744,9 +731,10 @@ def export_image(
 
 def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveConnection], DriveWriter]) -> str:
     """The worker's Save job: export each approved render not yet in Drive (Etsy in its shape, Shopify square),
-    numbered in listing order after the files already there, then upload to `<output folder>/<SKU – name>/{Etsy,
-    Shopify}/`. Every file is new (nothing in Drive is renamed or replaced); a retry after a failure skips what's
-    already uploaded. The product goes back to review with the error if anything fails."""
+    named by its slot number (slot 4: `04-…`, owner, 10 Dec 2026), then upload to `<output folder>/<SKU – name>/
+    {Etsy,Shopify}/`. A slot's number never changes, so a later Save adds files beside the earlier ones and nothing in
+    Drive is renamed or replaced; a retry after a failure skips what's already uploaded. The product goes back to
+    review with the error if anything fails."""
     with session() as db:
         p = _product(db, product_id)
         if p.status != "saving":
@@ -758,16 +746,11 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
         conn = drive_connection(db)
         kind, folder_base, output = p.kind, f"{p.sku}{FOLDER_DASH}{p.name}", conn.output_folder_id
         writer = writer_for(conn)
-        n = max((int(drive_name(r).split("-", 1)[0]) for r in renders if in_drive(r)), default=0)
         work = []
         for r in approved:
             if all(r.exports_json.get(k, {}).get("drive_file_id") for k in ("etsy", "shopify")):
                 continue  # saved before
-            if in_drive(r):
-                name = drive_name(r)  # one file uploaded before a failure: the other keeps its name
-            else:
-                n += 1
-                name = export_name(n, r.room_type, r.need, r.crop)
+            name = export_name(r.slot, r.room_type, r.need, r.crop)
             shape, crops = crops_of(r, r.id == lead)
             work.append((r.id, r.version, r.mockup_id, dict(r.params_json), name, shape, crops))
     out = export_dir(data_dir, product_id)

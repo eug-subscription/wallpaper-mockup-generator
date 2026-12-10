@@ -335,17 +335,12 @@ def test_save_to_drive(app_env, monkeypatch):
     assert client.post(f"/products/{pid}/save").status_code == 409  # nothing approved
     client.post(f"/products/{pid}/approve-all")
     shown = [r for r in p["renders"] if r["status"] != "empty"]
-    lead, late = shown[0], shown[-1]
-    client.post(f"/renders/{late['id']}/decision", json={"decision": "pending"})  # left for a later Save
+    lead, late = shown[0], shown[3]
+    client.post(f"/renders/{late['id']}/decision", json={"decision": "pending"})  # slot 4, left for a later Save
     assert client.post(f"/products/{pid}/save").status_code == 409  # Drive not connected
     connect_drive(key)
     drive = FakeDrive(fail_upload_at=3)
     monkeypatch.setattr(products, "writer_for", lambda conn: drive)
-    # the first photo is 01 in Drive, so the first Save needs it approved (or rejected)
-    client.post(f"/renders/{lead['id']}/decision", json={"decision": "pending"})
-    r = client.post(f"/products/{pid}/save")
-    assert r.status_code == 409 and "first photo (slot 1)" in r.json()["detail"]
-    client.post(f"/renders/{lead['id']}/decision", json={"decision": "approved"})
 
     assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
     assert client.post(f"/renders/{p['renders'][0]['id']}/decision", json={"decision": "rejected"}).status_code == 409
@@ -362,6 +357,9 @@ def test_save_to_drive(app_env, monkeypatch):
     assert [f[0] for f in drive.folders] == ["EM1 – Waves (2)", "Etsy", "Shopify"]
     etsy = sorted(u[0] for u in drive.uploads if u[1] == "folder-2")
     assert etsy[0] == "01-living-room-wide.jpg" and etsy[2].startswith("03-") and etsy[2].endswith("-detail.jpg")
+    # numbered by slot (owner, 10 Dec 2026): slot 4 isn't saved yet, so there's no 04
+    assert [e[:2] for e in etsy] == [f"{r['slot']:02d}" for r in saved["renders"] if r["decision"] == "approved"]
+    assert "04" not in [e[:2] for e in etsy]
     first = Image.open(io.BytesIO((data_dir / "exports" / str(pid) / "Etsy" / etsy[0]).read_bytes()))
     assert first.size == (3000, 2250) and first.info.get("icc_profile")
     shop = Image.open(data_dir / "exports" / str(pid) / "Shopify" / etsy[0])
@@ -391,7 +389,7 @@ def test_save_to_drive(app_env, monkeypatch):
     assert again["status"] == "saved" and again["drive_folder"] == "EM1 – Waves (2)"
     assert len(drive.folders) == 3 and len(drive.uploads) == 2 * (n + 1)  # the same folders; two new files
     added = drive.uploads[-2:]
-    assert {u[1] for u in added} == {"folder-2", "folder-3"} and {u[0][:3] for u in added} == {f"{n + 1:02d}-"}
+    assert {u[1] for u in added} == {"folder-2", "folder-3"} and {u[0][:3] for u in added} == {"04-"}
     assert client.post(f"/products/{pid}/save").status_code == 409
 
 
