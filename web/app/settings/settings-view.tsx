@@ -1,13 +1,13 @@
 "use client";
-// Settings (HANDOVER §7.2 screen 8): grouped rows, as in macOS settings (owner, 10 Dec 2026). Only the pattern repeat
-// can change here; the rest says how the app is set up.
+// Settings (HANDOVER §7.2 screen 8): grouped rows, as in macOS settings (owner, 10 Dec 2026). The pattern repeat and
+// the export format can change here; the rest says how the app is set up.
 import { NumberField, Separator } from "@heroui/react";
-import { ItemCard } from "@heroui-pro/react";
+import { ItemCard, Segment } from "@heroui-pro/react";
 import Link from "next/link";
 import { type ReactNode, useState, useTransition } from "react";
 import { when } from "@/lib/product-display";
-import type { About, AppSettings } from "@/lib/types";
-import { setPatternRepeat } from "./actions";
+import type { About, AppSettings, ExportFormat } from "@/lib/types";
+import { setExportFormat, setPatternRepeat } from "./actions";
 import { Section } from "./section";
 
 const cm = (inches: number) => `${Math.round(inches * 2.54)} cm`;
@@ -100,8 +100,9 @@ export function SettingsView({ settings, about }: { settings: AppSettings; about
         ])}
       </Section>
 
-      <Section title="Exports" description="Each approved image is saved to Drive twice, as an sRGB JPG for each shop.">
+      <Section title="Exports" description="Each approved image is saved to Drive twice, once for each shop, in sRGB.">
         {rows([
+          <FormatRow key="format" initial={settings.export_format} quality={ex.quality} />,
           <Row
             key="etsy"
             title="Etsy"
@@ -115,8 +116,9 @@ export function SettingsView({ settings, about }: { settings: AppSettings; about
         title="Choosing the 10"
         description={
           <>
-            Rooms come from the design’s own folder, in this order. A room takes a slot only when the AI rates it at
-            least {about.suits} for the design; otherwise the slot gets the next best room. No room twice, and at most{" "}
+            Rooms come from the design’s own Drive folder (“For murals” for a mural, “For patterns” for a pattern),
+            in this order. A room takes a slot only when the AI rates it at least {about.suits} for the design;
+            otherwise the slot gets the next best room. No room twice, and at most{" "}
             {about.max_per_room_type} of one room type. What the library is short of:{" "}
             <Link href="/library?tab=gaps" className="text-foreground underline underline-offset-2">
               Library › Gaps
@@ -214,6 +216,32 @@ function RepeatRow({ initial }: { initial: number }) {
           <NumberField.IncrementButton />
         </NumberField.Group>
       </NumberField>
+    </Row>
+  );
+}
+
+// WebP by default (owner, 10 Dec 2026: both shops take it); JPG to switch back. Applies to the next files saved.
+function FormatRow({ initial, quality }: { initial: ExportFormat; quality: Record<ExportFormat, number> }) {
+  const [format, setFormat] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [, start] = useTransition();
+  const choose = (f: ExportFormat) => {
+    setFormat(f);
+    start(async () => {
+      const r = await setExportFormat(f);
+      setError(r.ok ? null : r.error);
+    });
+  };
+  const note =
+    format === "webp"
+      ? `WebP at quality ${quality.webp}: about a third the size of a JPG. For the files saved from now on.`
+      : `JPG at quality ${quality.jpg}. For the files saved from now on.`;
+  return (
+    <Row title="Format" description={error ? <span className="text-danger">{error}</span> : note}>
+      <Segment aria-label="Format" selectedKey={format} onSelectionChange={(k) => choose(k as ExportFormat)}>
+        <Segment.Item id="webp">WebP</Segment.Item>
+        <Segment.Item id="jpg">JPG</Segment.Item>
+      </Segment>
     </Row>
   );
 }

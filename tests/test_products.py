@@ -90,7 +90,7 @@ class FakeDrive:
         if self.fail_at is not None and len(self.uploads) == self.fail_at:
             self.fail_at = None
             raise DriveWriteError("Drive answered 500")
-        self.uploads.append((name, parent, len(data)))
+        self.uploads.append((name, parent, len(data), mime))
         return f"file-{len(self.uploads)}"
 
 
@@ -400,12 +400,13 @@ def test_save_to_drive(app_env, monkeypatch):
     assert len(drive.uploads) == 2 * n  # the retry skipped the 3 files already uploaded
     assert [f[0] for f in drive.folders] == ["EM1 – Waves (2)", "Etsy", "Shopify"]
     etsy = sorted(u[0] for u in drive.uploads if u[1] == "folder-2")
-    assert etsy[0] == "01-living-room-wide.jpg" and etsy[2].startswith("03-") and etsy[2].endswith("-detail.jpg")
+    assert etsy[0] == "01-living-room-wide.webp" and etsy[2].startswith("03-") and etsy[2].endswith("-detail.webp")
+    assert {u[3] for u in drive.uploads} == {"image/webp"}  # WebP by default (owner, 10 Dec 2026)
     # numbered by slot (owner, 10 Dec 2026): slot 4 isn't saved yet, so there's no 04
     assert [e[:2] for e in etsy] == [f"{r['slot']:02d}" for r in saved["renders"] if r["decision"] == "approved"]
     assert "04" not in [e[:2] for e in etsy]
     first = Image.open(io.BytesIO((data_dir / "exports" / str(pid) / "Etsy" / etsy[0]).read_bytes()))
-    assert first.size == (3000, 2250) and first.info.get("icc_profile")
+    assert first.format == "WEBP" and first.size == (3000, 2250) and first.info.get("icc_profile")
     shop = Image.open(data_dir / "exports" / str(pid) / "Shopify" / etsy[0])
     assert shop.size == (2048, 2048)
     history = client.get("/products").json()["products"]
@@ -427,6 +428,7 @@ def test_save_to_drive(app_env, monkeypatch):
         assert r.status_code == 409 and "saved to Drive" in r.json()["detail"]
     assert client.post(f"/renders/{lead['id']}/full").status_code == 200  # looking at it is fine
     assert client.post(f"/renders/{late['id']}/decision", json={"decision": "approved"}).status_code == 200
+    client.put("/settings", json={"export_format": "jpg"})  # switched back to JPG: the next files are JPGs
     assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
     run()
     again = client.get(f"/products/{pid}").json()
@@ -434,6 +436,7 @@ def test_save_to_drive(app_env, monkeypatch):
     assert len(drive.folders) == 3 and len(drive.uploads) == 2 * (n + 1)  # the same folders; two new files
     added = drive.uploads[-2:]
     assert {u[1] for u in added} == {"folder-2", "folder-3"} and {u[0][:3] for u in added} == {"04-"}
+    assert all(u[0].endswith(".jpg") and u[3] == "image/jpeg" for u in added)
     assert client.post(f"/products/{pid}/save").status_code == 409
 
 

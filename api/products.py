@@ -32,6 +32,7 @@ from api.storage import PREVIEW_SIDE, design_dir, export_dir, mockup_dir, render
 from engine import qa
 from engine.exports import (
     ETSY_SHAPES,
+    FORMATS,
     SHOPIFY,
     ExportSpec,
     close_up_box,
@@ -828,12 +829,13 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
         design = load_design(data_dir, p)
         conn = drive_connection(db)
         kind, folder_base, output = p.kind, f"{p.sku}{FOLDER_DASH}{p.name}", conn.output_folder_id
+        fmt = setting(db, "export_format")  # webp or jpg (Settings › Exports)
         writer = writer_for(conn)
         work = []
         for r in approved:
             if all(r.exports_json.get(k, {}).get("drive_file_id") for k in ("etsy", "shopify")):
                 continue  # saved before
-            name = export_name(r.slot, r.room_type, r.need, r.crop)
+            name = export_name(r.slot, r.room_type, r.need, r.crop, fmt)
             shape, crops = crops_of(r, r.id == lead)
             work.append((r.id, r.version, r.mockup_id, dict(r.params_json), name, shape, crops))
     out = export_dir(data_dir, product_id)
@@ -850,7 +852,8 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
                     continue
                 if plate is None:
                     plate = cv2.imread(str(directory / "plate.png"), cv2.IMREAD_COLOR)
-                data = encode_for(spec, export_image(directory, plate, design, kind, params, spec, crops[platform]))
+                image = export_image(directory, plate, design, kind, params, spec, crops[platform])
+                data = encode_for(spec, image, fmt)
                 path = out / ("Etsy" if platform == "etsy" else "Shopify") / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
@@ -882,7 +885,8 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
                     continue
                 folder = "Etsy" if platform == "etsy" else "Shopify"
                 data = (out / folder / record["name"]).read_bytes()
-                record["drive_file_id"] = writer.upload(record["name"], drive[platform], data)
+                mime = FORMATS[Path(record["name"]).suffix[1:]]
+                record["drive_file_id"] = writer.upload(record["name"], drive[platform], data, mime)
                 with session() as db:
                     r = db.get(Render, rid)
                     r.exports_json = r.exports_json | {platform: record}

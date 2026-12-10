@@ -341,7 +341,9 @@ def test_api_settings(client):
     assert client.get("/settings").json()["pattern_repeat_in"] == 28
     assert client.put("/settings", json={"pattern_repeat_in": 27.5}).json()["pattern_repeat_in"] == 27.5
     assert client.put("/settings", json={"pattern_repeat_in": 1}).status_code == 422
-    assert client.get("/settings").json() == {"pattern_repeat_in": 27.5, "auto_prepare": True}
+    assert client.get("/settings").json() == {"pattern_repeat_in": 27.5, "auto_prepare": True, "export_format": "webp"}
+    assert client.put("/settings", json={"export_format": "jpg"}).json()["export_format"] == "jpg"
+    assert client.put("/settings", json={"export_format": "png"}).status_code == 422
 
 
 def test_api_about(client):

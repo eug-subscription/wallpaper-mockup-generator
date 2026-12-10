@@ -18,6 +18,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "pattern_repeat_in": 28.0,
     # prepare new Drive files on each sync; off until the whole library is prepared (owner, 8 Dec 2026)
     "auto_prepare": False,
+    # the Drive files' format: webp, or jpg to switch back (owner, 10 Dec 2026)
+    "export_format": "webp",
 }
 
 

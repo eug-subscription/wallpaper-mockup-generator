@@ -18,6 +18,7 @@ from engine.exports import (
     default_crop,
     encode_for,
     encode_jpeg,
+    encode_webp,
     export_name,
     fit_box,
 )
@@ -155,10 +156,10 @@ def test_fit_box_stays_inside_a_close_up():
 
 
 def test_export_names_follow_listing_order():
-    assert export_name(1, "living", "wide") == "01-living-room-wide.jpg"
-    assert export_name(3, "living", "detail", crop="detail") == "03-living-room-detail.jpg"
-    assert export_name(2, "bedroom", "wide_other") == "02-bedroom-wide.jpg"
-    assert export_name(10, "kids", "themed") == "10-kids-room-themed.jpg"
+    assert export_name(1, "living", "wide") == "01-living-room-wide.webp"
+    assert export_name(3, "living", "detail", crop="detail") == "03-living-room-detail.webp"
+    assert export_name(2, "bedroom", "wide_other", fmt="jpg") == "02-bedroom-wide.jpg"
+    assert export_name(10, "kids", "themed") == "10-kids-room-themed.webp"
 
 
 def test_jpeg_is_srgb_with_no_other_metadata():
@@ -173,7 +174,20 @@ def test_etsy_files_step_down_to_fit_1_mb():
     rng = np.random.default_rng(0)
     noisy = cv2.GaussianBlur((rng.random((2250, 3000, 3)) * 255).astype(np.uint8), (0, 0), 0.8)
     assert len(encode_jpeg(noisy, 88)) > 2**20  # too big at the default quality
-    etsy, shop = encode_for(ETSY_LANDSCAPE, noisy), encode_for(SHOPIFY, noisy[:2048, :2048])
+    etsy, shop = encode_for(ETSY_LANDSCAPE, noisy, "jpg"), encode_for(SHOPIFY, noisy[:2048, :2048], "jpg")
     assert len(etsy) < len(encode_jpeg(noisy, 88))  # stepped down (to 80 at most)
     assert len(etsy) >= len(encode_jpeg(noisy, 80)) - 16
     assert len(shop) == len(encode_jpeg(noisy[:2048, :2048], 88))  # Shopify keeps 88
+
+
+def test_webp_is_srgb_smaller_and_steps_down_for_etsy_too():
+    data = encode_webp(np.full((20, 30, 3), 128, np.uint8))
+    img = Image.open(io.BytesIO(data))
+    assert img.format == "WEBP" and img.size == (30, 20) and img.info.get("icc_profile")
+    assert "exif" not in img.info
+    rng = np.random.default_rng(0)
+    noisy = cv2.GaussianBlur((rng.random((2250, 3000, 3)) * 255).astype(np.uint8), (0, 0), 0.8)
+    etsy = encode_for(ETSY_LANDSCAPE, noisy)  # webp by default
+    assert Image.open(io.BytesIO(etsy)).format == "WEBP"
+    assert len(etsy) <= max(2**20, len(encode_webp(noisy, 60)))  # fits 1 MB, or the lowest step
+    assert len(etsy) < len(encode_jpeg(noisy, 80))

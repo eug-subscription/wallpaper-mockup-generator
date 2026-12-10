@@ -10,7 +10,7 @@ from pathlib import Path
 from api.models import now
 from api.settings import get_settings
 from engine import choose as ch
-from engine.exports import ETSY_MAX_BYTES, ETSY_SHAPES, SHOPIFY
+from engine.exports import ETSY_MAX_BYTES, ETSY_SHAPES, JPEG_QUALITY, SHOPIFY, WEBP_QUALITY
 from engine.prep.geometry import CEILING_TOLERANCE, DEFAULT_CEILING_IN
 from engine.prep.segment import ENDPOINT as SAM_ENDPOINT
 
@@ -81,6 +81,7 @@ def about() -> dict:
             "etsy": {shape: [spec.width, spec.height] for shape, spec in ETSY_SHAPES.items()},
             "shopify": [SHOPIFY.width, SHOPIFY.height],
             "etsy_max_bytes": ETSY_MAX_BYTES,
+            "quality": {"webp": WEBP_QUALITY, "jpg": JPEG_QUALITY},
         },
         "ceiling_in": DEFAULT_CEILING_IN,
         "ceiling_tolerance": CEILING_TOLERANCE,

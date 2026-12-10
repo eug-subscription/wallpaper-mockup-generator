@@ -157,7 +157,8 @@ export type DriveStatus = {
   connected_at?: string | null;
 };
 
-export type AppSettings = { pattern_repeat_in: number; auto_prepare: boolean };
+export type ExportFormat = "webp" | "jpg";
+export type AppSettings = { pattern_repeat_in: number; auto_prepare: boolean; export_format: ExportFormat };
 
 // GET /about: how the app is set up, for Settings (api/about.py)
 export type About = {
@@ -167,7 +168,12 @@ export type About = {
   slots: { slot: number; need: string; label: string }[];
   suits: number;
   max_per_room_type: number;
-  exports: { etsy: Record<EtsyShape, [number, number]>; shopify: [number, number]; etsy_max_bytes: number };
+  exports: {
+    etsy: Record<EtsyShape, [number, number]>;
+    shopify: [number, number];
+    etsy_max_bytes: number;
+    quality: Record<ExportFormat, number>;
+  };
   ceiling_in: number;
   ceiling_tolerance: number;
 };

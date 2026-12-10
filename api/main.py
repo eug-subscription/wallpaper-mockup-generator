@@ -290,6 +290,7 @@ class SettingsUpdate(BaseModel):
     auto_prepare: bool | None = None
     # the repeat a new pattern starts with, and what a pattern without one uses (the same range as a product's)
     pattern_repeat_in: float | None = Field(None, ge=2, le=200)
+    export_format: Literal["webp", "jpg"] | None = None
 
 
 @router.put("/settings")

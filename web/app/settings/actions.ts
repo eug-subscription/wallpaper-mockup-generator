@@ -2,7 +2,7 @@
 // Settings actions: the Drive connection (HANDOVER §9) and the defaults, run on the server with the internal API token.
 import { refresh } from "next/cache";
 import { api, ApiError } from "@/lib/api";
-import type { ActionResult } from "@/lib/types";
+import type { ActionResult, ExportFormat } from "@/lib/types";
 
 function failed(e: unknown): { ok: false; error: string } {
   return { ok: false, error: e instanceof ApiError ? e.message : "The API isn't reachable." };
@@ -42,6 +42,16 @@ export async function disconnect(): Promise<ActionResult> {
 export async function setPatternRepeat(inches: number): Promise<ActionResult> {
   try {
     await api("/settings", { method: "PUT", body: JSON.stringify({ pattern_repeat_in: inches }) });
+  } catch (e) {
+    return failed(e);
+  }
+  return { ok: true };
+}
+
+// The format the next files are saved to Drive in.
+export async function setExportFormat(format: ExportFormat): Promise<ActionResult> {
+  try {
+    await api("/settings", { method: "PUT", body: JSON.stringify({ export_format: format }) });
   } catch (e) {
     return failed(e);
   }

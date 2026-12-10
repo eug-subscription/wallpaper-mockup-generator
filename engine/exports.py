@@ -1,4 +1,4 @@
-"""Export specs, crop maths, file names and JPEG encoding (HANDOVER §8).
+"""Export specs, crop maths, file names and WebP or JPEG encoding (HANDOVER §8).
 
 Etsy shapes are mixed (owner, 7 Dec 2026): each image takes the shape closest to its mockup, and slot 1, the
 listing's first photo, is always 4:3 landscape. Shopify is always square.
@@ -35,6 +35,11 @@ JPEG_QUALITY = 88  # start value (HANDOVER §8)
 # were over 1 MB (median 1.0, largest 1.8 MB; 9 Dec 2026), so Etsy files step down to 80 at most to fit.
 ETSY_MAX_BYTES = 1024 * 1024
 ETSY_QUALITIES = (88, 85, 82, 80)
+# WebP (owner, 10 Dec 2026, after uploading WebP to both shops): quality 75, about a third of a JPG at 88 (a 3000 ×
+# 2250 Etsy file 230-370 KB). Etsy's 1 MB step-down is kept, though no file has come near it.
+WEBP_QUALITY = 75
+ETSY_WEBP_QUALITIES = (75, 70, 65, 60)
+FORMATS = {"webp": "image/webp", "jpg": "image/jpeg"}  # the export format, a setting (default webp), and its MIME type
 SAFE_ZONE = 0.7  # the wall's centroid stays inside the crop's middle 70%, so Etsy's thumbnail crops don't cut it
 SUBJECT_MARGIN = 0.02  # a person or pet kept whole keeps this share of the photo clear around it
 
@@ -153,11 +158,12 @@ ROOM_WORDS = {
 SLOT_WORDS = {"wide": "wide", "wide_other": "wide", "detail": "detail", "person": "person", "pet": "pet"}
 
 
-def export_name(n: int, room_type: str | None, need: str, crop: str | None = None) -> str:
-    """The file name, numbered by slot (decision 2; owner, 10 Dec 2026): 01-living-room-wide.jpg, 03-bedroom-detail.jpg,
-    …; `n` is the slot, so a slot's file keeps its number whichever slots are saved, and when."""
+def export_name(n: int, room_type: str | None, need: str, crop: str | None = None, fmt: str = "webp") -> str:
+    """The file name, numbered by slot (decision 2; owner, 10 Dec 2026): 01-living-room-wide.webp,
+    03-bedroom-detail.webp, …; `n` is the slot, so a slot's file keeps its number whichever slots are saved, and when.
+    """
     kind = "detail" if crop else SLOT_WORDS.get(need, need)
-    return f"{n:02d}-{ROOM_WORDS.get(room_type, room_type)}-{kind}.jpg"
+    return f"{n:02d}-{ROOM_WORDS.get(room_type, room_type)}-{kind}.{fmt}"
 
 
 @lru_cache
@@ -174,13 +180,23 @@ def encode_jpeg(image: np.ndarray, quality: int = JPEG_QUALITY) -> bytes:
     return out.getvalue()
 
 
-def encode_for(spec: ExportSpec, image: np.ndarray) -> bytes:
-    """The export's JPG: Etsy at the highest of ETSY_QUALITIES that fits ETSY_MAX_BYTES (else the lowest), Shopify
-    at JPEG_QUALITY."""
+def encode_webp(image: np.ndarray, quality: int = WEBP_QUALITY) -> bytes:
+    """A BGR uint8 image as a lossy WebP with the sRGB ICC profile embedded and no other metadata."""
+    out = io.BytesIO()
+    Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB)).save(
+        out, "WEBP", quality=quality, method=6, icc_profile=srgb_profile()
+    )
+    return out.getvalue()
+
+
+def encode_for(spec: ExportSpec, image: np.ndarray, fmt: str = "webp") -> bytes:
+    """The export file in `fmt`: Etsy at the highest of its qualities that fits ETSY_MAX_BYTES (else the lowest),
+    Shopify at the format's quality (WebP 75, JPG 88)."""
+    encode, qualities = (encode_webp, ETSY_WEBP_QUALITIES) if fmt == "webp" else (encode_jpeg, ETSY_QUALITIES)
     if spec.platform != "etsy":
-        return encode_jpeg(image)
-    for q in ETSY_QUALITIES:
-        data = encode_jpeg(image, q)
+        return encode(image)
+    for q in qualities:
+        data = encode(image, q)
         if len(data) <= ETSY_MAX_BYTES:
             break
     return data
