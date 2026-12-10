@@ -11,7 +11,7 @@ import {
 } from "@gravity-ui/icons";
 import { ActionBar, Loader, TextShimmer } from "@heroui-pro/react";
 import { Alert, Breadcrumbs, Button, Card, Chip, Modal, Separator, Skeleton, Tooltip } from "@heroui/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
 import { PRODUCT_COLOR, PRODUCT_LABEL, QA_LABEL, RENDER_LABEL, roomLabel } from "@/lib/product-display";
 import { previewUrl, type DriveStatus, type ProductDetail, type RenderView } from "@/lib/types";
@@ -20,6 +20,7 @@ import { approveAll, decide, requestFull, saveToDrive } from "../actions";
 import { RenameDialog } from "./rename-dialog";
 import { SlotMedia } from "./slot-media";
 import { Hover } from "@/lib/hover";
+import { OneLine } from "@/lib/one-line";
 import { BUSY, DecisionChip, SlotChips, Tool, ToolDialog, type ToolName, useAction } from "./slot-tools";
 import { type Frame, Viewer } from "./viewer";
 
@@ -100,7 +101,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                 </Tooltip>
               )}
             </div>
-            <OneLine text={p.name} />
+            <OneLine text={p.name} className="text-sm" />
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted">
               <span className="tabular-nums">{meta}</span>
               {p.resolution.level && p.resolution.warning && (
@@ -279,33 +280,6 @@ function Elapsed({ since }: { since: string }) {
     <span className="text-muted tabular-nums">
       {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
     </span>
-  );
-}
-
-// One line of text, with the whole of it on hover when it doesn't fit.
-function OneLine({ text }: { text: string }) {
-  const ref = useRef<HTMLParagraphElement>(null);
-  const [clipped, setClipped] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setClipped(el.scrollWidth > el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const line = (
-    <p ref={ref} className="truncate text-sm">
-      {text}
-    </p>
-  );
-  if (!clipped) return line;
-  return (
-    <Tooltip delay={300}>
-      <Tooltip.Trigger aria-label={text} className="min-w-0">
-        {line}
-      </Tooltip.Trigger>
-      <Tooltip.Content className="max-w-md wrap-anywhere">{text}</Tooltip.Content>
-    </Tooltip>
   );
 }
 
