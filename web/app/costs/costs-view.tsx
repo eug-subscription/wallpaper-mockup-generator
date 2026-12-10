@@ -37,8 +37,8 @@ const PURPOSE_LABEL: Record<CostPurpose, string> = {
 const PURPOSE_TIP: Record<CostPurpose, string> = {
   prepare: "Room photos made ready for the library: clean plates, wall masks, descriptions.",
   product: "Describing each new design and choosing its 10 rooms.",
-  other: "Room choices asked of the API directly, outside a product.",
-  estimate: "Counted once from the cached AI answers, at list prices: each one was a paid call.",
+  other: "Rooms chosen outside a product, for tests.",
+  estimate: "Estimated once from the AI results the app had kept, at list prices: each one was a paid call.",
 };
 
 // en-US so dollars read "$9.94" (en-GB writes "US$9.94"); dates stay British
@@ -136,7 +136,7 @@ export function CostsView({ byPeriod, initialPeriod }: Props) {
               note={
                 <Hover
                   label="About the balance"
-                  tip="Credits left on the kie.ai account, including your other projects' use. Top up on kie.ai."
+                  tip="Credits left on the kie.ai account. Other projects share it, so their use comes off it too."
                 >
                   <span className="underline decoration-dotted underline-offset-2">
                     {count.format(Math.round(c.balance.credits))} credits, whole account
@@ -421,17 +421,15 @@ function Details({ c, period }: { c: Costs; period: CostPeriod }) {
                     request counts as $0.005.
                   </li>
                   <li>
-                    Failed calls cost nothing at either, so they aren&apos;t counted. Nor are answers the app had
-                    already saved.
+                    Failed calls cost nothing at either, so they aren&apos;t counted. Results the app reuses from
+                    earlier calls are free too.
                   </li>
                   <li>
-                    Until {since}, estimated once from the answers the app had saved, each one a paid call: Gemini at
-                    about $0.001, Nano Banana by size ($0.045 at 4K, $0.03 at 2K), SAM 3 at $0.005.
+                    Spend until {since} is an estimate, made once from the AI results the app had kept (each one a
+                    paid call): Gemini at about $0.001 each, Nano Banana by size ($0.045 at 4K, $0.03 at 2K), SAM 3 at
+                    $0.005.
                   </li>
-                  <li>
-                    Only this app&apos;s calls count, not your other projects on the same accounts. The server and the
-                    Mac each count their own.
-                  </li>
+                  <li>Only this app&apos;s calls are counted, not other projects that share the same accounts.</li>
                 </ul>
               </section>
             </Drawer.Body>
