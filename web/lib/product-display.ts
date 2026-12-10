@@ -21,6 +21,9 @@ export const PRODUCT_COLOR: Record<ProductStatus, Color> = {
   failed: "danger",
 };
 
+// The Products page's List | Grid choice, kept in a cookie so the page renders it straight away
+export const PRODUCTS_VIEW_COOKIE = "products_view";
+
 export const RENDER_LABEL: Record<RenderStatus, string> = {
   queued: "Waiting",
   rendering: "Rendering",
@@ -51,6 +54,11 @@ export const QA_LABEL: Record<string, string> = {
   clipping: "blown-out or crushed wallpaper",
   scale: "the repeat measured off scale",
 };
+
+export function day(iso: string | null): string {
+  if (!iso) return "";
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
 
 export function when(iso: string | null): string {
   if (!iso) return "";
