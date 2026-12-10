@@ -1,7 +1,8 @@
 "use client";
 // The image viewer (HANDOVER §7.2): one slot's render on a dark screen, zoomed and panned, the slots in turn, its
-// decision and tools. Zooming past the 1600 px preview loads the full-size render (the frame at the plate's
-// resolution) and swaps it in. Keys: ← → slots, A approve, R reject, + − zoom, 0 fit, 1 100%, Esc close.
+// decision and tools (in popovers over the toolbar). Zooming past the 1600 px preview loads the full-size render (the
+// frame at the plate's resolution) and swaps it in. On Etsy or Shopify the export's frame is dragged to reposition it,
+// and Etsy's shape is chosen. Keys: ← → slots, A approve, R reject, + − zoom, 0 fit, 1 100%, Esc close.
 import {
   ArrowRightArrowLeft,
   ArrowsExpandHorizontal,
@@ -9,27 +10,44 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleInfo,
-  Crop,
   Hand,
   Minus,
   Plus,
   Xmark,
 } from "@gravity-ui/icons";
 import { Segment } from "@heroui-pro/react";
-import { Button, Chip, Kbd, Modal, Separator, Spinner, Tooltip } from "@heroui/react";
+import { Button, Chip, Kbd, Modal, Popover, Separator, Spinner, Tooltip } from "@heroui/react";
 import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { DECISION_COLOR, QA_LABEL, roomLabel } from "@/lib/product-display";
-import { previewUrl, type RenderView } from "@/lib/types";
-import { decide, requestFull } from "../actions";
+import { previewUrl, type EtsyShape, type RenderView } from "@/lib/types";
+import { decide, moveCrop, requestFull, setEtsyShape, setRepeat, swap } from "../actions";
 import { frameAspect } from "./slot-media";
-import { BUSY, Hover, hole, inFrame, SlotChips, Tool, type ToolName, useAction } from "./slot-tools";
+import {
+  BUSY,
+  Hover,
+  hole,
+  inFrame,
+  MoveControls,
+  ScalePanel,
+  SlotChips,
+  SwapList,
+  Tool,
+  type ToolName,
+  useAction,
+} from "./slot-tools";
 
-type Frame = "etsy" | "shopify";
+export type Frame = "etsy" | "shopify";
 type Zoom = { s: number; x: number; y: number }; // scale over the fitted size; offset of the image's centre, px
 const FIT: Zoom = { s: 1, x: 0, y: 0 };
 const STEP = 1.5;
 const PILL = "flex items-center gap-1 rounded-full bg-overlay p-1.5 shadow-overlay";
 const ETSY_SIZE = { landscape: "3000 × 2250", portrait: "2250 × 3000", square: "2250 × 2250" };
+const SHAPES: { id: EtsyShape; label: string }[] = [
+  { id: "landscape", label: "4:3" },
+  { id: "portrait", label: "3:4" },
+  { id: "square", label: "Square" },
+];
+const FULL = 0.995; // a box this share of the frame's width or height can't move that way
 
 type Props = {
   productId: number;
@@ -37,11 +55,10 @@ type Props = {
   renders: RenderView[];
   id: number; // the render shown
   editable: boolean;
-  paused: boolean; // a tool's dialog is open over the viewer: the keys are its
+  initialFrame?: Frame; // opened on an export's frame (the card's frames button)
   waitingFull: number[];
   onShow: (id: number) => void;
   onClose: () => void;
-  onTool: (id: number, tool: ToolName) => void;
   onWaitFull: (id: number) => void;
 };
 
@@ -50,7 +67,8 @@ export function Viewer(props: Props) {
   const slots = renders.filter((r) => r.status !== "empty");
   const i = slots.findIndex((r) => r.id === id);
   const r = slots[i];
-  const [frame, setFrame] = useState<Frame | null>(null); // kept while stepping through the slots
+  // kept while stepping through the slots
+  const [frame, setFrame] = useState<Frame | null>(props.initialFrame ?? null);
   return (
     <Modal.Backdrop isOpen onOpenChange={(open) => !open && onClose()} className="bg-black">
       <Modal.Container size="full">
@@ -85,13 +103,11 @@ function SlotView({
   index,
   count,
   editable,
-  paused,
   waitingFull,
   frame,
   onFrame,
   prev,
   next,
-  onTool,
   onWaitFull,
 }: Props & {
   r: RenderView;
@@ -110,13 +126,19 @@ function SlotView({
   const [fullReady, setFullReady] = useState<string | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const asked = useRef<string | null>(null); // the render (id and version) full size was asked for
-  // a new slot: fit, its own preview and full size, no error from the last one
+  const [open, setOpen] = useState<ToolName | null>(null); // a tool's popover: the keys are its
+  // a frame dropped where it shows until its saved box arrives; `at` names the box it was dragged from
+  const [moved, setMoved] = useState<{ at: string; pos: [number, number] } | null>(null);
+  const dragging = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  // a new slot: fit, its own preview and full size, no error or popover from the last one
   const [slot, setSlot] = useState(r.id);
   if (slot !== r.id) {
     setSlot(r.id);
     setZ(FIT);
     setPreviewW(0);
     setFullReady(null);
+    setOpen(null);
+    setMoved(null);
     clearError();
   }
 
@@ -172,7 +194,7 @@ function SlotView({
   });
 
   useEffect(() => {
-    if (paused) return;
+    if (open) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (e.metaKey || e.ctrlKey || e.altKey || t.closest("input, textarea")) return;
@@ -219,7 +241,24 @@ function SlotView({
   const src = fullSrc && fullReady === fullSrc ? fullSrc : previewSrc;
   const loadingFull = needFull && src !== fullSrc;
 
-  const box = frame && r.crops[frame] ? inFrame(r.crops[frame], r.frame) : null;
+  // the export's frame: a fixed-size box of its shape, dragged along the way it's free to move
+  const saved = frame ? r.crops[frame] : null;
+  const at = saved ? `${frame}:${saved.join()}` : "";
+  const base = saved ? inFrame(saved, r.frame) : null;
+  const box = base && (moved?.at === at ? ([...moved.pos, base[2], base[3]] as const) : base);
+  const freeX = !!base && base[2] < FULL;
+  const freeY = !!base && base[3] < FULL;
+  const draggable = canEdit && (freeX || freeY);
+  const movable = draggable && !busy && !pending;
+  const dropFrame = (pos: [number, number]) => {
+    const [fx, fy, fw, fh] = r.frame;
+    const platform = frame!;
+    run(async () => {
+      const res = await moveCrop(r.id, platform, [fx + pos[0] * fw, fy + pos[1] * fh]);
+      if (!res.ok) setMoved(null); // back where it was
+      return res;
+    });
+  };
 
   return (
     <div className="flex h-dvh flex-col">
@@ -319,7 +358,9 @@ function SlotView({
               <>
                 <div className="absolute inset-0 bg-black/55" style={{ clipPath: hole(...box) }} />
                 <div
-                  className="absolute"
+                  className={`absolute ${
+                    movable ? (freeX && freeY ? "cursor-move" : freeX ? "cursor-ew-resize" : "cursor-ns-resize") : ""
+                  }`}
                   style={{
                     left: `${box[0] * 100}%`,
                     top: `${box[1] * 100}%`,
@@ -327,12 +368,37 @@ function SlotView({
                     height: `${box[3] * 100}%`,
                     outline: `${2 / z.s}px solid white`,
                   }}
+                  onPointerDown={(e) => {
+                    if (!movable) return; // the image pans as usual
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    dragging.current = { x: e.clientX, y: e.clientY, left: box[0], top: box[1] };
+                  }}
+                  onPointerMove={(e) => {
+                    const d = dragging.current;
+                    if (!d || !fit || !base) return;
+                    // screen px to shares of the frame, at the current zoom; the box stays inside the frame
+                    const to = (v: number, px: number, img: number, size: number) =>
+                      Math.min(Math.max(v + px / (img * z.s), 0), 1 - size);
+                    setMoved({
+                      at,
+                      pos: [to(d.left, e.clientX - d.x, fit.w, base[2]), to(d.top, e.clientY - d.y, fit.h, base[3])],
+                    });
+                  }}
+                  onPointerUp={() => {
+                    const d = dragging.current;
+                    dragging.current = null;
+                    if (!d || moved?.at !== at) return;
+                    const far = Math.abs(moved.pos[0] - d.left) + Math.abs(moved.pos[1] - d.top);
+                    if (far > 0.001) dropFrame(moved.pos); // a click without a drag saves nothing
+                  }}
                 >
                   <span
                     className="absolute top-0 left-0 origin-top-left bg-black/60 px-2 py-1 text-xs whitespace-nowrap text-white tabular-nums"
                     style={{ transform: `scale(${1 / z.s})` }}
                   >
                     {frame === "etsy" ? `Etsy · ${ETSY_SIZE[r.etsy_shape ?? "landscape"]}` : "Shopify · 2048 × 2048"}
+                    {draggable && " · drag to move"}
                   </span>
                 </div>
               </>
@@ -340,6 +406,30 @@ function SlotView({
           </div>
         )}
         {busy && <div className="halftone" />}
+        {frame === "etsy" && canEdit && !r.lead && (
+          // over the image, so the toolbar doesn't shift; a click hands focus back, as on the view control
+          <div
+            className={`${PILL} absolute bottom-3 left-1/2 -translate-x-1/2`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={() => stage.current?.focus({ preventScroll: true })}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <Segment
+              aria-label="Etsy shape"
+              size="sm"
+              variant="ghost"
+              isDisabled={busy || pending}
+              selectedKey={r.etsy_shape ?? "landscape"}
+              onSelectionChange={(k) => run(() => setEtsyShape(r.id, k as EtsyShape))}
+            >
+              {SHAPES.map((s) => (
+                <Segment.Item key={s.id} id={s.id}>
+                  {s.label}
+                </Segment.Item>
+              ))}
+            </Segment>
+          </div>
+        )}
         {loadingFull && (
           <div className={`${PILL} absolute top-3 left-1/2 -translate-x-1/2 gap-2 px-3 text-sm`}>
             <Spinner size="sm" />
@@ -424,21 +514,42 @@ function SlotView({
               </Button>
             </Hint>
             <Separator orientation="vertical" className="mx-1 h-5" />
-            <Tool label="Swap room" isDisabled={!r.alternatives.length || busy} onPress={() => onTool(r.id, "swap")}>
-              <ArrowRightArrowLeft />
-            </Tool>
+            <PopTool
+              name="swap"
+              label="Swap room"
+              icon={<ArrowRightArrowLeft />}
+              isDisabled={!r.alternatives.length || busy}
+              open={open}
+              onOpen={setOpen}
+              className="w-[34rem]"
+            >
+              <SwapList r={r} pending={pending} onPick={(id) => run(() => swap(r.id, id), () => setOpen(null))} />
+            </PopTool>
             {kind === "mural" ? (
-              <Tool label="Move the mural" isDisabled={!canEdit} onPress={() => onTool(r.id, "move")}>
-                <Hand />
-              </Tool>
+              <PopTool
+                name="move"
+                label="Move the mural"
+                icon={<Hand />}
+                isDisabled={!canEdit}
+                open={open}
+                onOpen={setOpen}
+                className="w-96"
+              >
+                <MoveControls r={r} pending={pending} run={run} />
+              </PopTool>
             ) : (
-              <Tool label="Pattern scale" isDisabled={!canEdit} onPress={() => onTool(r.id, "scale")}>
-                <ArrowsExpandHorizontal />
-              </Tool>
+              <PopTool
+                name="scale"
+                label="Pattern scale"
+                icon={<ArrowsExpandHorizontal />}
+                isDisabled={!canEdit}
+                open={open}
+                onOpen={setOpen}
+                className="w-96"
+              >
+                <ScalePanel r={r} pending={pending} onApply={(v) => run(() => setRepeat(r.id, v))} />
+              </PopTool>
             )}
-            <Tool label="Crops" isDisabled={!canEdit} onPress={() => onTool(r.id, "crops")}>
-              <Crop />
-            </Tool>
             <Tool
               label={r.full ? "Open full size in a new tab" : "Full size in a new tab"}
               isDisabled={!shown || busy}
@@ -451,6 +562,46 @@ function SlotView({
         )}
       </footer>
     </div>
+  );
+}
+
+// A tool's button that opens its panel in a popover above the toolbar, dark like the viewer (it's portalled outside
+// it), so the image stays in view and updates behind it.
+function PopTool({
+  name,
+  label,
+  icon,
+  isDisabled,
+  open,
+  onOpen,
+  className,
+  children,
+}: {
+  name: ToolName;
+  label: string;
+  icon: ReactNode;
+  isDisabled: boolean;
+  open: ToolName | null;
+  onOpen: (name: ToolName | null) => void;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <Popover isOpen={open === name} onOpenChange={(o) => onOpen(o ? name : null)}>
+      <Tool label={label} isDisabled={isDisabled}>
+        {icon}
+      </Tool>
+      <Popover.Content
+        placement="top"
+        offset={12}
+        className={`dark viewer-dark max-w-[calc(100vw-1.5rem)] text-foreground ${className}`}
+      >
+        <Popover.Dialog aria-label={label} className="grid max-h-[inherit] gap-3 overflow-y-auto p-4">
+          <Popover.Heading className="text-sm font-medium">{label}</Popover.Heading>
+          {children}
+        </Popover.Dialog>
+      </Popover.Content>
+    </Popover>
   );
 }
 

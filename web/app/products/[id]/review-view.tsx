@@ -20,7 +20,7 @@ import { approveAll, decide, requestFull, saveToDrive } from "../actions";
 import { RenameDialog } from "./rename-dialog";
 import { SlotMedia } from "./slot-media";
 import { BUSY, Hover, SlotChips, Tool, ToolDialog, type ToolName, useAction } from "./slot-tools";
-import { Viewer } from "./viewer";
+import { type Frame, Viewer } from "./viewer";
 
 const SLOTS = 10;
 const RESOLUTION_LABEL = { soft: "Low resolution", close_ups: "Soft close-ups" };
@@ -28,7 +28,7 @@ const RESOLUTION_LABEL = { soft: "Low resolution", close_ups: "Soft close-ups" }
 export function ReviewView({ product: p, drive }: { product: ProductDetail; drive: DriveStatus }) {
   const { pending, error, run } = useAction();
   const [waitingFull, setWaitingFull] = useState<number[]>([]);
-  const [viewing, setViewing] = useState<number | null>(null); // the render open in the viewer
+  const [viewing, setViewing] = useState<{ id: number; frame?: Frame } | null>(null); // the render open in the viewer
   const [tool, setTool] = useState<{ id: number; name: ToolName } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const busy = p.renders.some((r) => BUSY.has(r.status));
@@ -140,7 +140,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                   editable={editable}
                   waitingFull={waitingFull.includes(r.id) && !r.full}
                   onWaitFull={onWaitFull}
-                  onView={() => setViewing(r.id)}
+                  onView={(frame) => setViewing({ id: r.id, frame })}
                   onTool={(name) => setTool({ id: r.id, name })}
                 />
               ))}
@@ -152,17 +152,15 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
           productId={p.id}
           kind={p.kind}
           renders={p.renders}
-          id={viewing}
+          id={viewing.id}
           editable={editable}
-          paused={tool !== null}
+          initialFrame={viewing.frame}
           waitingFull={waitingFull}
-          onShow={setViewing}
+          onShow={(id) => setViewing({ id })}
           onClose={() => setViewing(null)}
-          onTool={(id, name) => setTool({ id, name })}
           onWaitFull={onWaitFull}
         />
       )}
-      {/* after the viewer, so a tool opened from it stacks on top */}
       {tool && toolRender && (
         <ToolDialog
           key={`${tool.id}-${tool.name}`}
@@ -354,7 +352,7 @@ function SlotCard({
   editable: boolean;
   waitingFull: boolean;
   onWaitFull: (id: number) => void;
-  onView: () => void;
+  onView: (frame?: Frame) => void;
   onTool: (name: ToolName) => void;
 }) {
   const { pending, error, run } = useAction();
@@ -371,7 +369,7 @@ function SlotCard({
         index={index}
         working={busy}
         dim={r.decision === "rejected"}
-        onOpen={r.preview ? onView : undefined}
+        onOpen={r.preview ? () => onView() : undefined}
       >
         {(r.lead || r.gap || r.enlarged) && (
           <div className="absolute top-3 left-3 flex gap-1.5">
@@ -448,7 +446,11 @@ function SlotCard({
                   <ArrowsExpandHorizontal />
                 </Tool>
               )}
-              <Tool label="Crops" isDisabled={!canEdit} onPress={() => onTool("crops")}>
+              <Tool
+                label="Reposition the Etsy and Shopify frames"
+                isDisabled={!canEdit}
+                onPress={() => onView("etsy")}
+              >
                 <Crop />
               </Tool>
               <Tool
