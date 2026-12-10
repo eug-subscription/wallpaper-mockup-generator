@@ -83,8 +83,9 @@ export function Hover({ tip, label, children }: { tip: ReactNode; label: string;
   );
 }
 
-// A slot's chips, explained on hover: the listing's first photo, and a slot no approved room fitted well ("gap").
-export function SlotChips({ r, chipClass }: { r: RenderView; chipClass?: string }) {
+// A slot's chips, explained on hover: the listing's first photo, and a slot no approved room fitted well ("gap"),
+// with how many rooms there were to choose from (`pool`).
+export function SlotChips({ r, chipClass, pool }: { r: RenderView; chipClass?: string; pool?: string }) {
   return (
     <>
       {r.lead && (
@@ -95,7 +96,10 @@ export function SlotChips({ r, chipClass }: { r: RenderView; chipClass?: string 
         </Hover>
       )}
       {r.gap && (
-        <Hover label="Next best" tip={`No approved room fitted “${r.label}” well, so this is the next best room.`}>
+        <Hover
+          label="Next best"
+          tip={`No approved room fitted “${r.label}” well, so this is the next best room.${pool ? ` ${pool}.` : ""}`}
+        >
           <Chip size="sm" variant="soft" color="warning" className={chipClass}>
             Next best
           </Chip>

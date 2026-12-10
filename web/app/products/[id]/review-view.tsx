@@ -58,10 +58,11 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   const meta = [
     p.kind === "pattern" ? `Pattern, ${inCm(p.repeat_in ?? 28)} repeat` : "Mural",
     `${p.design_size[0]} × ${p.design_size[1]} px`,
-    p.design.folder ? `${p.design.rooms} approved rooms` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].join(" · ");
+  // the rooms the picker chose from, said where it explains something: on a "Next best" chip
+  const pool = p.design.folder
+    ? `${p.design.rooms} approved ${p.kind} room${p.design.rooms === 1 ? "" : "s"} to choose from`
+    : undefined;
   const toolRender = tool && p.renders.find((r) => r.id === tool.id);
   const onWaitFull = (id: number) => setWaitingFull((w) => [...w, id]);
 
@@ -144,6 +145,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                   index={i}
                   editable={editable}
                   saving={p.status === "saving"}
+                  pool={pool}
                   waitingFull={waitingFull.includes(r.id) && !r.full}
                   onWaitFull={onWaitFull}
                   onView={(frame) => setViewing({ id: r.id, frame })}
@@ -161,6 +163,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
           id={viewing.id}
           editable={editable}
           initialFrame={viewing.frame}
+          pool={pool}
           waitingFull={waitingFull}
           onShow={(id) => setViewing({ id })}
           onClose={() => setViewing(null)}
@@ -362,6 +365,7 @@ function SlotCard({
   index,
   editable,
   saving,
+  pool,
   waitingFull,
   onWaitFull,
   onView,
@@ -373,6 +377,7 @@ function SlotCard({
   index: number;
   editable: boolean;
   saving: boolean; // Save is running: the controls wait, disabled, where they are
+  pool?: string;
   waitingFull: boolean;
   onWaitFull: (id: number) => void;
   onView: (frame?: Frame) => void;
@@ -396,7 +401,7 @@ function SlotCard({
       >
         {(r.lead || r.gap || r.enlarged) && (
           <div className="absolute top-3 left-3 flex gap-1.5">
-            <SlotChips r={r} chipClass="bg-background/75 backdrop-blur-md" />
+            <SlotChips r={r} chipClass="bg-background/75 backdrop-blur-md" pool={pool} />
           </div>
         )}
         {!r.preview && !busy && (

@@ -57,6 +57,7 @@ type Props = {
   id: number; // the render shown
   editable: boolean;
   initialFrame?: Frame; // opened on an export's frame (the card's frames button)
+  pool?: string; // the rooms the picker chose from, for the "Next best" chip
   waitingFull: number[];
   onShow: (id: number) => void;
   onClose: () => void;
@@ -104,6 +105,7 @@ function SlotView({
   index,
   count,
   editable: productEditable,
+  pool,
   waitingFull,
   frame,
   onFrame,
@@ -273,7 +275,7 @@ function SlotView({
             <h2 className="text-lg font-semibold">
               {r.slot} · {r.label}
             </h2>
-            <SlotChips r={r} />
+            <SlotChips r={r} pool={pool} />
             {!editable && r.decision !== "pending" && <DecisionChip r={r} />}
           </div>
           <div className="flex items-center gap-1 text-sm">
