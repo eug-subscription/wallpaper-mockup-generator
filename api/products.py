@@ -73,6 +73,8 @@ BUSY = ("queued", "rendering")
 # a slot's preview or full size; a candidate room's preview in Swap (try_name)
 PREVIEW_NAME = re.compile(r"^(\d+-v\d+(-full)?|try-\d+-\d+-[a-z0-9.]+)\.jpg$")
 DESIGN_PREVIEW = "preview.jpg"  # in designs/<id>/, beside the design as uploaded
+DESIGN_THUMB = "thumb.jpg"  # the same, smaller, for the Products list and grid
+THUMB_SIDE = 640  # a grid card is about 290 px wide, so this is sharp at 2x
 FOLDER_DASH = " – "  # `SKU – Design name` (decision 2)
 
 
@@ -196,9 +198,18 @@ def design_preview(db: Session, data_dir: Path, product_id: int) -> Path:
     return path
 
 
-def _write_preview(path: Path, image: np.ndarray) -> None:
+def design_thumb(db: Session, data_dir: Path, product_id: int) -> Path:
+    """The design at most 640 px on the long side, for the Products page; made once, from the preview."""
+    path = design_dir(data_dir, product_id) / DESIGN_THUMB
+    if not path.is_file():
+        preview = cv2.imread(str(design_preview(db, data_dir, product_id)))
+        _write_preview(path, resize_long_side(preview, THUMB_SIDE), quality=82)
+    return path
+
+
+def _write_preview(path: Path, image: np.ndarray, quality: int = 90) -> None:
     tmp = path.with_name(f".{path.name}")  # written whole, then renamed, so a reader never sees half a file
-    cv2.imwrite(str(tmp), image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    cv2.imwrite(str(tmp), image, [cv2.IMWRITE_JPEG_QUALITY, quality])
     tmp.replace(path)
 
 

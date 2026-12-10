@@ -198,6 +198,16 @@ def test_design_preview(app_env):
     assert client.get("/products/999/design").status_code == 404
 
 
+def test_design_thumb(app_env):
+    client, run, data_dir, *_ = app_env
+    p = new_product(client, run)
+    img = client.get(f"/products/{p['id']}/thumb")
+    assert img.status_code == 200
+    assert cv2.imdecode(np.frombuffer(img.content, np.uint8), 1).shape[:2] == (640, 320)  # at most 640 px
+    assert (data_dir / "designs" / str(p["id"]) / "thumb.jpg").is_file()  # made once, then served as is
+    assert client.get("/products/999/thumb").status_code == 404
+
+
 def test_resolution_warning():
     # worded in the file's pixels against the size needed. Patterns: 32 px per inch at the repeat, 43 for close-ups.
     w = products.resolution("pattern", 800, 800, 28)["warning"]
