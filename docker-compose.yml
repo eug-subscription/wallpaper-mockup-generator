@@ -22,6 +22,7 @@ services:
       context: ./web
       secrets:
         - heroui_auth_token  # HeroUI Pro's CI/CD token, for the install step only
+        - next_actions_key  # keeps Server Action IDs the same across builds; optional
     environment:
       API_URL: http://api:8000
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
@@ -94,3 +95,5 @@ services:
 secrets:
   heroui_auth_token:
     environment: HEROUI_AUTH_TOKEN
+  next_actions_key:
+    environment: NEXT_SERVER_ACTIONS_ENCRYPTION_KEY

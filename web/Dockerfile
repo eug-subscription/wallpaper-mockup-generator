@@ -11,7 +11,10 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN --mount=type=secret,id=heroui_auth_token,env=HEROUI_AUTH_TOKEN pnpm install --frozen-lockfile
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN pnpm build
+# Server Action IDs are hashed with this key. A fixed key (NEXT_SERVER_ACTIONS_ENCRYPTION_KEY, a build secret) keeps
+# them the same across builds, so a page left open over a deploy still works; without it each build makes its own
+# key and the open page's buttons fail ("Failed to find Server Action").
+RUN --mount=type=secret,id=next_actions_key,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY pnpm build
 
 FROM node:26-slim AS run
 WORKDIR /app
