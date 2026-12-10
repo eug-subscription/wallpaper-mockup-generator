@@ -160,3 +160,30 @@ export type DriveStatus = {
 export function previewUrl(productId: number, name: string): string {
   return `/product-files/${productId}/${name}`;
 }
+
+// GET /costs?period= (api/costs.py): what the app spent on AI in a period.
+export type CostPeriod = "month" | "last_month" | "30d" | "all";
+export const COST_PERIODS: [CostPeriod, string][] = [
+  ["month", "This month"],
+  ["last_month", "Last month"],
+  ["30d", "Last 30 days"],
+  ["all", "All time"],
+];
+export type CostProvider = "kie" | "fal";
+export type CostPurpose = "prepare" | "product" | "other" | "estimate";
+
+export type Costs = {
+  period: CostPeriod;
+  first_day: string;
+  last_day: string;
+  total_usd: number;
+  providers: Record<CostProvider, { usd: number; calls: number }>;
+  bucket: "day" | "month";
+  series: ({ date: string } & Record<CostProvider, number>)[];
+  purposes: { purpose: CostPurpose; usd: number; calls: number }[];
+  activity: { products: number; images_saved: number; mockups_prepared: number };
+  // measured on recorded calls against the activity since `since`, so the estimate never skews them
+  units: { per_mockup: number | null; per_product: number | null; per_image: number | null; since: string };
+  estimated: { usd: number; until: string } | null; // the part of the period estimated from the cache
+  balance: { credits: number; usd: number } | null; // kie.ai's whole account
+};

@@ -8,6 +8,17 @@
   --field-border-focus: transparent;
 }
 
+/* The Costs chart's two series in the monochrome theme: two greys about 30 lightness steps apart (OKLab ΔE ≈ 31, at
+   least 3:1 against the surface; checked 10 Dec 2026). kie.ai is the darker in light mode and the lighter in dark. */
+:root {
+  --cost-kie: oklch(30% 0.006 240);
+  --cost-fal: oklch(62% 0.006 240);
+}
+.glass-dark {
+  --cost-kie: oklch(86% 0.006 240);
+  --cost-fal: oklch(55% 0.006 240);
+}
+
 /* The product page's image viewer is dark in either theme: its root has HeroUI's `dark` class, and this adds the glass
    theme's dark accent (monochrome), which only <html class="glass-dark"> carries; without it, buttons in the viewer
    kept the light theme's near-black accent and their text went grey. */
