@@ -112,6 +112,16 @@ def resolution(kind: str, width: int, height: int, repeat_in: float) -> dict:
     return {"ppi": round(ppi, 1), "warning": warning, "level": level}
 
 
+def _names(sku: str, name: str) -> tuple[str, str]:
+    """The SKU and design name, trimmed and checked: together they name the Drive folder."""
+    sku, name = sku.strip(), name.strip()
+    if not sku or not name:
+        raise ProductError("SKU and name are both needed")
+    if len(sku) > 64 or len(name) > 300:
+        raise ProductError("the SKU can be up to 64 characters and the name up to 300")
+    return sku, name
+
+
 def create_product(
     db: Session,
     data: bytes,
@@ -126,9 +136,7 @@ def create_product(
     """Store the design as uploaded and record the product. The caller commits, then queues the select job."""
     if kind not in KINDS:
         raise ProductError("choose pattern or mural")
-    sku, name = sku.strip(), name.strip()
-    if not sku or not name:
-        raise ProductError("SKU and name are both needed")
+    sku, name = _names(sku, name)
     if len(data) > MAX_DESIGN_BYTES:
         raise ProductError(f"the design is over {MAX_DESIGN_BYTES // 2**20} MB")
     suffix = DESIGN_SUFFIXES.get(Path(filename).suffix.lower())
@@ -438,6 +446,16 @@ def approve_all(db: Session, product_id: int, user: str) -> int:
             r.decision, n = "approved", n + 1
     audit(db, user, "product.approve_all", "product", product_id, approved=n)
     return n
+
+
+def rename(db: Session, product_id: int, sku: str, name: str, user: str) -> None:
+    """A new SKU and name (owner, 10 Dec 2026). They name the Drive folder, so only until Save has made it: the app
+    never renames anything in Drive (CLAUDE.md non-negotiable 3)."""
+    p = _product(db, product_id)
+    if p.status not in ("selecting", *EDITABLE) or (p.drive_json or {}).get("folder_id"):
+        raise ProductError("the Drive folder is made, so the SKU and name can't change now")
+    p.sku, p.name = _names(sku, name)
+    audit(db, user, "product.rename", "product", product_id, sku=p.sku, name=p.name)
 
 
 def swap_choices(db: Session, renders: list[Render], r: Render) -> list[dict]:

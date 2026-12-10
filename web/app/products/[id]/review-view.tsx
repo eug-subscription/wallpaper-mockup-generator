@@ -6,6 +6,7 @@ import {
   CircleInfo,
   Crop,
   Hand,
+  Pencil,
   TriangleExclamation,
 } from "@gravity-ui/icons";
 import { ActionBar, Loader, TextShimmer } from "@heroui-pro/react";
@@ -16,6 +17,7 @@ import { DECISION_COLOR, PRODUCT_COLOR, PRODUCT_LABEL, QA_LABEL, RENDER_LABEL, r
 import { previewUrl, type DriveStatus, type ProductDetail, type RenderView } from "@/lib/types";
 import { inCm } from "@/lib/units";
 import { approveAll, decide, requestFull, saveToDrive } from "../actions";
+import { RenameDialog } from "./rename-dialog";
 import { SlotMedia } from "./slot-media";
 import { BUSY, Hover, SlotChips, Tool, ToolDialog, type ToolName, useAction } from "./slot-tools";
 import { Viewer } from "./viewer";
@@ -28,10 +30,13 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   const [waitingFull, setWaitingFull] = useState<number[]>([]);
   const [viewing, setViewing] = useState<number | null>(null); // the render open in the viewer
   const [tool, setTool] = useState<{ id: number; name: ToolName } | null>(null);
+  const [renaming, setRenaming] = useState(false);
   const busy = p.renders.some((r) => BUSY.has(r.status));
   const waiting = waitingFull.some((id) => !p.renders.find((r) => r.id === id)?.full);
   const live = ["selecting", "rendering", "saving"].includes(p.status) || busy || waiting;
   const editable = p.status === "rendering" || p.status === "review";
+  // the SKU and name make the Drive folder's name, so they're fixed once Save has made it
+  const renamable = (p.status === "selecting" || editable) && !p.drive_folder;
   const rooms = p.renders.filter((r) => r.status !== "empty").length;
   const rendered = p.renders.filter((r) => r.status === "done" || r.status === "qa_failed").length;
   const approved = p.renders.filter((r) => r.decision === "approved").length;
@@ -72,6 +77,20 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
               <Chip variant="soft" color={PRODUCT_COLOR[p.status]}>
                 {PRODUCT_LABEL[p.status]}
               </Chip>
+              {renamable && (
+                <Tooltip delay={300}>
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Edit SKU and name"
+                    onPress={() => setRenaming(true)}
+                  >
+                    <Pencil />
+                  </Button>
+                  <Tooltip.Content>Edit SKU and name</Tooltip.Content>
+                </Tooltip>
+              )}
             </div>
             <OneLine text={p.name} />
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted">
@@ -153,6 +172,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
           onClose={() => setTool(null)}
         />
       )}
+      {renaming && <RenameDialog productId={p.id} sku={p.sku} name={p.name} onClose={() => setRenaming(false)} />}
 
       <ActionBar
         aria-label="Save"

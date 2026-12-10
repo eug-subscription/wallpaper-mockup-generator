@@ -49,3 +49,7 @@ export async function approveAll(productId: number) {
 export async function saveToDrive(productId: number) {
   return post(`/products/${productId}/save`);
 }
+
+export async function rename(productId: number, sku: string, name: string) {
+  return post(`/products/${productId}/rename`, { sku, name });
+}

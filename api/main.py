@@ -372,6 +372,17 @@ def approve_all(product_id: int, db: Db, user: User) -> dict:
     return products.product_view(db, product_id)
 
 
+class Rename(BaseModel):
+    sku: str
+    name: str
+
+
+@router.post("/products/{product_id}/rename")
+def rename_product(product_id: int, body: Rename, db: Db, user: User) -> dict:
+    _call(products.rename, db, product_id, body.sku, body.name, user)
+    return products.product_view(db, product_id)
+
+
 @router.post("/products/{product_id}/save")
 def save_product(product_id: int, db: Db, user: User) -> dict:
     """Save to Drive: only now does anything reach Drive (CLAUDE.md non-negotiable 3)."""

@@ -234,6 +234,22 @@ def test_soft_mark(app_env):
     assert stretch == pytest.approx(500 / 96 * 3000 / 800 / (450 / 28)) and stretch < products.SOFT_ENLARGEMENT
 
 
+def test_rename(app_env):
+    # the SKU and name name the Drive folder: they can change until Save has made it, never after
+    client, run, *_ = app_env
+    pid = new_product(client, run)["id"]
+    r = client.post(f"/products/{pid}/rename", json={"sku": " EM2 ", "name": " Summer sea "})
+    assert r.status_code == 200 and (r.json()["sku"], r.json()["name"]) == ("EM2", "Summer sea")
+    assert client.post(f"/products/{pid}/rename", json={"sku": "EM2", "name": " "}).status_code == 409
+    assert client.post(f"/products/{pid}/rename", json={"sku": "E" * 65, "name": "x"}).status_code == 409
+    with dbmod.session() as s:
+        s.get(Product, pid).drive_json = {"folder_id": "f1", "folder_name": "EM2 – Summer sea"}  # a failed Save
+    r = client.post(f"/products/{pid}/rename", json={"sku": "EM3", "name": "Waves"})
+    assert r.status_code == 409 and client.get(f"/products/{pid}").json()["sku"] == "EM2"
+    with dbmod.session() as s:
+        assert s.scalar(select(AuditLog).where(AuditLog.action == "product.rename")).data_json["sku"] == "EM2"
+
+
 def test_rejects_a_bad_upload(app_env):
     client, *_ = app_env
     q = {"kind": "mural", "sku": "EM1", "name": "Waves", "filename": "waves.png"}
