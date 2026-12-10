@@ -220,6 +220,20 @@ def test_resolution_warning():
     assert w == "Renders will look soft: the design is 2000 px high, and a mural needs at least 2176 px."
 
 
+def test_soft_mark(app_env):
+    # a render is marked when its exports enlarge the design more than 1.5×: the larger of Etsy and Shopify
+    client, run, *_ = app_env
+    first = new_product(client, run)["renders"][0]
+    # slot 1's Etsy export puts 3000 px across the 800 px photo (Shopify 2048 across 600): 3.75 × 500 / 96 px per inch
+    expected = 500 / 96 * 3000 / 800 / (900 / first["mural_in"][1])
+    assert expected > 1.5 and first["enlarged"] == round(expected, 1)
+    # the same file as a 28 in repeat in that room: 450 / 28 = 16 px per inch against the export's 19.5, 1.2×
+    pattern = Product(kind="pattern", design_w=450, design_h=900)
+    r = Render(mockup_id=first["mockup_id"], params_json={"repeat_in": 28}, placement_json={})
+    stretch = products.enlargement(pattern, r, "landscape", first["crops"])
+    assert stretch == pytest.approx(500 / 96 * 3000 / 800 / (450 / 28)) and stretch < products.SOFT_ENLARGEMENT
+
+
 def test_rejects_a_bad_upload(app_env):
     client, *_ = app_env
     q = {"kind": "mural", "sku": "EM1", "name": "Waves", "filename": "waves.png"}

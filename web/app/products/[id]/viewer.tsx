@@ -8,6 +8,7 @@ import {
   ArrowUpRightFromSquare,
   ChevronLeft,
   ChevronRight,
+  CircleInfo,
   Crop,
   Hand,
   Minus,
@@ -21,7 +22,7 @@ import { DECISION_COLOR, QA_LABEL, roomLabel } from "@/lib/product-display";
 import { previewUrl, type RenderView } from "@/lib/types";
 import { decide, requestFull } from "../actions";
 import { frameAspect } from "./slot-media";
-import { BUSY, hole, inFrame, SlotChips, Tool, type ToolName, useAction } from "./slot-tools";
+import { BUSY, Hover, hole, inFrame, SlotChips, Tool, type ToolName, useAction } from "./slot-tools";
 
 type Frame = "etsy" | "shopify";
 type Zoom = { s: number; x: number; y: number }; // scale over the fitted size; offset of the image's centre, px
@@ -238,10 +239,14 @@ function SlotView({
               </Chip>
             )}
           </div>
-          <p className="line-clamp-2 max-w-4xl text-sm">
+          <div className="flex items-center gap-1 text-sm">
             {room}
-            {r.reason && <span className="text-muted"> · {r.reason}</span>}
-          </p>
+            {r.reason && (
+              <Hover label="Why this room" tip={r.reason}>
+                <CircleInfo className="size-3.5 text-muted" />
+              </Hover>
+            )}
+          </div>
           {r.status === "qa_failed" && (
             <p className="text-sm text-danger">
               QA failed: {(r.qa.reasons ?? []).map((x) => QA_LABEL[x] ?? x).join(", ")}. Swap the room or reject it.

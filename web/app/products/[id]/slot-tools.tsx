@@ -2,9 +2,9 @@
 // A slot's tools (swap, move or scale, crops), opened from its card or from the image viewer, and the helpers both use.
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from "@gravity-ui/icons";
 import { Segment } from "@heroui-pro/react";
-import { Button, Chip, Kbd, Label, Modal, NumberField, Tooltip } from "@heroui/react";
+import { Button, Chip, Kbd, Label, Modal, NumberField, Popover, Tooltip } from "@heroui/react";
 import { useRouter } from "next/navigation";
-import { type ComponentProps, type ReactNode, useRef, useState, useTransition } from "react";
+import { type ComponentProps, type ReactNode, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { roomLabel } from "@/lib/product-display";
 import { previewUrl, type ActionResult, type Box, type EtsyShape, type RenderView } from "@/lib/types";
 import { inCm } from "@/lib/units";
@@ -46,8 +46,31 @@ export function Tool({ label, k, ...props }: { label: string; k?: string } & Com
   );
 }
 
+const HOVER = "(hover: hover)";
+const canHover = {
+  subscribe(onChange: () => void) {
+    const q = window.matchMedia(HOVER);
+    q.addEventListener("change", onChange);
+    return () => q.removeEventListener("change", onChange);
+  },
+  now: () => window.matchMedia(HOVER).matches,
+};
+
 // A tooltip on something that isn't a button (a chip, an icon), reachable by keyboard through Tooltip.Trigger.
+// A touch screen has no hover, so there the same text opens with a tap, in a popover.
 export function Hover({ tip, label, children }: { tip: ReactNode; label: string; children: ReactNode }) {
+  const hover = useSyncExternalStore(canHover.subscribe, canHover.now, () => true);
+  if (!hover)
+    return (
+      <Popover>
+        <Popover.Trigger aria-label={label} className="inline-flex rounded-full">
+          {children}
+        </Popover.Trigger>
+        <Popover.Content className="max-w-xs">
+          <Popover.Dialog className="p-2.5 text-sm break-normal">{tip}</Popover.Dialog>
+        </Popover.Content>
+      </Popover>
+    );
   return (
     <Tooltip delay={300}>
       <Tooltip.Trigger aria-label={label} className="inline-flex rounded-full">
@@ -74,6 +97,16 @@ export function SlotChips({ r, chipClass }: { r: RenderView; chipClass?: string 
         <Hover label="Next best" tip={`No approved room fitted “${r.label}” well, so this is the next best room.`}>
           <Chip size="sm" variant="soft" color="warning" className={chipClass}>
             Next best
+          </Chip>
+        </Hover>
+      )}
+      {r.enlarged && (
+        <Hover
+          label="Soft"
+          tip={`The design is stretched ${r.enlarged}× in this image, so it may look soft. Zoom to 100% to check.`}
+        >
+          <Chip size="sm" variant="soft" color="warning" className={chipClass}>
+            Soft
           </Chip>
         </Hover>
       )}

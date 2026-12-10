@@ -115,6 +115,7 @@ export type RenderView = {
   etsy_shape: EtsyShape | null;
   lead: boolean;
   crops: { etsy?: Box; shopify?: Box };
+  enlarged: number | null; // how far the exports stretch the design, when enough to look soft
   alternatives: SwapChoice[];
   exports: Record<string, { name: string; width: number; height: number; bytes: number; drive_file_id: string | null }>;
 };

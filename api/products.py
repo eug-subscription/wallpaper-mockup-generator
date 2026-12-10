@@ -61,6 +61,10 @@ PATTERN_CLOSE_UP_PPI = 43
 MURAL_WALL_IN = (128.0, 100.0)
 MURAL_ROOM_PPI = 17
 MURAL_CLOSE_UP_PPI = 26
+# A render whose exports enlarge the design more than this is marked "Soft" (owner, 10 Dec 2026), the close-up rule
+# above applied to each render. On the local products (10 Dec 2026), patterns are at most 0.6×; murals 0.6–1.7×
+# in room shots and up to 2.5× in close-ups, so the mark lands on a few mural close-ups and the odd room shot.
+SOFT_ENLARGEMENT = 1.5
 SWAP_CHOICES = 5
 EDITABLE = ("rendering", "review")  # a product's slots can change only before Save
 BUSY = ("queued", "rendering")
@@ -560,10 +564,29 @@ def product_summary(p: Product, renders: list[Render]) -> dict:
     }
 
 
-def render_view(db: Session, r: Render, renders: list[Render], lead: int | None) -> dict:
+def enlargement(p: Product, r: Render, shape: str | None, crops: dict) -> float | None:
+    """How far the render's exports enlarge the design: export pixels per inch of wall at the wall's nearest point,
+    over the design's own pixels per inch; the larger of Etsy and Shopify. None when that can't be known yet."""
+    meta_path = mockup_dir(get_settings().data_dir, r.mockup_id) / "meta.json"
+    if not (shape and crops and meta_path.is_file()):
+        return None
+    if p.kind == "pattern":
+        design_ppi = p.design_w / r.params_json["repeat_in"]
+    elif "mural_h_in" in r.placement_json:
+        design_ppi = p.design_h / r.placement_json["mural_h_in"]
+    else:
+        return None
+    meta = json.loads(meta_path.read_text())
+    wall_ppi = max([meta["px_per_in_max"]] + [q["px_per_in_max"] for q in meta.get("extra_planes", [])])
+    specs = {"etsy": ETSY_SHAPES[shape], "shopify": SHOPIFY}
+    return max(wall_ppi * s.width / (crops[k][2] * meta["size"][0]) for k, s in specs.items()) / design_ppi
+
+
+def render_view(db: Session, p: Product, r: Render, renders: list[Render], lead: int | None) -> dict:
     shape, crops = crops_of(r, r.id == lead)
     params = r.params_json
     shown = r.status in ("done", "qa_failed")
+    stretch = enlargement(p, r, shape, crops) if shown else None
     return {
         "id": r.id,
         "slot": r.slot,
@@ -591,6 +614,7 @@ def render_view(db: Session, r: Render, renders: list[Render], lead: int | None)
         "etsy_shape": shape,
         "lead": r.id == lead,
         "crops": crops,
+        "enlarged": round(stretch, 1) if stretch and stretch > SOFT_ENLARGEMENT else None,
         "alternatives": swap_choices(db, renders, r) if shown or r.status == "failed" else [],
         "exports": r.exports_json,
     }
@@ -606,7 +630,7 @@ def product_view(db: Session, product_id: int) -> dict:
         "design_size": [p.design_w, p.design_h],
         "resolution": resolution(p.kind, p.design_w, p.design_h, p.repeat_in or DEFAULT_SETTINGS["pattern_repeat_in"]),
         "gaps": p.gaps_json,
-        "renders": [render_view(db, r, renders, lead) for r in renders],
+        "renders": [render_view(db, p, r, renders, lead) for r in renders],
     }
 
 

@@ -353,7 +353,7 @@ function SlotCard({
         dim={r.decision === "rejected"}
         onOpen={r.preview ? onView : undefined}
       >
-        {(r.lead || r.gap) && (
+        {(r.lead || r.gap || r.enlarged) && (
           <div className="absolute top-3 left-3 flex gap-1.5">
             <SlotChips r={r} chipClass="bg-background/75 backdrop-blur-md" />
           </div>
