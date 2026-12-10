@@ -1,6 +1,8 @@
 // Server-side calls to the API with the internal token (HANDOVER §4.3). Never import this from a client component:
 // the token must stay on the server.
 
+import { auth, googleSignIn } from "@/auth";
+
 const API_URL = process.env.API_URL ?? "http://localhost:8000";
 
 export class ApiError extends Error {
@@ -12,21 +14,23 @@ export class ApiError extends Error {
   }
 }
 
-// Until Google sign-in (later), the first ADMIN_EMAILS address is recorded on approvals, fixes and the audit log.
-function actingUser(): string {
+// Recorded on approvals, fixes and the audit log: the signed-in account with Google sign-in (auth.ts); behind the
+// password, the first ADMIN_EMAILS address.
+async function actingUser(): Promise<string> {
+  if (googleSignIn()) return (await auth())?.user?.email ?? "";
   return (process.env.ADMIN_EMAILS ?? "").split(",")[0]?.trim() ?? "";
 }
 
-function headers(extra?: HeadersInit): Headers {
+async function headers(extra?: HeadersInit): Promise<Headers> {
   const h = new Headers(extra);
   h.set("Authorization", `Bearer ${process.env.INTERNAL_API_TOKEN ?? ""}`);
-  const user = actingUser();
+  const user = await actingUser();
   if (user) h.set("X-User-Email", user);
   return h;
 }
 
 export async function apiRaw(path: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(`${API_URL}${path}`, { ...init, cache: "no-store", headers: headers(init.headers) });
+  return fetch(`${API_URL}${path}`, { ...init, cache: "no-store", headers: await headers(init.headers) });
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {

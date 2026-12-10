@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Suspense } from "react";
+import { auth, googleSignIn } from "@/auth";
 import { THEME_SCRIPT } from "@/lib/theme";
 import { AppNavbar, AppNavbarFallback } from "./app-navbar";
 import "./globals.css";
@@ -18,10 +20,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body>
         <Suspense fallback={<AppNavbarFallback />}>
-          <AppNavbar />
+          <Navbar />
         </Suspense>
         {children}
       </body>
     </html>
   );
+}
+
+// The bar with the signed-in account (Google sign-in, auth.ts). Read per request: a build would fix it without one.
+async function Navbar() {
+  await connection();
+  const user = googleSignIn() ? (await auth())?.user : null;
+  return <AppNavbar user={user?.email ? { email: user.email, name: user.name ?? null } : null} />;
 }

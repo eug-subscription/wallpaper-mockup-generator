@@ -4,7 +4,7 @@
 |---|---|
 | **Owner** | Eugene (admin, product decisions, approvals) |
 | **Developer & PM** | Claude, working as Claude Code in the owner's Antigravity IDE |
-| **Status (9 Dec 2026)** | Phase 0 done ([report](reports/phase-0.md)). **Phase 1 done ([report](reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded). Owner's review on the Good/Bad sheet (§2.2): round 1 13 of 20 good; **round 2 17 of 19 good** (9 and 158 excluded; 124 not a room). The owner added the test set's 25 to the library (§2.2). Round 3 and 4: 141's soft edges and curtain fixed (a per-mockup `sharp_edges` option, §2.2), then marked good. **The owner then cut the Drive library to 192 photos in two folders, "For murals" (112) and "For patterns" (80) (§2.2); 17 of the 45 were deleted.** Mockups gone from Drive are now deleted from the app. **Phase 2 done (8 Dec 2026): of the 28 left, identical on the server and the Mac, the owner approved 22 (16 for murals, 6 for patterns); 19, 35 and 243 stay Ready but unapproved, left for the end (§2.2); 3 Excluded (9, 124, 158).** **Phase 3 done ([report](reports/phase-3.md), 9 Dec 2026): the owner kept all 42 picks on 5 test designs in round 2 (10 of 10 on each mural design; bar 8 of 10), after round 1's 36 of 41 and its fixes (§2.2). Pushed and live (9 Dec 2026, 2be4c8d); the 22 approved mockups' room descriptions copied from the Mac's records (0 AI calls; identical to the Mac). ** **Phase 4 started 9 Dec 2026 with the owner's go-ahead, without Google sign-in (owner, §2.2): built, tested, and **live since 9 Dec 2026** (446a73b, with the owner's OK; migration 0002 ran; the library unchanged). A real product ran locally from upload to review (2 AI calls, under 1 cent of the $0.10 approved). Google setup done (9 Dec 2026, §11 step 12): Drive connected on the live app as the Funky Design account, output folder "Auto-Generated Designs + Mockups" picked. **Phase 4 done ([report](reports/phase-4.md), 9 Dec 2026):** the owner's first real product on the live app went from upload to Save (56 s to review, Save 1 min 32 s), and its 20 files are in Drive at the right sizes. Waiting on the owner's go-ahead for Phase 5.** |
+| **Status (9 Dec 2026)** | Phase 0 done ([report](reports/phase-0.md)). **Phase 1 done ([report](reports/phase-1.md)): 27 of 29 test rooms good on the owner's fourth review (93%; bar 80%), and both bad rooms flagged.** Test set: 26 Ready, 1 Needs a fix, 3 Excluded; 0 renders fail QA. **Phase 2 built and live ([report](reports/phase-2.md)):** the library app runs on Elestio behind a password; 20 mockups prepared on the server (10 Ready, 5 Needs a fix, 5 Excluded). Owner's review on the Good/Bad sheet (§2.2): round 1 13 of 20 good; **round 2 17 of 19 good** (9 and 158 excluded; 124 not a room). The owner added the test set's 25 to the library (§2.2). Round 3 and 4: 141's soft edges and curtain fixed (a per-mockup `sharp_edges` option, §2.2), then marked good. **The owner then cut the Drive library to 192 photos in two folders, "For murals" (112) and "For patterns" (80) (§2.2); 17 of the 45 were deleted.** Mockups gone from Drive are now deleted from the app. **Phase 2 done (8 Dec 2026): of the 28 left, identical on the server and the Mac, the owner approved 22 (16 for murals, 6 for patterns); 19, 35 and 243 stay Ready but unapproved, left for the end (§2.2); 3 Excluded (9, 124, 158).** **Phase 3 done ([report](reports/phase-3.md), 9 Dec 2026): the owner kept all 42 picks on 5 test designs in round 2 (10 of 10 on each mural design; bar 8 of 10), after round 1's 36 of 41 and its fixes (§2.2). Pushed and live (9 Dec 2026, 2be4c8d); the 22 approved mockups' room descriptions copied from the Mac's records (0 AI calls; identical to the Mac). ** **Phase 4 started 9 Dec 2026 with the owner's go-ahead, without Google sign-in (owner, §2.2): built, tested, and **live since 9 Dec 2026** (446a73b, with the owner's OK; migration 0002 ran; the library unchanged). A real product ran locally from upload to review (2 AI calls, under 1 cent of the $0.10 approved). Google setup done (9 Dec 2026, §11 step 12): Drive connected on the live app as the Funky Design account, output folder "Auto-Generated Designs + Mockups" picked. **Phase 4 done ([report](reports/phase-4.md), 9 Dec 2026):** the owner's first real product on the live app went from upload to Save (56 s to review, Save 1 min 32 s), and its 20 files are in Drive at the right sizes. Waiting on the owner's go-ahead for Phase 5.** **Phase 5 started 10 Dec 2026, without preparing the library (owner, §2.2):** Google sign-in built for one account (§2.2, §9); it turns on when the sign-in values are on Elestio (§11 step 13). |
 | **Plan page** | https://claude.ai/artifact/BoTwmsD14pQZg4ZGsKJCXD (owner-only). Where it differs, this file wins. |
 
 This file is the single source of truth: context, decisions, architecture, phases, setup steps, risks. Keep it updated as decisions change. Record new decisions in §2 with a date.
@@ -103,8 +103,10 @@ Upload one design and get **10 matching mockups in about 20 seconds**. Review th
 - **Choosing the 10, as built** (Phase 3, 9 Dec 2026; HANDOVER §6): each room is described once from its plate, so the old wallpaper's themes and colours don't count (a third call at preparation, kept in the descriptor and the record; mockups prepared earlier are described when first chosen from, about $0.001 each). A design is described from a copy at most 1024 px on the long side, which is all `POST /choose` accepts; one text-only call then rates every room in the design's folder against it. Code adds palette and light terms, fills the slots in listing order, keeps a room that's the only one with a person, a pet or a candid look for that slot, and lets one detail slot be a close-up crop of a wide pick. The model garbles enums and colour lists at times, so code maps its words (§6.1). The test sheet renders at the plate preview's size (1600 px), since a 4K render needs 2 GB and the owner's Mac was swapping.
 - **Person, pet and candid slots only when the room suits; close-ups with some furniture** (owner, 9 Dec 2026, from the first Phase 3 sheet): in "For murals" there's one room each with a person, a pet and a candid look, and the model rated them poorly for some designs, so those slots are filled only when the room is rated at least 0.6 of 1, otherwise with the next best room. The same bar now applies to every slot: in round 2's first pass, the patterns folder's only wide room (rated 0.38, "too formal") became the kids' dog pattern's hero over a kids' room rated 0.77. The rating prompt now says people and pets in a photo are welcome, because the model had marked rooms down for them. A detail close-up cropped from a wide shot includes some furniture or floor at its lower edge, not only wallpaper (§6.3).
 - **Murals with a main subject skip narrow walls** (9 Dec 2026, from the owner's round-1 marks: 36 of 41 picks kept; the rider mural's "head cut off" on walls showing 33% and 44% of the artwork, while every room kept showed at least 68%): the design description says whether a mural has a main subject that must stay whole (`focal`: a figure, an animal or a building that would look wrong cut in half; not leaves, flowers, landscapes or abstract art, which the model at first counted for the banana-leaf mural). Such a mural skips rooms whose wallpaper area would show less than 60% of the artwork, and gets no close-up crop. Abstract and all-over murals are unchanged (the owner kept their crops' rooms).
-- **Until Google sign-in** the whole web app is behind HTTP basic auth (`WEB_PASSWORD`, any user name), and the first `ADMIN_EMAILS` address is recorded on approvals, exclusions, fixes and the audit log. The API accepts only the web app's server (`INTERNAL_API_TOKEN`).
-- **No Google sign-in in Phase 4** (owner, 9 Dec 2026: "we do not need google sign in yet"). The app stays behind the password above, with no allowlist or roles; sign-in moves to later (Phase 5's setup C or after). Save to Drive stays in Phase 4 (owner's choice the same day), so the OAuth client and Picker key are still needed (§11 step 12), only for the Drive connection.
+- **Until Google sign-in is switched on** (§11 step 13) the whole web app is behind HTTP basic auth (`WEB_PASSWORD`, any user name), and the first `ADMIN_EMAILS` address is recorded on approvals, exclusions, fixes and the audit log. The API accepts only the web app's server (`INTERNAL_API_TOKEN`).
+- **No Google sign-in in Phase 4** (owner, 9 Dec 2026: "we do not need google sign in yet"). The app stays behind the password above, with no allowlist or roles; sign-in moves to later (Phase 5's setup C or after). Save to Drive stays in Phase 4 (owner's choice the same day), so the OAuth client and Picker key are still needed (§11 step 12), only for the Drive connection. Sign-in was built in Phase 5 (10 Dec 2026, below).
+- **Phase 5 without preparing the library** (owner, 10 Dec 2026: "we won't do all automatically mockups. we will do it later one by one or all together, but by ops team"). The other photos in Drive (about 164, about $24) are prepared later by ops from the Library (Prepare, Approve, Exclude, the fixer), not by Claude in Phase 5; Auto-prepare stays off. The picking test on the full library and the Nano Banana 3 test ([NANO_BANANA_3_TEST.md](NANO_BANANA_3_TEST.md)) wait for that. Phase 5 keeps the rest: sign-in, error alerts, backups, cleanup, the ops guide.
+- **Google sign-in, one account** (owner, 10 Dec 2026: "we need only one email"; it "do[es] everything"). Auth.js with Google (`web/auth.ts`); only the addresses in `ADMIN_EMAILS` get in, set to the shop's Gmail account, the one Drive is connected as. No roles, no Users screen and no `users` table in use: one account, and the list lives in `ADMIN_EMAILS`. Google must say it checked the address, and the list is checked on every request, so an address taken out of it loses access at once. Sign-in is on when `AUTH_SECRET` and the Google client are set; until then the password stays (so a deploy before the values are on the server changes nothing). The audit log records the signed-in address. Sessions last 30 days (Auth.js's default, renewed as the app is used). Google always shows its account chooser, so a refused account can switch; a refusal says the account has no access without naming the allowed one. The sign-in page is a card with one button: HeroUI Pro has no sign-in template or component (its React templates are Dashboard, Mail, Finance, Chat and CRM). Sign out is in the account menu at the right of the top bar.
 - **Products and review, as built** (Phase 4, 9 Dec 2026; §4.4, §4.5, §7):
   - **One table for designs and products:** a product holds its design (kept as uploaded in `designs/<id>/`, up to 200 MB, sent to the API as the raw request body; a turn chosen on New product is applied as it's read, below). The model only gets a copy at most 1024 px.
   - **No size for murals:** a mural always covers the wall (owner, 8 Dec 2026), so New product asks for a size only for patterns (the repeat width, default 28 in).
@@ -228,7 +230,7 @@ The API owns the database; the web app never talks to Postgres directly. The web
 
 ### 4.4 Data model (as built through Phase 4)
 ```
-users            id, email (unique), name, role [admin|operator], active, created_at      -- unused until sign-in
+users            id, email (unique), name, role [admin|operator], active, created_at      -- unused: sign-in allows ADMIN_EMAILS (§2.2)
 settings         key, value_json        -- pattern_repeat_in=28, auto_prepare (ceiling_ft dropped 10 Dec 2026: never read)
 mockups          id, drive_file_id, drive_md5, name, width, height, in_drive,
                  state [new|preparing|ready|needs_fix|excluded|failed], confidence, issues_json,
@@ -286,7 +288,7 @@ GET  /library/gaps               per folder: what a set of 10 needs against the 
 GET  /costs?period=              month | last_month | 30d | all: AI spend by provider, per day, by purpose and by model; unit costs, activity, kie.ai balance
 GET|PUT /settings                admin: pattern_repeat_in, auto_prepare
 GET  /about                      Settings' read-only facts: live commit, AI models, disk space, slot plan, export sizes
-GET|POST|DELETE /users           admin (with sign-in, later)
+GET|POST|DELETE /users           not built: one account, in ADMIN_EMAILS (owner, 10 Dec 2026, §2.2)
 GET  /drive                      the connection: configured, connected, email, output folder
 POST /drive/oauth                {code, redirect_uri}: the API swaps Google's code for a refresh token (stored encrypted)
 POST /drive/token                a short-lived drive.file access token for Google Picker
@@ -310,8 +312,8 @@ BIND_IP=127.0.0.1              # 172.17.0.1 on Elestio
 WORKERS=1                      # jobs at a time: 1 by default, 2 on the 8 GB server (set on Elestio)
 APP_ENCRYPTION_KEY=            # encrypts the stored Drive refresh token
 INTERNAL_API_TOKEN=            # web -> api
-ADMIN_EMAILS=                  # bootstrap admins, comma-separated
-WEB_PASSWORD=                  # basic auth for the whole web app until Google sign-in (later, §2.2)
+ADMIN_EMAILS=                  # the Google accounts that may sign in (comma-separated; one, §2.2)
+WEB_PASSWORD=                  # basic auth for the whole web app while sign-in is off (AUTH_SECRET empty)
 AI_PROVIDER=kie                # kie | google (§4.8)
 KIE_API_KEY=
 AI_VISION_MODEL=gemini-3-8-flash
@@ -323,7 +325,7 @@ MOCKUPS_FOLDER_ID=1FJRUwDHGhvdWez5-w_alauHxK2So2RIQ
 TESTSET_FOLDER_ID=
 OUTPUT_FOLDER_ID=1mLa9uywfucy4FDdBKz27Et7X_DeHpXBX
 AUTH_URL=https://mockups.example.com
-AUTH_SECRET=
+AUTH_SECRET=                   # openssl rand -base64 32; with the Google client it turns sign-in on
 AUTH_GOOGLE_ID=
 AUTH_GOOGLE_SECRET=
 GOOGLE_PICKER_API_KEY=         # browser API key restricted to the Picker API and the app's domain
@@ -457,10 +459,10 @@ As built (Phase 3): a slot takes a room only when it suits the design, rated at 
 - **Admin** (owner): everything an operator can do, plus the library, fixer, settings, Drive connection and users.
 - **Operator** (ops): new product, review, save, history.
 
-Roles come with Google sign-in, which the owner moved out of Phase 4 (9 Dec 2026, §2.2). Until then everyone behind the password can do everything.
+Not built: one Google account signs in, and it can do everything (owner, 10 Dec 2026, §2.2). Behind the password, before sign-in is switched on, the same.
 
 ### 7.2 Screens
-1. **Sign in** with Google; app allowlist by email. *(Later: §2.2.)*
+1. **Sign in** with Google, for the `ADMIN_EMAILS` accounts only (one, §2.2). Every page sends a signed-out visitor here and back afterwards; Sign out is in the account menu at the right of the top bar.
 2. **New product:** drop a design (shown large beside the form on wide screens); turn it in quarter turns if it's sideways (Rotate left, Rotate right); choose pattern or mural; the repeat width in inches for a pattern (default 28; a mural covers each wall); SKU; name. Shows a resolution warning when a typical room would enlarge the design, and a note when a close-up would enlarge it more than 1.5× (§2.2): a pattern below 32 and 43 px per inch at its repeat (a 28 in repeat: 896 and 1204 px wide); a mural below 17 and 26 on a typical 128 × 100 in mural wall (a 3:2 mural: 1700 and 2600 px high). Worded as the file's size in px against the size needed.
 3. **Progress:** live status per slot (selecting → rendering → QA). While rooms are picked, 10 placeholder cards with a halftone wave; then each slot shows its bare room under the wave, and its render is hung over it in drops as it lands (§2.2). A status line with the time so far.
 4. **Review grid:** the 10 renders in slot order, each with its slot label and room (the AI's reason on hover), "Soft" where its exports stretch the design more than 1.5× (§2.2), under a compact header with the design's thumbnail (§2.2) and a pencil to edit the SKU and name until Save makes the Drive folder. Clicking a render opens the full-screen viewer: zoom and pan (the full-size render once zoomed past the preview), the slots in turn, Approve and Reject, the tools below (in popovers), and Whole | Etsy | Shopify (the export's frame, dragged to reposition it; Etsy's shape beside it). Per image:
@@ -475,7 +477,7 @@ Roles come with Google sign-in, which the owner moved out of Phase 4 (9 Dec 2026
 5. **Products (history):** every product with its design's thumbnail, as a list (sortable by SKU, approved and date) or a grid; status tabs, Murals / Patterns and a search by SKU or name; an icon opens each saved product's Drive folder (§2.2).
 6. **Admin, library:** mockups by state (To review, Approved, Excluded, Not prepared; Preparing and Failed while they hold any) and folder. Each card shows the room on its folder's review design and what keeps it out of use, with **Approve** and **Exclude** while it's to review. Auto-prepare (asks first when it would also prepare the photos already listed), Sync with Drive (says what changed), and Prepare the next N, with the cost (§2.2). A **Gaps** tab: what each folder's approved rooms can't supply for a set of 10 (§6.5). The mockup's page has the checkerboard, the issues, the descriptor and the same buttons.
 7. **Admin, fixer:** drag the four wall corners; brush wall in or out, freehand or in straight lines; zoom and move the photo; set the ceiling height; re-prepare (§2.2).
-8. **Admin, settings:** **Connect Drive** (OAuth + Picker; Disconnect asks first), defaults (the pattern repeat can change; the ceiling height is shown), export sizes and the format (WebP or JPG), the slot plan, and System: live version, AI models, disk space (§2.2). Users and roles come with sign-in. The library-gaps report is on the Library's Gaps tab.
+8. **Admin, settings:** **Connect Drive** (OAuth + Picker; Disconnect asks first), defaults (the pattern repeat can change; the ceiling height is shown), export sizes and the format (WebP or JPG), the slot plan, and System: live version, AI models, disk space (§2.2). No Users section: one account, in `ADMIN_EMAILS` (§2.2). The library-gaps report is on the Library's Gaps tab.
 9. **Costs:** what the app spent on AI in a period (This month, Last month, Last 30 days, All time): the total, kie.ai and fal.ai, and kie.ai's balance (whole account); spend per day by provider; what it went on (preparing mockups, products, the estimate before recording began); unit costs (per prepared mockup, per product, per saved image); activity (mockups prepared, products made, images saved); what each service is used for (on hover); a Details drawer with the spend by model and image size and how it's counted (§2.2).
 
 ### 7.3 Statuses
@@ -522,7 +524,7 @@ Product: `selecting → rendering → review → saving → saved` (or `failed`)
 
 **To confirm in Phase 4:** that a Picker-selected folder grants enough access under `drive.file` to create children. **Confirmed 9 Dec 2026:** the folder picked on the live app passes the check (`canAddChildren`), and the first real Save created its product folder, subfolders and 20 files there. The fallback isn't needed. **Fallback:** the app creates its own top-level folder "Auto-Generated Designs + Mockups (app)", which `drive.file` can always write to, and tells the owner.
 
-**Sign-in (later, §2.2):** Auth.js Google provider (openid, email, profile), with the app allowlist on top. The same Google Cloud project, audience (External, In production) and OAuth client serve both flows.
+**Sign-in (built 10 Dec 2026, §2.2):** Auth.js Google provider (openid, email, profile), with the `ADMIN_EMAILS` list on top (`web/auth.ts`, `web/proxy.ts`). The same Google Cloud project, audience (External, In production) and OAuth client serve both flows; sign-in comes back to `AUTH_URL/api/auth/callback/google`. A JWT session cookie, signed and encrypted with `AUTH_SECRET`; no database tables. The web app passes the signed-in address to the API as the acting user.
 
 ---
 
@@ -570,10 +572,12 @@ Each phase ends with `docs/reports/phase-N.md` (what's done, how to see it, test
 - **Done when:** a complete product (upload → review → Save) works end to end without leaving the app, and the files appear correctly in Drive. **Done 9 Dec 2026:** the owner's first live product (TESY-1), 10 Etsy and 10 Shopify files in Drive.
 
 ### Phase 5: Launch (1 day)
-- **Prepare the rest of the library** (164 photos since the owner's Drive change: 94 for murals, 70 for patterns; about $24, 2 at a time on the server), turn `auto_prepare` on, and repeat the Phase 3 selection test on the full library. **Owner:** goes through the new mockups once, and looks again at 19, 35 and 243 (§2.2).
-- Production settings, custom domain, error alerts, a tested database-backup restore, and cleanup of old renders (delete renders and exports 30 days after a product's last save; templates kept).
+Started 10 Dec 2026. Preparing the library moved to ops, later (owner, 10 Dec 2026, §2.2); it stays below as the record of what's left for them.
+- **Done 10 Dec 2026: Google sign-in** for one account (§2.2, §9). It switches on when the owner has done §11 step 13.
+- *Ops, later, not in Phase 5:* **prepare the rest of the library** (164 photos since the owner's Drive change: 94 for murals, 70 for patterns; about $24, 2 at a time on the server), one by one or all together (Auto-prepare is their choice), then repeat the Phase 3 selection test on the full library. **Owner:** looks again at 19, 35 and 243 (§2.2).
+- Production settings, custom domain, error alerts (next), a tested database-backup restore, and cleanup of old renders (delete renders and exports 30 days after a product's last save; templates kept).
 - `docs/OPS_GUIDE.md`: a one-page guide for ops replacing the ClickUp doc, plus a 30-minute walkthrough script.
-- **Owner:** setup C (domain, sign-in, users); runs 10 real products through both the app and the old process, and compares.
+- **Owner:** setup C (domain, sign-in); runs 10 real products through both the app and the old process, and compares.
 - **Done when:** the team stops using the ChatGPT process.
 
 ---
@@ -619,7 +623,7 @@ Everything here needs the owner's identity, payment details or the Funky Design 
 
 ### C. Before launch (about 30 min)
 11. **Address:** pick a subdomain (e.g. `mockups.<domain>`). Add a DNS **A record** pointing to the VM's IPv4, then add the custom domain on the Elestio pipeline; SSL is automatic.
-12. **The Drive connection** (needed in Phase 4; Google sign-in comes later and adds one redirect URI). **Done 9 Dec 2026.**
+12. **The Drive connection** (needed in Phase 4; Google sign-in adds one redirect URI, step 13). **Done 9 Dec 2026.**
     - In the Google Cloud console → **Google Auth Platform → Branding**: app name *Mockup Generator*, a support email, the shop's home page and privacy policy links, its domain under authorised domains, and a developer contact email. **Publish app** stays greyed out until all of these are filled. No logo: a logo makes Google review the app first.
     - **Audience:** External, then **Publish app** (In production). In Testing, only listed test users can connect, and the connection expires after 7 days.
     - **APIs & Services → Library:** enable the **Google Picker API** (and the Google Drive API).
@@ -627,7 +631,9 @@ Everything here needs the owner's identity, payment details or the Funky Design 
     - **Credentials → Create credentials → API key**, restricted to the websites `https://mockup-generator-u48865.vm.elestio.app/*` and `http://localhost:3000/*` and to the **Google Picker API** → `GOOGLE_PICKER_API_KEY`. Put the project number in `GOOGLE_CLOUD_PROJECT_NUMBER`.
     - On Elestio also set `AUTH_URL=https://mockup-generator-u48865.vm.elestio.app` and `APP_ENCRYPTION_KEY` (generate with `openssl rand -base64 32 | tr '+/' '-_'`). Locally `AUTH_URL=http://localhost:3000`.
     - Then, in the app: **Settings → Connect Drive** as the Funky Design account (tick the Google Drive box on Google's consent screen; Google shows each permission as its own checkbox) → **Pick the output folder** → "Auto-Generated Designs + Mockups".
-13. **Users:** the owner's email first (admin); ops emails at handover (operators).
+13. **Sign-in** (Phase 5, one account, §2.2):
+    - Google Cloud console → **Google Auth Platform → Clients** → the web client → **Authorised redirect URIs** → add `https://mockup-generator-u48865.vm.elestio.app/api/auth/callback/google` and `http://localhost:3000/api/auth/callback/google` → **Save** (later also the custom domain's).
+    - On the Elestio pipeline's environment: `ADMIN_EMAILS` = the shop's Gmail account (the one Drive is connected as), then `AUTH_SECRET` (generate with `openssl rand -base64 32`). Sign-in switches on with the next restart; `WEB_PASSWORD` can stay, since it's used only while sign-in is off. Locally the same two in `.env` turn it on for `make dev`.
 
 ---
 
