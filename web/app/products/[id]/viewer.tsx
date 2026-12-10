@@ -406,7 +406,7 @@ function SlotView({
           </div>
         )}
         {busy && <div className="halftone" />}
-        {frame === "etsy" && canEdit && !r.lead && (
+        {frame === "etsy" && canEdit && (
           // over the image, so the toolbar doesn't shift; a click hands focus back, as on the view control
           <div
             className={`${PILL} absolute bottom-3 left-1/2 -translate-x-1/2`}
@@ -414,20 +414,27 @@ function SlotView({
             onPointerUp={() => stage.current?.focus({ preventScroll: true })}
             onDoubleClick={(e) => e.stopPropagation()}
           >
-            <Segment
-              aria-label="Etsy shape"
-              size="sm"
-              variant="ghost"
-              isDisabled={busy || pending}
-              selectedKey={r.etsy_shape ?? "landscape"}
-              onSelectionChange={(k) => run(() => setEtsyShape(r.id, k as EtsyShape))}
-            >
-              {SHAPES.map((s) => (
-                <Segment.Item key={s.id} id={s.id}>
-                  {s.label}
-                </Segment.Item>
-              ))}
-            </Segment>
+            {r.lead ? (
+              // the listing's first photo has no choice: said where the choice would be
+              <span className="px-2.5 py-1 text-sm whitespace-nowrap">
+                4:3 <span className="text-muted">· always for first photo</span>
+              </span>
+            ) : (
+              <Segment
+                aria-label="Etsy shape"
+                size="sm"
+                variant="ghost"
+                isDisabled={busy || pending}
+                selectedKey={r.etsy_shape ?? "landscape"}
+                onSelectionChange={(k) => run(() => setEtsyShape(r.id, k as EtsyShape))}
+              >
+                {SHAPES.map((s) => (
+                  <Segment.Item key={s.id} id={s.id}>
+                    {s.label}
+                  </Segment.Item>
+                ))}
+              </Segment>
+            )}
           </div>
         )}
         {loadingFull && (
