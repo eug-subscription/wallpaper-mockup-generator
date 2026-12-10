@@ -1,5 +1,5 @@
 "use server";
-// Drive connection actions (HANDOVER §9), run on the server with the internal API token.
+// Settings actions: the Drive connection (HANDOVER §9) and the defaults, run on the server with the internal API token.
 import { refresh } from "next/cache";
 import { api, ApiError } from "@/lib/api";
 import type { ActionResult } from "@/lib/types";
@@ -35,5 +35,15 @@ export async function disconnect(): Promise<ActionResult> {
     return failed(e);
   }
   refresh();
+  return { ok: true };
+}
+
+// The repeat a new pattern starts with (and what a pattern without one uses).
+export async function setPatternRepeat(inches: number): Promise<ActionResult> {
+  try {
+    await api("/settings", { method: "PUT", body: JSON.stringify({ pattern_repeat_in: inches }) });
+  } catch (e) {
+    return failed(e);
+  }
   return { ok: true };
 }

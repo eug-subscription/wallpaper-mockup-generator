@@ -18,18 +18,18 @@ function nameFrom(file: string): string {
 
 // Next keeps this page alive in the background (cacheComponents), state and all, so after an upload the form starts
 // again empty: a new key, applied with the navigation so the old form doesn't flash empty first.
-export function NewProductForm() {
+export function NewProductForm({ defaultRepeat }: { defaultRepeat: number }) {
   const [round, setRound] = useState(0);
-  return <Form key={round} onUploaded={() => setRound((n) => n + 1)} />;
+  return <Form key={round} defaultRepeat={defaultRepeat} onUploaded={() => setRound((n) => n + 1)} />;
 }
 
-function Form({ onUploaded }: { onUploaded: () => void }) {
+function Form({ defaultRepeat, onUploaded }: { defaultRepeat: number; onUploaded: () => void }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [size, setSize] = useState<[number, number] | null>(null);
   const [kind, setKind] = useState<Kind>("pattern");
-  const [repeat, setRepeat] = useState(28);
+  const [repeat, setRepeat] = useState(defaultRepeat); // Settings › Defaults
   const [sku, setSku] = useState("");
   const [name, setName] = useState("");
   const [ownName, setOwnName] = useState(false); // typed by the user; otherwise the name follows the file
@@ -160,7 +160,7 @@ function Form({ onUploaded }: { onUploaded: () => void }) {
               maxValue={200}
               step={0.5}
               value={repeat}
-              onChange={(v) => setRepeat(v ?? 28)}
+              onChange={(v) => setRepeat(v ?? defaultRepeat)}
             >
               <Label>Repeat width (in)</Label>
               <NumberField.Group className="max-w-40">
@@ -170,7 +170,7 @@ function Form({ onUploaded }: { onUploaded: () => void }) {
               </NumberField.Group>
               <Description>
                 One file is one repeat: {inCm(repeat)} wide
-                {size ? `, ${inCm((repeat * size[1]) / size[0])} high` : ""}. The default panel is 28 in.
+                {size ? `, ${inCm((repeat * size[1]) / size[0])} high` : ""}. The default panel is {defaultRepeat} in.
               </Description>
             </NumberField>
           ) : (

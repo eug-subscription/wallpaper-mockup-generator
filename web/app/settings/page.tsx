@@ -1,19 +1,19 @@
-// Settings (HANDOVER §7.2 screen 8): the Drive connection, the defaults, and the library-gaps report.
-import { Card, Spinner } from "@heroui/react";
+// Settings (HANDOVER §7.2 screen 8): the Drive connection, the defaults, and how the app is set up. The library-gaps
+// report moved to the Library's Gaps tab (owner, 10 Dec 2026).
+import { Spinner } from "@heroui/react";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { api } from "@/lib/api";
-import type { DriveStatus } from "@/lib/types";
-import { DriveCard } from "./drive-card";
-
-type Gaps = Record<string, { counts: Record<string, number>; short: string[]; not_described: number }>;
+import type { About, AppSettings, DriveStatus } from "@/lib/types";
+import { DriveSection } from "./drive-section";
+import { SettingsView } from "./settings-view";
 
 export default function SettingsPage({ searchParams }: PageProps<"/settings">) {
   return (
-    <main className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-6 pt-10 pb-16">
+    <main className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-6 pt-10 pb-16">
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-muted">Where finished products are saved, the defaults, and what the library lacks.</p>
+        <p className="text-sm text-muted">Where finished products are saved, the defaults, and how the app is set up.</p>
       </header>
       <Suspense fallback={<Spinner className="m-12" />}>
         <SettingsData searchParams={searchParams} />
@@ -30,16 +30,16 @@ const DRIVE_ERRORS: Record<string, string> = {
 
 async function SettingsData({ searchParams }: Pick<PageProps<"/settings">, "searchParams">) {
   await connection();
-  const [query, drive, settings, gaps] = await Promise.all([
+  const [query, drive, settings, about] = await Promise.all([
     searchParams,
     api<DriveStatus>("/drive"),
-    api<{ pattern_repeat_in: number; ceiling_ft: number }>("/settings"),
-    api<Gaps>("/library/gaps"),
+    api<AppSettings>("/settings"),
+    api<About>("/about"),
   ]);
   const err = typeof query.drive_error === "string" ? query.drive_error : null;
   return (
     <>
-      <DriveCard
+      <DriveSection
         drive={drive}
         pickerKey={process.env.GOOGLE_PICKER_API_KEY ?? ""}
         appId={process.env.GOOGLE_CLOUD_PROJECT_NUMBER ?? ""}
@@ -47,34 +47,7 @@ async function SettingsData({ searchParams }: Pick<PageProps<"/settings">, "sear
         justConnected={query.pick === "1"}
         error={err ? (DRIVE_ERRORS[err] ?? err) : null}
       />
-      <Card>
-        <Card.Header>
-          <Card.Title>Defaults</Card.Title>
-        </Card.Header>
-        <Card.Content className="text-sm">
-          <p>
-            Pattern repeat {settings.pattern_repeat_in} in ({Math.round(settings.pattern_repeat_in * 2.54)} cm) unless
-            set on the product · ceiling {settings.ceiling_ft} ft · Etsy 3000 × 2250, 2250 × 3000 or 2250 × 2250 (first
-            photo always 4:3) · Shopify 2048 × 2048 · sRGB JPG.
-          </p>
-        </Card.Content>
-      </Card>
-      <Card>
-        <Card.Header>
-          <Card.Title>Library gaps</Card.Title>
-          <Card.Description>What each folder&apos;s approved rooms can&apos;t fill well for a set of 10.</Card.Description>
-        </Card.Header>
-        <Card.Content className="flex flex-col gap-3 text-sm">
-          {Object.entries(gaps).map(([folder, g]) => (
-            <div key={folder}>
-              <p className="font-medium">
-                {folder}: {g.counts.rooms} rooms
-              </p>
-              <p className="text-muted">{g.short.length ? g.short.join(" · ") : "No gaps."}</p>
-            </div>
-          ))}
-        </Card.Content>
-      </Card>
+      <SettingsView settings={settings} about={about} />
     </>
   );
 }

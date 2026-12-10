@@ -23,8 +23,16 @@ import { AutoRefresh } from "@/lib/auto-refresh";
 import { KIND_LABEL, fileName, kindOf, title, type Kind } from "@/lib/display";
 import { Hover } from "@/lib/hover";
 import { BLOCKING, issueLabel } from "@/lib/issues";
-import { fileUrl, type ActionResult, type Library, type MockupSummary, type SyncAnswer } from "@/lib/types";
+import {
+  fileUrl,
+  type ActionResult,
+  type Library,
+  type LibraryGaps,
+  type MockupSummary,
+  type SyncAnswer,
+} from "@/lib/types";
 import { approve, exclude, prepare, prepareMany, setAutoPrepare, syncDrive } from "./actions";
+import { GapsView, shortCount } from "./gaps-view";
 
 const PREP_COST = 0.15; // dollars per preparation, roughly: the AI calls (HANDOVER §12)
 
@@ -90,15 +98,19 @@ function syncText({ status, result: c }: SyncAnswer): string {
 
 export function LibraryView({
   library,
+  gaps,
   autoPrepare,
   initialTab,
 }: {
   library: Library;
+  gaps: LibraryGaps;
   autoPrepare: boolean;
   initialTab: string;
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState(TABS.some((t) => t.id === initialTab) ? initialTab : "review");
+  const [tab, setTab] = useState(
+    initialTab === "gaps" || TABS.some((t) => t.id === initialTab) ? initialTab : "review",
+  );
   const [kind, setKind] = useState<"all" | Kind>("all");
   const [next, setNext] = useState(20);
   const [checked, setChecked] = useState<string | null>(null);
@@ -106,8 +118,8 @@ export function LibraryView({
   const { pending, error, setError, run } = useAction();
   const { mockups, counts } = library;
   const inKind = mockups.filter((m) => kind === "all" || kindOf(m.name) === kind);
-  const current = TABS.find((t) => t.id === tab)!;
-  const shown = inKind.filter(current.match);
+  const current = TABS.find((t) => t.id === tab);
+  const shown = current ? inKind.filter(current.match) : [];
   const tabs = TABS.filter((t) => t.always || t.id === tab || inKind.some(t.match));
   const usable = mockups.filter((m) => m.selectable);
   const usableMurals = usable.filter((m) => kindOf(m.name) === "murals").length;
@@ -164,7 +176,7 @@ export function LibraryView({
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
           <Tabs selectedKey={tab} onSelectionChange={(k) => choose(String(k))} className="min-w-0 max-w-full">
             <Tabs.ListContainer className="w-fit max-w-full overflow-x-auto">
-              <Tabs.List aria-label="Filter by state">
+              <Tabs.List aria-label="View">
                 {tabs.map((t) => (
                   <Tabs.Tab key={t.id} id={t.id} className="gap-2 whitespace-nowrap">
                     {t.label}
@@ -172,6 +184,12 @@ export function LibraryView({
                     <Tabs.Indicator />
                   </Tabs.Tab>
                 ))}
+                {/* not a state: what the approved rooms can't supply for a set of 10, counted in short needs */}
+                <Tabs.Tab id="gaps" className="gap-2 whitespace-nowrap">
+                  Gaps
+                  <span className="text-xs tabular-nums opacity-60">{shortCount(gaps, kind)}</span>
+                  <Tabs.Indicator />
+                </Tabs.Tab>
               </Tabs.List>
             </Tabs.ListContainer>
           </Tabs>
@@ -217,7 +235,16 @@ export function LibraryView({
           </div>
         )}
 
-        {shown.length === 0 ? (
+        {tab === "gaps" ? (
+          <GapsView
+            gaps={gaps}
+            kind={kind}
+            show={(t, k) => {
+              setKind(k);
+              choose(t);
+            }}
+          />
+        ) : shown.length === 0 ? (
           <div className="flex flex-col items-center gap-1 rounded-3xl bg-surface-secondary px-6 py-16 text-center">
             <p className="font-medium">Nothing here</p>
             <p className="text-sm text-muted">No mockups in this view{kind === "all" ? "" : " for this folder"}.</p>

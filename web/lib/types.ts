@@ -157,6 +157,32 @@ export type DriveStatus = {
   connected_at?: string | null;
 };
 
+export type AppSettings = { pattern_repeat_in: number; auto_prepare: boolean };
+
+// GET /about: how the app is set up, for Settings (api/about.py)
+export type About = {
+  version: { commit: string | null; started_at: string };
+  ai: { provider: string; vision: string[]; image: string; masks: string };
+  disk: { total: number; free: number; folders: Record<string, number> };
+  slots: { slot: number; need: string; label: string }[];
+  suits: number;
+  max_per_room_type: number;
+  exports: { etsy: Record<EtsyShape, [number, number]>; shopify: [number, number]; etsy_max_bytes: number };
+  ceiling_in: number;
+  ceiling_tolerance: number;
+};
+
+// GET /library/gaps, per folder ("For murals", "For patterns"); `rows` is the Library's Gaps table (api/choose.py)
+export type GapRow = {
+  need: "rooms" | "wide" | "detail" | "person" | "pet" | "candid" | "themed" | "kids";
+  slots: number[];
+  have: number | null; // approved rooms that have it; null for themed rooms (that depends on the design)
+  needs: number | null;
+  products_short: number | null; // of the folder's latest products, those that got the next best (or none) here
+};
+export type FolderGaps = { rows: GapRow[]; to_review: number; not_prepared: number; products: number };
+export type LibraryGaps = Record<string, FolderGaps>;
+
 export function previewUrl(productId: number, name: string): string {
   return `/product-files/${productId}/${name}`;
 }

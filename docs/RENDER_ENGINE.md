@@ -73,7 +73,7 @@ Implemented in `engine/prep/geometry.py`. Assumes verticals stay vertical (no ca
 - Issues: `low_line_support`, `two_walls` (from the vision model; v1 picks the larger wall and needs a fix), `geometry_implausible`.
 
 ### 3.5 Scale
-- Default: floor-to-ceiling = `ceiling_ft` (8 ft = 96 in). `px_per_in` follows from the wall height in pixels at the wall centre.
+- Default: floor-to-ceiling = `DEFAULT_CEILING_IN` (8 ft = 96 in, `engine/prep/geometry.py`; shown on Settings, not editable). `px_per_in` follows from the wall height in pixels at the wall centre.
 - The vision model's ceiling estimate replaces 8 ft only when it differs by more than 15% *(start value)*: issue `ceiling_estimated`.
 - Cross-check: the vision model's estimate of the visible wall width gives a second scale. If it disagrees with the ceiling-based one by more than 25%, raise `scale_uncertain`.
 - If the ceiling or floor line is out of frame (common: photos crop the ceiling, furniture hides the floor), scale comes from the visible-width estimate, and the missing line is placed parallel to the other one: issues `ceiling_not_visible`, `floor_not_visible`. With no estimate, `scale_unknown` (needs a fix: the admin sets it).
