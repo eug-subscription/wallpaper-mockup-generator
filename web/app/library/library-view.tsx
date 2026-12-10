@@ -1,26 +1,34 @@
 "use client";
+import { ArrowsRotateRight } from "@gravity-ui/icons";
 import {
+  AlertDialog,
   Button,
   Card,
   Chip,
+  Input,
   Label,
   NumberField,
+  Popover,
   Spinner,
   Switch,
   Tabs,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
 } from "@heroui/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
 import { KIND_LABEL, fileName, kindOf, title, type Kind } from "@/lib/display";
-import { BLOCKING, STATE_COLOR, STATE_LABEL, issueLabel } from "@/lib/issues";
-import { fileUrl, type ActionResult, type Library, type MockupSummary } from "@/lib/types";
-import { approve, prepare, prepareNext, setAutoPrepare, syncDrive } from "./actions";
+import { Hover } from "@/lib/hover";
+import { BLOCKING, issueLabel } from "@/lib/issues";
+import { fileUrl, type ActionResult, type Library, type MockupSummary, type SyncAnswer } from "@/lib/types";
+import { approve, exclude, prepare, prepareMany, setAutoPrepare, syncDrive } from "./actions";
 
-// `always`: shown even when empty; the rest appear only when they hold something (or are open).
+const PREP_COST = 0.15; // dollars per preparation, roughly: the AI calls (HANDOVER §12)
+
+// The first four always show; the last two only while they hold something (or are open), so the others never move.
 const TABS: { id: string; label: string; always?: boolean; match: (m: MockupSummary) => boolean }[] = [
   {
     id: "review",
@@ -29,12 +37,10 @@ const TABS: { id: string; label: string; always?: boolean; match: (m: MockupSumm
     match: (m) => (m.state === "ready" && !m.approved) || m.state === "needs_fix",
   },
   { id: "approved", label: "Approved", always: true, match: (m) => m.state === "ready" && m.approved },
-  { id: "needs_fix", label: "Needs a fix", match: (m) => m.state === "needs_fix" },
+  { id: "excluded", label: "Excluded", always: true, match: (m) => m.state === "excluded" },
+  { id: "new", label: "Not prepared", always: true, match: (m) => m.state === "new" },
   { id: "preparing", label: "Preparing", match: (m) => m.state === "preparing" },
   { id: "failed", label: "Failed", match: (m) => m.state === "failed" },
-  { id: "excluded", label: "Excluded", match: (m) => m.state === "excluded" },
-  { id: "new", label: "Not prepared", always: true, match: (m) => m.state === "new" },
-  { id: "all", label: "All prepared", match: (m) => m.state !== "new" },
 ];
 
 const KINDS: { id: "all" | Kind; label: string }[] = [
@@ -43,17 +49,43 @@ const KINDS: { id: "all" | Kind; label: string }[] = [
   { id: "patterns", label: "Patterns" },
 ];
 
+type Run = (fn: () => Promise<ActionResult>, then?: () => void) => void;
+
 function useAction() {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const run = (fn: () => Promise<ActionResult>) =>
+  const run: Run = (fn, then) =>
     start(async () => {
       const r = await fn();
       setError(r.ok ? null : r.error);
+      if (r.ok) then?.();
       router.refresh();
     });
-  return { pending, error, run };
+  return { pending, error, setError, run };
+}
+
+function dollars(n: number): string {
+  const d = n * PREP_COST;
+  return d < 1 ? `$${d.toFixed(2)}` : `$${Math.round(d)}`;
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+// What a Drive check found, for the line under the title.
+function syncText({ status, result: c }: SyncAnswer): string {
+  if (status === "waiting") return "The Drive check is queued behind other jobs; it runs shortly.";
+  if (status === "failed" || !c) return "The Drive check failed. It runs again within 15 minutes.";
+  const found = [
+    c.new && plural(c.new, "new photo"),
+    c.changed && `${c.changed} changed`,
+    c.renamed && `${c.renamed} renamed`,
+    c.removed && `${c.removed} removed`,
+  ].filter(Boolean);
+  const queued = c.queued ? ` ${plural(c.queued, "photo")} queued to prepare.` : "";
+  return `Drive checked just now: ${found.length ? found.join(", ") : "no changes"}.${queued}`;
 }
 
 export function LibraryView({
@@ -69,17 +101,29 @@ export function LibraryView({
   const [tab, setTab] = useState(TABS.some((t) => t.id === initialTab) ? initialTab : "review");
   const [kind, setKind] = useState<"all" | Kind>("all");
   const [next, setNext] = useState(20);
-  const { pending, error, run } = useAction();
+  const [checked, setChecked] = useState<string | null>(null);
+  const [syncing, startSync] = useTransition();
+  const { pending, error, setError, run } = useAction();
   const { mockups, counts } = library;
   const inKind = mockups.filter((m) => kind === "all" || kindOf(m.name) === kind);
   const current = TABS.find((t) => t.id === tab)!;
   const shown = inKind.filter(current.match);
   const tabs = TABS.filter((t) => t.always || t.id === tab || inKind.some(t.match));
+  const usable = mockups.filter((m) => m.selectable);
+  const usableMurals = usable.filter((m) => kindOf(m.name) === "murals").length;
+  const toPrepare = Math.min(next, shown.length);
 
   const choose = (key: string) => {
     setTab(key);
     router.replace(`/library?tab=${key}`, { scroll: false });
   };
+  const sync = () =>
+    startSync(async () => {
+      const r = await syncDrive();
+      setError(r.ok ? null : r.error);
+      if (r.ok) setChecked(syncText(r));
+      router.refresh();
+    });
 
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-6 pt-10 pb-16">
@@ -87,20 +131,32 @@ export function LibraryView({
       <header className="flex flex-wrap items-center justify-between gap-6">
         <div className="flex flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">Mockup library</h1>
-          <p className="text-sm text-muted">Room photos from Drive, prepared for wallpaper mockups.</p>
+          <p className="text-sm text-muted">
+            {plural(usable.length, "approved room")} to choose from: {usableMurals} for murals,{" "}
+            {usable.length - usableMurals} for patterns.{" "}
+            {syncing ? "Checking Drive…" : (checked ?? "Drive is checked every 15 minutes.")}
+          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-5">
-          <Switch isSelected={autoPrepare} onChange={(on) => run(() => setAutoPrepare(on))}>
-            <Switch.Content>
-              <span className="text-sm">Auto-prepare new photos</span>
-              <Switch.Control>
-                <Switch.Thumb />
-              </Switch.Control>
-            </Switch.Content>
-          </Switch>
-          <Button variant="outline" isPending={pending} onPress={() => run(syncDrive)}>
-            Sync with Drive
-          </Button>
+        <div className="flex items-center gap-5">
+          <AutoPrepare on={autoPrepare} unprepared={counts.new ?? 0} run={run} />
+          <Tooltip>
+            <Button
+              variant="outline"
+              aria-label="Sync with Drive"
+              isPending={syncing}
+              onPress={sync}
+              className="max-sm:w-10 max-sm:px-0"
+            >
+              {/* an icon on phones, where the header is narrow; while it runs, the line under the title says so */}
+              {syncing ? (
+                <Spinner color="current" size="sm" className="sm:hidden" />
+              ) : (
+                <ArrowsRotateRight className="sm:hidden" />
+              )}
+              <span className="hidden sm:inline">Sync with Drive</span>
+            </Button>
+            <Tooltip.Content>Check Drive for new, changed and removed photos now</Tooltip.Content>
+          </Tooltip>
         </div>
       </header>
 
@@ -136,24 +192,28 @@ export function LibraryView({
         </div>
         {error && <p className="text-sm text-danger">{error}</p>}
 
-        {tab === "new" && (counts.new ?? 0) > 0 && (
+        {tab === "new" && shown.length > 0 && (
           <div className="flex flex-wrap items-end gap-3">
             <NumberField
-              className="w-32"
+              className="w-36"
               minValue={1}
-              maxValue={500}
-              value={next}
+              maxValue={shown.length}
+              value={toPrepare}
               onChange={(v) => setNext(v ?? 1)}
             >
-              <Label>Prepare the next</Label>
+              <Label>Photos to prepare</Label>
               <NumberField.Group>
                 <NumberField.Input />
               </NumberField.Group>
             </NumberField>
-            <Button variant="secondary" isPending={pending} onPress={() => run(() => prepareNext(next))}>
-              Prepare
+            {/* the first ones shown, so the Murals or Patterns filter decides which */}
+            <Button
+              variant="secondary"
+              isPending={pending}
+              onPress={() => run(() => prepareMany(shown.slice(0, toPrepare).map((m) => m.id)))}
+            >
+              Prepare · about {dollars(toPrepare)}
             </Button>
-            <p className="pb-2 text-sm text-muted">Fresh AI calls, about $0.15 each.</p>
           </div>
         )}
 
@@ -168,7 +228,7 @@ export function LibraryView({
               tab === "new" ? (
                 <PhotoCard key={m.id} m={m} pending={pending} onPrepare={() => run(() => prepare(m.id))} />
               ) : (
-                <MockupCard key={m.id} m={m} pending={pending} onApprove={() => run(() => approve(m.id))} />
+                <MockupCard key={m.id} m={m} pending={pending} run={run} review={tab === "review"} />
               ),
             )}
           </div>
@@ -176,6 +236,55 @@ export function LibraryView({
       </div>
     </main>
   );
+}
+
+// Switching it on also prepares every photo not prepared yet, at the next Drive check, so it asks first.
+function AutoPrepare({ on, unprepared, run }: { on: boolean; unprepared: number; run: Run }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <Switch
+        isSelected={on}
+        onChange={(v) => (v && unprepared > 0 ? setAsking(true) : run(() => setAutoPrepare(v)))}
+      >
+        <Switch.Content>
+          <span className="text-sm">Auto-prepare new photos</span>
+          <Switch.Control>
+            <Switch.Thumb />
+          </Switch.Control>
+        </Switch.Content>
+      </Switch>
+      <AlertDialog.Backdrop isOpen={asking} onOpenChange={setAsking}>
+        <AlertDialog.Container>
+          <AlertDialog.Dialog className="sm:max-w-[420px]">
+            <AlertDialog.Header>
+              <AlertDialog.Icon status="warning" />
+              <AlertDialog.Heading>Turn on auto-prepare?</AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body>
+              <p>
+                It also prepares the {plural(unprepared, "photo")} not prepared yet, at the next Drive check (within 15
+                minutes). That’s about {dollars(unprepared)} in AI calls.
+              </p>
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button slot="close" variant="tertiary">
+                Cancel
+              </Button>
+              <Button slot="close" onPress={() => run(() => setAutoPrepare(true))}>
+                Turn on
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog.Backdrop>
+    </>
+  );
+}
+
+function minutesSince(iso: string | null): string {
+  const min = iso ? Math.floor((Date.now() - Date.parse(iso)) / 60000) : 0;
+  return min > 0 ? ` · ${min} min` : "";
 }
 
 function Picture({ m }: { m: MockupSummary }) {
@@ -186,8 +295,15 @@ function Picture({ m }: { m: MockupSummary }) {
         // eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized
         <img src={fileUrl(m, m.thumb)} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
       ) : (
-        <div className="flex h-full items-center justify-center text-sm text-muted">
-          {m.state === "preparing" ? <Spinner size="sm" /> : "No picture yet"}
+        <div className="flex h-full items-center justify-center text-sm text-muted">No picture yet</div>
+      )}
+      {m.state === "preparing" && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45 text-white">
+          <Spinner size="sm" color="current" />
+          {/* the time is counted on each refresh, so the server's and the browser's may differ by a minute */}
+          <span className="text-sm" suppressHydrationWarning>
+            {m.job === "started" ? `Preparing${minutesSince(m.started_at)}` : "Waiting for a free worker"}
+          </span>
         </div>
       )}
       {kind && (
@@ -199,43 +315,100 @@ function Picture({ m }: { m: MockupSummary }) {
   );
 }
 
-function MockupCard({ m, pending, onApprove }: { m: MockupSummary; pending: boolean; onApprove: () => void }) {
-  const issues = m.issues.map((i) => (BLOCKING.has(i) ? `${issueLabel(i)} (blocking)` : issueLabel(i)));
+// Under the title: why it failed, your reason for excluding it, what keeps it out of use (in red), or else why it
+// needs a fix or was excluded. Notes such as "Ceiling out of frame" stay on the mockup's page.
+function cardNote(m: MockupSummary): { text: string; danger?: boolean } | null {
+  if (m.state === "failed") return m.error ? { text: m.error, danger: true } : null;
+  if (m.excluded_by_admin) return m.exclude_reason ? { text: m.exclude_reason } : null;
+  const blocking = m.issues.filter((i) => BLOCKING.has(i));
+  if (blocking.length) return { text: blocking.map(issueLabel).join(" · "), danger: true };
+  if (m.state === "needs_fix" || m.state === "excluded")
+    return m.issues.length ? { text: m.issues.map(issueLabel).join(" · ") } : null;
+  return null;
+}
+
+function MockupCard({ m, pending, run, review }: { m: MockupSummary; pending: boolean; run: Run; review: boolean }) {
+  const note = cardNote(m);
+  const chips = m.state === "needs_fix" || m.fixed || m.excluded_by_admin;
   return (
     <Card className="gap-0 overflow-hidden p-0">
       <Picture m={m} />
       <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-baseline justify-between gap-3">
-          <Link href={`/library/${m.id}`} className="truncate font-medium" title={m.name}>
+          <Link href={`/library/${m.id}`} className="truncate font-medium" title={fileName(m.name)}>
             {title(m)}
           </Link>
           <span className="shrink-0 text-xs tabular-nums text-muted">#{m.id}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {m.approved ? (
-            <Chip size="sm" variant="soft" color="success">
-              Approved
-            </Chip>
-          ) : (
-            <Chip size="sm" variant="soft" color={STATE_COLOR[m.state]}>
-              {STATE_LABEL[m.state]}
-            </Chip>
-          )}
-          {m.fixed && <Chip size="sm">Fixed</Chip>}
-          {m.excluded_by_admin && <Chip size="sm">By hand</Chip>}
-          {m.confidence !== null && m.state !== "preparing" && (
-            <span className="ms-auto text-xs tabular-nums text-muted">{Math.round(m.confidence * 100)}%</span>
-          )}
-        </div>
-        {issues.length > 0 && <p className="line-clamp-2 text-xs text-muted">{issues.join(" · ")}</p>}
-        {m.state === "failed" && m.error && <p className="line-clamp-2 text-xs text-danger">{m.error}</p>}
-        {m.state === "ready" && !m.approved && (
-          <Button fullWidth variant="secondary" className="mt-auto" isPending={pending} onPress={onApprove}>
-            Approve
-          </Button>
+        {chips && (
+          <div className="flex flex-wrap items-center gap-2">
+            {m.state === "needs_fix" && (
+              <Chip size="sm" variant="soft" color="warning">
+                Needs a fix
+              </Chip>
+            )}
+            {m.fixed && (
+              <Hover label="Adjusted" tip="Its corners, brush or settings were changed by hand.">
+                <Chip size="sm">Adjusted</Chip>
+              </Hover>
+            )}
+            {m.excluded_by_admin && <Chip size="sm">Excluded by you</Chip>}
+          </div>
+        )}
+        {note && (
+          <p className={`line-clamp-2 text-xs ${note.danger ? "text-danger" : "text-muted"}`} title={note.text}>
+            {note.text}
+          </p>
+        )}
+        {review && (
+          <div className="mt-auto flex gap-2 pt-1">
+            {m.state === "ready" && (
+              <Button size="sm" variant="secondary" isPending={pending} onPress={() => run(() => approve(m.id))}>
+                Approve
+              </Button>
+            )}
+            <ExcludeButton id={m.id} pending={pending} run={run} />
+          </div>
         )}
       </div>
     </Card>
+  );
+}
+
+// Exclude, with an optional reason, as on the mockup's page.
+function ExcludeButton({ id, pending, run }: { id: number; pending: boolean; run: Run }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  return (
+    <Popover isOpen={open} onOpenChange={setOpen}>
+      <Button size="sm" variant="danger-soft">
+        Exclude
+      </Button>
+      <Popover.Content placement="top" className="w-72 max-w-[calc(100vw-1.5rem)]">
+        <Popover.Dialog aria-label="Exclude this room" className="p-3">
+          <form
+            className="grid gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(() => exclude(id, reason), () => setOpen(false));
+            }}
+          >
+            <Popover.Heading className="text-sm font-medium">Exclude this room?</Popover.Heading>
+            <Input
+              aria-label="Reason for excluding"
+              placeholder="Reason (optional)"
+              variant="secondary"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              autoFocus
+            />
+            <Button type="submit" size="sm" variant="danger-soft" isPending={pending}>
+              Exclude
+            </Button>
+          </form>
+        </Popover.Dialog>
+      </Popover.Content>
+    </Popover>
   );
 }
 

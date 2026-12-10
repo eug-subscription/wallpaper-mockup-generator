@@ -19,7 +19,8 @@ import { inCm } from "@/lib/units";
 import { approveAll, decide, requestFull, saveToDrive } from "../actions";
 import { RenameDialog } from "./rename-dialog";
 import { SlotMedia } from "./slot-media";
-import { BUSY, DecisionChip, Hover, SlotChips, Tool, ToolDialog, type ToolName, useAction } from "./slot-tools";
+import { Hover } from "@/lib/hover";
+import { BUSY, DecisionChip, SlotChips, Tool, ToolDialog, type ToolName, useAction } from "./slot-tools";
 import { type Frame, Viewer } from "./viewer";
 
 const SLOTS = 10;

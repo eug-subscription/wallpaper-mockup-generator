@@ -2,7 +2,7 @@
 // Library actions, run on the server with the internal API token.
 import { refresh } from "next/cache";
 import { api, ApiError } from "@/lib/api";
-import type { ActionResult, FixInput } from "@/lib/types";
+import type { ActionResult, FixInput, SyncAnswer, SyncResult } from "@/lib/types";
 
 async function run(path: string, body?: unknown): Promise<ActionResult> {
   try {
@@ -26,12 +26,19 @@ export async function prepare(id: number) {
   return run(`/mockups/${id}/prepare`);
 }
 
-export async function prepareNext(limit: number) {
-  return run("/mockups/prepare", { limit });
+export async function prepareMany(ids: number[]) {
+  return run("/mockups/prepare", { ids });
 }
 
-export async function syncDrive() {
-  return run("/mockups/sync");
+// Checks Drive now; the API waits briefly for the job, so the library can say what changed.
+export async function syncDrive(): Promise<SyncResult> {
+  try {
+    const answer = await api<SyncAnswer>("/mockups/sync", { method: "POST" });
+    refresh();
+    return { ok: true, ...answer };
+  } catch (e) {
+    return { ok: false, error: e instanceof ApiError ? e.message : "The API isn't reachable." };
+  }
 }
 
 export async function saveFix(id: number, fix: FixInput) {

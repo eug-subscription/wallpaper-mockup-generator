@@ -15,7 +15,7 @@ export function fileName(name: string): string {
 }
 
 export function title(m: { name: string; room: string | null }): string {
-  if (!m.room) return fileName(m.name);
+  if (!m.room || m.room.toLowerCase() === "none") return fileName(m.name); // "none": not a room
   const words = m.room.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

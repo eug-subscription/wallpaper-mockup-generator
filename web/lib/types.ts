@@ -17,8 +17,12 @@ export type MockupSummary = {
   error: string | null;
   template_version: number | null;
   prepared_at: string | null;
-  thumb: "thumb.jpg" | "thumb_original.jpg" | null; // checkerboard once prepared, else the photo
+  // the room on its folder's review design once prepared, else the checkerboard, else the Drive photo
+  thumb: "thumb_mural.jpg" | "thumb_pattern.jpg" | "thumb.jpg" | "thumb_original.jpg" | null;
   room: string | null; // the vision model's room type ("kids_room"), once prepared
+  exclude_reason: string | null;
+  job: string | null; // while preparing: its job's status (queued, started)
+  started_at: string | null; // and when it started
 };
 
 export type Stroke = { mode: "add" | "remove" | "wall"; r: number; points: [number, number][] };
@@ -42,12 +46,10 @@ export type MockupDetail = MockupSummary & {
   approved_by: string | null;
   approved_at: string | null;
   excluded_by: string | null;
-  exclude_reason: string | null;
   plate_size: [number, number] | null;
   corners: [number, number][] | null;
   ceiling_in: number | null;
   files: string[];
-  job: string | null;
 };
 
 export type Library = {
@@ -56,6 +58,10 @@ export type Library = {
 };
 
 export type ActionResult = { ok: true } | { ok: false; error: string };
+
+// A Drive check from the library (worker.jobs.sync_drive's counts), or "waiting" while it's behind other jobs.
+export type SyncAnswer = { status: "done" | "failed" | "waiting"; result: Record<string, number> | null };
+export type SyncResult = ({ ok: true } & SyncAnswer) | { ok: false; error: string };
 
 // Image URL through the web app's own proxy (app/files), versioned so a re-prepared mockup isn't cached stale.
 export function fileUrl(m: { id: number; prepared_at: string | null }, name: string): string {

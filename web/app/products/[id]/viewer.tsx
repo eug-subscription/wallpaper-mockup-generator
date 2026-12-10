@@ -20,6 +20,7 @@ import {
 import { Segment } from "@heroui-pro/react";
 import { Button, Kbd, Modal, Popover, Separator, Spinner, Tag, TagGroup, Tooltip } from "@heroui/react";
 import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { Hover } from "@/lib/hover";
 import { QA_LABEL, roomLabel } from "@/lib/product-display";
 import { previewUrl, type EtsyShape, type RenderView, type SlotChoices, type SwapChoice } from "@/lib/types";
 import { decide, moveCrop, requestFull, setEtsyShape, setRepeat, slotChoices, swap, tryRooms } from "../actions";
@@ -27,7 +28,6 @@ import { frameAspect } from "./slot-media";
 import {
   BUSY,
   DecisionChip,
-  Hover,
   hole,
   inFrame,
   MoveControls,
