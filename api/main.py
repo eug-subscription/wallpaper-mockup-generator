@@ -366,12 +366,24 @@ async def create_product(
     name: str,
     filename: str,
     repeat_in: float | None = None,
+    rotation: int = 0,
 ) -> dict:
-    """New product: the design file as the raw request body, the rest in the query. Queues the picks and renders."""
+    """New product: the design file as the raw request body, the rest in the query (rotation: degrees clockwise).
+    Queues the picks and renders."""
     data = await request.body()
     with session() as db:
         p = _call(
-            products.create_product, db, data, filename, kind, sku, name, repeat_in, user, get_settings().data_dir
+            products.create_product,
+            db,
+            data,
+            filename,
+            kind,
+            sku,
+            name,
+            repeat_in,
+            user,
+            get_settings().data_dir,
+            rotation=rotation,
         )
         db.commit()
         pid = p.id

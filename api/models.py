@@ -102,8 +102,10 @@ class Product(Base):
     # a pattern's repeat width (None: the setting, 28 in); a mural always covers the wall (owner, 8 Dec 2026)
     repeat_in: Mapped[float | None]
     design_file: Mapped[str] = mapped_column(String(200))  # relative to DATA_DIR
-    design_w: Mapped[int]
+    design_w: Mapped[int]  # as turned (rotation)
     design_h: Mapped[int]
+    # quarter turns clockwise chosen on New product (0, 90, 180, 270), applied as the file is read (owner, 10 Dec 2026)
+    rotation: Mapped[int] = mapped_column(default=0)
     design_json: Mapped[dict[str, Any]] = mapped_column(default=dict)  # the design descriptor (HANDOVER §6.2)
     gaps_json: Mapped[list[Any]] = mapped_column(JSON, default=list)  # slots no approved room fitted well
     status: Mapped[str] = mapped_column(String(16), default="selecting", index=True)  # PRODUCT_STATES

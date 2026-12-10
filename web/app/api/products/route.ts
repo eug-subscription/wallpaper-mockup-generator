@@ -17,6 +17,8 @@ export async function POST(request: Request) {
   });
   const repeat = form.get("repeat_in");
   if (repeat) params.set("repeat_in", String(repeat));
+  const rotation = form.get("rotation"); // degrees clockwise: the API turns the design, the file stays as it is
+  if (rotation) params.set("rotation", String(rotation));
   const res = await apiRaw(`/products?${params}`, {
     method: "POST",
     body: await file.arrayBuffer(),

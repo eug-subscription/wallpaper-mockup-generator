@@ -185,6 +185,24 @@ def test_upload_to_review(app_env):
     assert shown[1]["alternatives"] and all(a["mockup_id"] != shown[1]["mockup_id"] for a in shown[1]["alternatives"])
 
 
+def test_turned_design(app_env):
+    # turned on New product: the file stays as uploaded, and every read of it (the model's copy, the previews, the
+    # renders, Save) gets it turned, pixel for pixel
+    client, run, data_dir, *_ = app_env
+    p = new_product(client, run, rotation=90)
+    assert (data_dir / "designs" / str(p["id"]) / "design.png").read_bytes() == design_png()
+    assert p["design_size"] == [900, 450] and p["status"] == "review"
+    assert all(r["status"] in ("done", "empty") for r in p["renders"]), [r["error"] for r in p["renders"]]
+    with dbmod.session() as s:
+        turned = products.load_design(data_dir, s.get(Product, p["id"]))
+    upright = cv2.imdecode(np.frombuffer(design_png(), np.uint8), cv2.IMREAD_COLOR)
+    assert np.array_equal(turned, np.rot90(upright, k=-1))  # a quarter turn clockwise
+    img = client.get(f"/products/{p['id']}/design")
+    assert cv2.imdecode(np.frombuffer(img.content, np.uint8), 1).shape[:2] == (450, 900)
+    q = {"kind": "mural", "sku": "EM1", "name": "Waves", "filename": "waves.png", "rotation": 45}
+    assert client.post("/products", params=q, content=design_png()).status_code == 409
+
+
 def test_design_preview(app_env):
     client, run, data_dir, *_ = app_env
     p = new_product(client, run)

@@ -52,6 +52,9 @@ log = logging.getLogger(__name__)
 KINDS = ("mural", "pattern")
 DESIGN_SUFFIXES = {".jpg": ".jpg", ".jpeg": ".jpg", ".png": ".png", ".webp": ".webp"}
 MAX_DESIGN_BYTES = 200 * 1024 * 1024
+# New product can turn the design in quarter turns (owner, 10 Dec 2026). The file stays as uploaded and the turn is
+# applied as it's read: a quarter turn moves pixels without resampling them.
+ROTATIONS = {0: None, 90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 # Resolution warning (HANDOVER §2.2, §7.2), as web/lib/units.ts. It warns when a typical room of the design's folder
 # would enlarge the design, and notes close-ups enlarged more than 1.5× (owner, 9 Dec 2026). Measured on the
 # approved rooms at Etsy export size (9 Dec 2026), at the wall's nearest point:
@@ -138,10 +141,14 @@ def create_product(
     repeat_in: float | None,
     user: str,
     data_dir: Path,
+    rotation: int = 0,
 ) -> Product:
-    """Store the design as uploaded and record the product. The caller commits, then queues the select job."""
+    """Store the design as uploaded and record the product, with its turn (degrees clockwise). The caller commits,
+    then queues the select job."""
     if kind not in KINDS:
         raise ProductError("choose pattern or mural")
+    if rotation not in ROTATIONS:
+        raise ProductError("the design can only be turned by 90, 180 or 270 degrees")
     sku, name = _names(sku, name)
     if len(data) > MAX_DESIGN_BYTES:
         raise ProductError(f"the design is over {MAX_DESIGN_BYTES // 2**20} MB")
@@ -155,6 +162,8 @@ def create_product(
     if repeat_in is not None and not 2 <= repeat_in <= 200:
         raise ProductError("the repeat width must be between 2 and 200 inches")
     h, w = image.shape[:2]
+    if rotation % 180:
+        w, h = h, w
     p = Product(
         sku=sku,
         name=name,
@@ -163,6 +172,7 @@ def create_product(
         design_file="",
         design_w=w,
         design_h=h,
+        rotation=rotation,
         status="selecting",
         created_by=user,
     )
@@ -172,21 +182,22 @@ def create_product(
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"design{suffix}").write_bytes(data)  # untouched: renders resample from this file
     p.design_file = str((folder / f"design{suffix}").relative_to(data_dir))
-    audit(db, user, "product.create", "product", p.id, sku=sku, name=name, kind=kind, size=[w, h])
+    audit(db, user, "product.create", "product", p.id, sku=sku, name=name, kind=kind, size=[w, h], rotation=rotation)
     return p
 
 
 def load_design(data_dir: Path, p: Product) -> np.ndarray:
-    """The design as BGR (transparency over white)."""
+    """The design as BGR (transparency over white), turned as chosen on New product."""
     img = cv2.imread(str(Path(data_dir) / p.design_file), cv2.IMREAD_UNCHANGED)
     if img is None:
         raise ProductError("the design file is missing")
     if img.ndim == 2:
-        return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-    if img.shape[2] == 4:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    elif img.shape[2] == 4:
         a = img[..., 3:].astype(np.float32) / 255
-        return (img[..., :3] * a + 255 * (1 - a)).astype(np.uint8)
-    return img
+        img = (img[..., :3] * a + 255 * (1 - a)).astype(np.uint8)
+    turn = ROTATIONS[p.rotation]
+    return img if turn is None else cv2.rotate(img, turn)
 
 
 def design_preview(db: Session, data_dir: Path, product_id: int) -> Path:
