@@ -85,9 +85,31 @@ def summary(m: Mockup) -> dict[str, Any]:
         "error": m.error,
         "template_version": m.template_version,
         "prepared_at": m.prepared_at.isoformat() if m.prepared_at else None,
-        "thumb": thumb_name(mockup_dir(get_settings().data_dir, m.id)),
+        "thumb": card_thumb(m),
         "room": (m.descriptor_json or {}).get("room_type"),  # the vision model's room type, for the library cards
+        "exclude_reason": m.exclude_reason,
+        **preparing(m),
     }
+
+
+def card_thumb(m: Mockup) -> str | None:
+    """The library card's picture: the room with its folder's review design on it (a mural for "For murals"), so the
+    admin approves real wallpaper (owner, 10 Dec 2026); else the checkerboard, else the Drive photo."""
+    directory = mockup_dir(get_settings().data_dir, m.id)
+    kind = next((k for k, folder in choose.FOLDERS.items() if m.name.startswith(folder)), None)
+    if kind and (directory / f"preview_{kind}.jpg").is_file():
+        return f"thumb_{kind}.jpg"
+    return thumb_name(directory)
+
+
+def preparing(m: Mockup) -> dict[str, Any]:
+    """A preparation's job: queued or started, and since when, for the library card."""
+    if m.state != "preparing":
+        return {"job": None, "started_at": None}
+    job_id = queue.prepare_job_id(m.id)
+    status = queue.job_status(job_id)
+    started = queue.job_started_at(job_id) if status == "started" else None
+    return {"job": status, "started_at": started.isoformat() if started else None}
 
 
 def _plate_corners(m: Mockup) -> tuple[list[int] | None, list[list[float]] | None]:
@@ -131,12 +153,10 @@ def get_mockup(mockup_id: int, db: Db) -> dict:
         "approved_by": m.approved_by,
         "approved_at": m.approved_at.isoformat() if m.approved_at else None,
         "excluded_by": m.excluded_by,
-        "exclude_reason": m.exclude_reason,
         "plate_size": size,
         "corners": corners,
         "ceiling_in": (m.fix_json or {}).get("ceiling_in") or metrics.get("ceiling_in"),
         "files": [f for f in PREVIEWS if (folder / f).is_file()],
-        "job": queue.job_status(queue.prepare_job_id(m.id)) if m.state == "preparing" else None,
     }
 
 
@@ -145,8 +165,8 @@ def mockup_file(mockup_id: int, name: str, db: Db) -> FileResponse:
     _mockup(db, mockup_id)
     if name not in PREVIEWS:
         raise HTTPException(404, "no such file")
-    if name == "thumb_plate.jpg":
-        library.plate_thumb(mockup_dir(get_settings().data_dir, mockup_id))
+    if name in library.LAZY_THUMBS:
+        library.lazy_thumb(mockup_dir(get_settings().data_dir, mockup_id), name)
     path = mockup_dir(get_settings().data_dir, mockup_id) / name
     if not path.is_file():
         raise HTTPException(404, "no such file")
@@ -254,7 +274,9 @@ def prepare_many(body: PrepareMany, db: Db) -> dict:
 
 @router.post("/mockups/sync")
 def sync() -> dict:
-    return {"job": queue.enqueue_sync()}
+    """Check Drive now, waiting briefly so the library can say what changed (HANDOVER §7.2)."""
+    status, result = queue.sync_drive(wait=20)
+    return {"status": status, "result": result}
 
 
 @router.get("/settings")

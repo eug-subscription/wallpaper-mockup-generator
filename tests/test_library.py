@@ -293,6 +293,34 @@ def test_api_prepare_next_new(client):
     assert r.json()["queued"] == sorted([ids[1], ids[2]])  # a and b, by name
 
 
+def test_api_card_shows_real_wallpaper(client, env):
+    mural = add(drive_file_id="m", name="For murals/a.png", state="ready")
+    plain = add(drive_file_id="p", name="For patterns/b.png", state="new")
+    folder = env / "data" / "mockups" / str(mural)
+    folder.mkdir(parents=True)
+    cv2.imwrite(str(folder / "thumb.jpg"), np.zeros((48, 64, 3), np.uint8))
+    cards = {m["id"]: m for m in client.get("/mockups").json()["mockups"]}
+    assert cards[mural]["thumb"] == "thumb.jpg" and cards[plain]["thumb"] is None  # no review render yet
+    cv2.imwrite(str(folder / "preview_mural.jpg"), np.zeros((1200, 1600, 3), np.uint8))
+    assert client.get(f"/mockups/{mural}").json()["thumb"] == "thumb_mural.jpg"
+    img = client.get(f"/mockups/{mural}/files/thumb_mural.jpg")
+    assert img.status_code == 200 and cv2.imdecode(np.frombuffer(img.content, np.uint8), 1).shape[1] == 640
+
+
+def test_api_preparing_card_and_reason(client):
+    mid = add(state="ready", template_dir="mockups/1")
+    client.post(f"/mockups/{mid}/exclude", json={"reason": "not our style"})
+    card = client.get("/mockups").json()["mockups"][0]
+    assert card["exclude_reason"] == "not our style" and card["job"] is None
+    card = client.post(f"/mockups/{mid}/prepare").json()
+    assert card["job"] == "queued" and card["started_at"] is None and card["exclude_reason"] is None
+
+
+def test_api_sync_says_what_changed(client, monkeypatch):
+    monkeypatch.setattr(queue, "sync_drive", lambda wait: ("done", {"listed": 3, "new": 1}))
+    assert client.post("/mockups/sync").json() == {"status": "done", "result": {"listed": 3, "new": 1}}
+
+
 def test_api_settings(client):
     assert client.get("/settings").json()["auto_prepare"] is False
     assert client.put("/settings", json={"auto_prepare": True}).json()["auto_prepare"] is True

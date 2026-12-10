@@ -2,12 +2,14 @@
 renders and Save) and `prepare` for mockup preparation (minutes each), so a long library run never holds up a render.
 Jobs are named by import path, so the API needn't load the engine to queue them."""
 
+from datetime import datetime
 from functools import lru_cache
 
 from redis import Redis
 from rq import Callback, Queue
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
+from rq.results import Result
 
 from api.settings import get_settings
 
@@ -27,6 +29,13 @@ def prepare_job_id(mockup_id: int) -> str:
 def job_status(job_id: str) -> str | None:
     try:
         return Job.fetch(job_id, connection=redis()).get_status(refresh=False)
+    except NoSuchJobError:
+        return None
+
+
+def job_started_at(job_id: str) -> datetime | None:
+    try:
+        return Job.fetch(job_id, connection=redis()).started_at
     except NoSuchJobError:
         return None
 
@@ -59,9 +68,14 @@ def enqueue_thumbnails() -> bool:
     return True
 
 
-def enqueue_sync() -> str:
+def sync_drive(wait: int) -> tuple[str, dict | None]:
+    """Queue a Drive sync and wait up to `wait` seconds for it: ("done", its counts from worker.jobs.sync_drive),
+    ("failed", None), or ("waiting", None) while it's still behind other jobs."""
     job = Queue("default", connection=redis()).enqueue("worker.jobs.sync_drive", job_timeout=15 * 60)
-    return job.id
+    result = job.latest_result(timeout=wait)
+    if result is None:
+        return "waiting", None
+    return ("done", result.return_value) if result.type == Result.Type.SUCCESSFUL else ("failed", None)
 
 
 def enqueue_select(product_id: int) -> None:

@@ -8,6 +8,8 @@ preview_plate.jpg, preview_original.jpg   1600 px, for the fixer and the before/
 preview_mask.png      the wall mask (alpha) at 1600 px, for the fixer's overlay
 thumb.jpg             the checkerboard preview at 640 px, for the library grid
 thumb_original.jpg    the Drive photo at 640 px, made at sync before any preparation (library grid)
+thumb_plate.jpg, thumb_pattern.jpg, thumb_mural.jpg   640 px copies of preview_plate (Swap's strip) and the
+                      review renders (the library's cards), made on first request (library.lazy_thumb)
 preview_pattern.jpg, preview_mural.jpg   a review design on the wall, 1600 px; render_*.jpg at full size
 record/               the mockup's model answers, replayed when it's prepared again (engine/prep/record.py)
 
@@ -33,7 +35,9 @@ PREVIEWS = (
     "preview_mask.png",
     "thumb.jpg",
     "thumb_original.jpg",
-    "thumb_plate.jpg",  # the cleaned room at grid size, made on first request (library.plate_thumb)
+    "thumb_plate.jpg",  # made on first request (library.lazy_thumb)
+    "thumb_pattern.jpg",
+    "thumb_mural.jpg",
     "preview_pattern.jpg",
     "preview_mural.jpg",
     "render_pattern.jpg",
