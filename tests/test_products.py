@@ -744,6 +744,17 @@ def test_a_full_size_view_that_fails_is_told(app_env, monkeypatch):
     assert res.status_code == 409 and res.json()["detail"] == "its room was removed from the library"
 
 
+def test_room_images_carry_their_version(app_env):
+    # a room's images are cached for a year, and product pages asked for them without a version, so after the room
+    # was prepared again they kept showing its old plate (codebase review W5)
+    client, run, *_ = app_env
+    r = next(x for x in new_product(client, run)["renders"] if x["status"] == "done")
+    with dbmod.session() as s:
+        stamp = products.prepared_stamp(s.get(Mockup, r["mockup_id"]))
+    assert stamp and r["room_prepared_at"] == stamp
+    assert r["alternatives"] and all(c["prepared_at"] for c in r["alternatives"])
+
+
 def test_products_list_has_every_product(app_env):
     # the list used to stop at the newest 200, so older products vanished from it, its search and its tab counts
     client, run, *_ = app_env

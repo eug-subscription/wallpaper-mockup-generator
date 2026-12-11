@@ -659,6 +659,7 @@ def swap_choices(db: Session, renders: list[Render], r: Render, limit: int | Non
                     "room_type": room.get("room_type"),
                     "summary": room.get("summary", ""),
                     "thumb": "thumb_plate.jpg",  # the cleaned room, not the Drive photo with its old wallpaper
+                    "prepared_at": prepared_stamp(m),  # its images' version (render_view)
                     "try": tried.name if tried.is_file() else None,
                     "failed": tried.with_suffix(".failed").is_file(),
                 }
@@ -852,7 +853,9 @@ def enlargement(p: Product, r: Render, shape: str | None, crops: dict) -> float 
     return max(wall_ppi * s.width / (crops[k][2] * meta["size"][0]) for k, s in specs.items()) / design_ppi
 
 
-def render_view(db: Session, p: Product, r: Render, renders: list[Render], lead: int | None) -> dict:
+def render_view(
+    db: Session, p: Product, r: Render, renders: list[Render], lead: int | None, room: Mockup | None
+) -> dict:
     shape, crops = crops_of(r, r.id == lead)
     saved = in_drive(r)
     if saved:  # as exported: those files are in Drive
@@ -870,6 +873,8 @@ def render_view(db: Session, p: Product, r: Render, renders: list[Render], lead:
         "need": r.need,
         "label": r.label,
         "mockup_id": r.mockup_id,
+        # the room's preparation now: its images' version in their address, as they're cached for a year
+        "room_prepared_at": prepared_stamp(room) if room is not None else None,
         "room_type": r.room_type,
         "crop": r.crop,
         "gap": r.gap,
@@ -904,6 +909,7 @@ def product_view(db: Session, product_id: int) -> dict:
     p = _product(db, product_id)
     renders = renders_of(db, product_id)
     lead = lead_id(renders)
+    rooms = _rooms(db, renders)
     return product_summary(p, renders) | {
         "repeat_in": p.repeat_in,
         "design": p.design_json,
@@ -912,7 +918,7 @@ def product_view(db: Session, product_id: int) -> dict:
             p.kind, p.design_w, p.design_h, p.repeat_in or float(setting(db, "pattern_repeat_in"))
         ),
         "gaps": p.gaps_json,
-        "renders": [render_view(db, p, r, renders, lead) for r in renders],
+        "renders": [render_view(db, p, r, renders, lead, rooms.get(r.mockup_id)) for r in renders],
     }
 
 

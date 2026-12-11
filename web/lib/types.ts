@@ -101,6 +101,7 @@ export type SwapChoice = {
   room_type: string | null;
   summary: string;
   thumb: string;
+  prepared_at: string | null; // its images' version (fileUrl)
   try: string | null;
   failed: boolean;
 };
@@ -113,6 +114,7 @@ export type RenderView = {
   need: string;
   label: string;
   mockup_id: number | null;
+  room_prepared_at: string | null; // the room's preparation now: its images' version (fileUrl)
   room_type: string | null;
   crop: string | null;
   gap: boolean;

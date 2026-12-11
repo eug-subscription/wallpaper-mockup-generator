@@ -22,7 +22,7 @@ import { Button, Kbd, Modal, Popover, Separator, Spinner, Tag, TagGroup, Tooltip
 import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Hover } from "@/lib/hover";
 import { QA_LABEL, roomLabel } from "@/lib/product-display";
-import { previewUrl, type EtsyShape, type RenderView, type SlotChoices, type SwapChoice } from "@/lib/types";
+import { fileUrl, previewUrl, type EtsyShape, type RenderView, type SlotChoices, type SwapChoice } from "@/lib/types";
 import { decide, moveCrop, requestFull, setEtsyShape, setRepeat, slotChoices, swap, tryRooms } from "../actions";
 import { frameAspect } from "./slot-media";
 import {
@@ -173,7 +173,10 @@ function SlotView({
   const picked = swapping?.pick ? choices?.choices.find((c) => c.mockup_id === swapping.pick) : undefined;
   const waiting = (choices?.choices ?? []).filter((c) => tried.includes(c.mockup_id) && !c.try && !c.failed).length;
   const trySrc = picked?.try ? previewUrl(productId, picked.try) : null;
-  const plateSrc = picked && !picked.try ? `/files/${picked.mockup_id}/preview_plate.jpg` : null; // under the wave
+  const plateSrc = // under the wave
+    picked && !picked.try
+      ? fileUrl({ id: picked.mockup_id, prepared_at: picked.prepared_at }, "preview_plate.jpg")
+      : null;
   const shownRoom = picked ? `${roomLabel(picked.room_type)} #${picked.mockup_id}` : room;
   const askFor = (ids: number[]) => {
     if (!ids.length) return;
@@ -587,7 +590,11 @@ function SlotView({
               <RoomButton
                 key={c.mockup_id}
                 label={`${roomLabel(c.room_type)} #${c.mockup_id}`}
-                src={c.try ? previewUrl(productId, c.try) : `/files/${c.mockup_id}/${c.thumb}`}
+                src={
+                  c.try
+                    ? previewUrl(productId, c.try)
+                    : fileUrl({ id: c.mockup_id, prepared_at: c.prepared_at }, c.thumb)
+                }
                 on={swapping.pick === c.mockup_id}
                 working={tried.includes(c.mockup_id) && !c.try && !c.failed}
                 onPress={() => pickRoom(c)}

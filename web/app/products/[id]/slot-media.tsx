@@ -2,7 +2,7 @@
 // A slot's picture on the product page. While it works: the halftone wave, over the bare room once one is picked.
 // When a render arrives, it is hung over what was there in drops, like wallpaper (app/globals.css).
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
-import { previewUrl, type RenderView } from "@/lib/types";
+import { fileUrl, previewUrl, type RenderView } from "@/lib/types";
 
 const DROPS = 4;
 
@@ -58,7 +58,9 @@ export function SlotMedia({
   const { shown, under, hanging, hung } = useHang(r?.preview ? previewUrl(productId, r.preview) : null);
   const [fx, fy, fw, fh] = r?.frame ?? [0, 0, 1, 1];
   const ar = r ? frameAspect(r) : 4 / 3;
-  const plate = r?.mockup_id ? `/files/${r.mockup_id}/preview_plate.jpg` : null;
+  const plate = r?.mockup_id
+    ? fileUrl({ id: r.mockup_id, prepared_at: r.room_prepared_at }, "preview_plate.jpg")
+    : null;
 
   return (
     // no background of its own: a photo narrower or wider than 4:3 sits on the card, which keeps its outline
