@@ -1,7 +1,8 @@
 """Errors shown under the bell in the top bar (HANDOVER §2.2; owner, 10 Dec 2026: in the app, not by email).
 
 Recorded from failed background jobs (RQ's failed-job registries, read every minute by worker.jobs.watch, which also
-sees a job whose worker was killed for memory or ran past its timeout), the API's own unhandled errors, the web app's
+sees a job whose worker was killed for memory or ran past its timeout, and then runs the failure callback RQ didn't,
+so its product, slot or mockup isn't left busy), the API's own unhandled errors, the web app's
 server errors (POST /alerts), products stuck in a busy state, and low disk space. The same error again within an hour,
 while unread, counts up on its row instead of adding one.
 """
@@ -26,6 +27,9 @@ KEEP = timedelta(days=90)
 DISK_LOW_BYTES = 5 * 1024**3
 QUEUES = ("default", "prepare")
 BUSY = {"selecting": "picking rooms", "rendering": "rendering", "saving": "saving to Drive"}
+# RQ's own notes on a failed job for which it ran no failure callback (rq 3.0.1): its process was killed (out of
+# memory, or stuck past its timeout), or it never started. worker.jobs.watch runs the callback then.
+NO_CALLBACK = ("Work-horse terminated unexpectedly", "Job was stuck in intermediate queue")
 
 
 def record(
@@ -105,10 +109,11 @@ def describe_job(db: Session, func_name: str, args: tuple) -> tuple[str, str | N
     return f"A background job failed ({name})", None
 
 
-def failed_jobs(db: Session, connection: Redis) -> int:
-    """An alert for each job in the failed registries not seen before. Returns how many were added."""
+def failed_jobs(db: Session, connection: Redis) -> tuple[int, list[tuple[str, tuple]]]:
+    """An alert for each job in the failed registries not seen before. Returns how many were added, and those of them
+    RQ ran no failure callback for, as (function name, arguments): each is told once, so it's put right once."""
     since = now() - JOBS_SINCE
-    added = 0
+    added, uncalled = 0, []
     for name in QUEUES:
         ids = FailedJobRegistry(name, connection=connection).get_job_ids()
         if not ids:
@@ -123,7 +128,9 @@ def failed_jobs(db: Session, connection: Redis) -> int:
             title, link = describe_job(db, job.func_name, tuple(job.args or ()))
             record(db, "job", f"job:{job.id}", title, last_line(exc) or "Stopped", exc, link)
             added += 1
-    return added
+            if exc.startswith(NO_CALLBACK):
+                uncalled.append((job.func_name.rsplit(".", 1)[-1], tuple(job.args or ())))
+    return added, uncalled
 
 
 def stuck_products(db: Session) -> int:
@@ -162,10 +169,13 @@ def disk(db: Session, data_dir: Path) -> bool:
 
 
 def watch(db: Session, connection: Redis, data_dir: Path) -> dict:
-    """worker.jobs.watch, every minute: new failed jobs, stuck products, low disk; alerts past 90 days go."""
+    """worker.jobs.watch, every minute: new failed jobs (and those RQ ran no failure callback for, which the worker
+    then puts right), stuck products, low disk; alerts past 90 days go."""
     pruned = db.execute(delete(Alert).where(Alert.last_at < now() - KEEP)).rowcount
+    added, uncalled = failed_jobs(db, connection)
     return {
-        "jobs": failed_jobs(db, connection),
+        "jobs": added,
+        "uncalled": uncalled,
         "stuck": stuck_products(db),
         "disk_low": disk(db, data_dir),
         "pruned": pruned,

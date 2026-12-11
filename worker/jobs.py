@@ -5,6 +5,7 @@ Started with: rq worker-pool -n $WORKERS default prepare   (sync every 15 min: r
 
 import logging
 import shutil
+from types import SimpleNamespace
 
 from sqlalchemy import select, update
 
@@ -59,9 +60,16 @@ def sync_drive() -> dict:
 
 
 def watch() -> dict:
-    """Every minute (worker/cron.py): failed jobs, stuck products and low disk become alerts under the bell."""
+    """Every minute (worker/cron.py): failed jobs, stuck products and low disk become alerts under the bell. RQ runs
+    no failure callback for a job whose process was killed (out of memory), so its callback runs here, after the
+    alerts are saved, to take its product, slot or mockup out of its busy state with the error."""
     with session() as db:
-        return alerts.watch(db, redis(), get_settings().data_dir)
+        result = alerts.watch(db, redis(), get_settings().data_dir)
+    for name, args in result["uncalled"]:
+        callback = ON_FAILURE.get(name)
+        if callback is not None:
+            callback(SimpleNamespace(args=args), None, None, "the job's process was killed, likely out of memory", None)
+    return result
 
 
 def clean_up() -> dict:
@@ -104,7 +112,7 @@ def prepare(mockup_id: int) -> str:
 
 
 def on_prepare_failure(job, connection, exc_type, exc_value, tb) -> None:
-    """RQ failure callback, also run when the worker is killed (out of memory) or the job times out."""
+    """RQ failure callback, on an error or a timeout; run by watch when the job's process was killed (out of memory)."""
     mockup_id = job.args[0]
     with session() as db:
         m = db.get(Mockup, mockup_id)
@@ -143,7 +151,7 @@ def try_room(render_id: int, mockup_id: int) -> str:
 
 
 def on_render_failure(job, connection, exc_type, exc_value, tb) -> None:
-    """Also run when the worker is killed (out of memory) or the job times out."""
+    """Also run by watch when the job's process was killed (out of memory)."""
     render_id, version, full = job.args
     product_id = None
     with session() as db:
@@ -165,3 +173,12 @@ def on_save_failure(job, connection, exc_type, exc_value, tb) -> None:
         if p is not None and p.status == "saving":
             p.status = "review"
             p.error = f"Save failed: {exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"[:2000]
+
+
+# the failure callbacks by job, for watch to run when RQ ran none (each leaves alone what has moved on since)
+ON_FAILURE = {
+    "prepare": on_prepare_failure,
+    "select_product": on_select_failure,
+    "render_slot": on_render_failure,
+    "save_product": on_save_failure,
+}

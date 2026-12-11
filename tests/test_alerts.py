@@ -112,8 +112,8 @@ def test_failed_jobs_become_alerts_once(tmp_path, monkeypatch):
         },
     )
     with dbmod.session() as db:
-        assert alerts.failed_jobs(db, None) == 2
-        assert alerts.failed_jobs(db, None) == 0  # the next minute: nothing new
+        assert alerts.failed_jobs(db, None) == (2, [])  # both ran their failure callbacks, if any
+        assert alerts.failed_jobs(db, None) == (0, [])  # the next minute: nothing new
         rows = {a.key: a for a in db.scalars(select(Alert))}
     assert set(rows) == {"job:prepare-7", "job:a1"}  # three days old isn't news
     assert rows["job:prepare-7"].message == "httpx.ReadTimeout: timed out"
@@ -152,8 +152,61 @@ def test_watch_prunes_old_alerts(tmp_path, monkeypatch):
         old.last_at = datetime.now(UTC) - timedelta(days=100)
         alerts.record(db, "api", "api:new", "New")
         db.flush()
-        assert alerts.watch(db, None, tmp_path) == {"jobs": 0, "stuck": 0, "disk_low": False, "pruned": 1}
+        assert alerts.watch(db, None, tmp_path) == {
+            "jobs": 0,
+            "uncalled": [],
+            "stuck": 0,
+            "disk_low": False,
+            "pruned": 1,
+        }
         assert [a.key for a in db.scalars(select(Alert))] == ["api:new"]
+
+
+KILLED = "Work-horse terminated unexpectedly; waitpid returned 9 (signal 9); "
+
+
+def test_killed_jobs_are_put_right(monkeypatch):
+    # RQ runs no failure callback when a job's process is killed (out of memory), which left products saving or
+    # picking and slots rendering for good. watch runs the callback, once; a job that raised had its own run already.
+    from worker import jobs
+
+    monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=50 * 1024**3))
+    with dbmod.session() as db:
+        saving, picking = product(db, "saving", "SAVE-1"), product(db, "selecting", "PICK-1")
+        again = product(db, "saving", "SAVE-2")  # its first Save raised (callback run); this is the next one, running
+        rendering = product(db, "rendering", "REND-1")
+        r = Render(product_id=rendering.id, slot=1, need="wide", label="Living room", status="rendering", version=2)
+        db.add(r)
+        db.flush()
+        ids = {"saving": saving.id, "picking": picking.id, "again": again.id, "rendering": rendering.id, "r": r.id}
+    fake_rq(
+        monkeypatch,
+        {
+            "default": [
+                job("k1", "worker.jobs.save_product", (ids["saving"],), KILLED),
+                job("k2", "worker.jobs.select_product", (ids["picking"],), KILLED),
+                job("k3", "worker.jobs.render_slot", (ids["r"], 2, False), KILLED),
+                job("e1", "worker.jobs.save_product", (ids["again"],), TRACE),
+            ]
+        },
+    )
+    result = jobs.watch()
+    assert result["jobs"] == 4 and [name for name, _ in result["uncalled"]] == [
+        "save_product",
+        "select_product",
+        "render_slot",
+    ]
+    with dbmod.session() as db:
+        saved = db.get(Product, ids["saving"])
+        assert saved.status == "review" and saved.error.startswith("Save failed: Stopped: the job's process was killed")
+        assert db.get(Product, ids["picking"]).status == "failed"
+        assert db.get(Render, ids["r"]).status == "failed"
+        assert db.get(Product, ids["rendering"]).status == "review"  # no slot busy now
+        assert db.get(Product, ids["again"]).status == "saving"  # left alone
+        db.get(Product, ids["saving"]).status = "saving"  # Saved again
+    assert jobs.watch()["uncalled"] == []  # once only
+    with dbmod.session() as db:
+        assert db.get(Product, ids["saving"]).status == "saving"
 
 
 @pytest.fixture
