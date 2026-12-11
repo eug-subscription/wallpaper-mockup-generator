@@ -110,7 +110,13 @@ def enqueue_try(render_id: int, mockup_id: int) -> None:
     if job_status(job_id) in LIVE:
         return
     Queue("default", connection=redis()).enqueue(
-        "worker.jobs.try_room", render_id, mockup_id, job_id=job_id, job_timeout=10 * 60, result_ttl=60
+        "worker.jobs.try_room",
+        render_id,
+        mockup_id,
+        job_id=job_id,
+        job_timeout=10 * 60,
+        result_ttl=60,
+        on_failure=Callback("worker.jobs.on_try_failure"),  # so Swap stops waiting for it
     )
 
 

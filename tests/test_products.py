@@ -457,6 +457,22 @@ def test_swap_candidates(app_env):
     assert client.post(f"/renders/{second['id']}/swap", json={"mockup_id": pick}).status_code == 200  # from Show more
 
 
+def test_a_swap_preview_whose_job_dies_is_marked_failed(app_env):
+    # a Swap preview whose job raised before it could say so, or was killed, left its room spinning in Swap for ever
+    client, run, *_ = app_env
+    p = new_product(client, run)
+    second = [r for r in p["renders"] if r["status"] != "empty"][1]
+    pick = client.get(f"/renders/{second['id']}/choices").json()["choices"][0]["mockup_id"]
+    assert client.post(f"/renders/{second['id']}/try", json={"mockup_ids": [pick]}).json()["queued"] == [pick]
+    # the job is lost; RQ runs its failure callback, or the errors watch does for a killed one
+    assert jobs.ON_FAILURE["try_room"] is jobs.on_try_failure
+    jobs.on_try_failure(SimpleNamespace(args=(second["id"], pick)), None, None, "killed", None)
+    listed = client.get(f"/renders/{second['id']}/choices").json()["choices"]
+    choice = next(c for c in listed if c["mockup_id"] == pick)
+    assert choice["failed"] and choice["try"] is None
+    assert client.post(f"/renders/{second['id']}/try", json={"mockup_ids": [pick]}).json()["queued"] == [pick]
+
+
 def connect_drive(key: str) -> None:
     with dbmod.session() as s:
         s.add(

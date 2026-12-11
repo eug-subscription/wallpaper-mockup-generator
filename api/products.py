@@ -723,6 +723,19 @@ def try_room(render_id: int, mockup_id: int, data_dir: Path) -> str:
     return "done"
 
 
+def try_failed(render_id: int, mockup_id: int, data_dir: Path) -> None:
+    """Mark a candidate room's preview failed, so Swap stops waiting for it (picking the room asks again): for a job
+    that raised before try_room could, or was killed (worker.jobs.on_try_failure)."""
+    with session() as db:
+        r = db.get(Render, render_id)
+        if r is None:
+            return
+        name, out_dir = try_name(r, mockup_id), render_dir(data_dir, r.product_id)
+    if not (out_dir / name).is_file():
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / name).with_suffix(".failed").touch()
+
+
 def swap(db: Session, render_id: int, mockup_id: int, user: str) -> tuple[int, int]:
     r, p = _render(db, render_id)
     _unsaved(r)

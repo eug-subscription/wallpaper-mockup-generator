@@ -50,6 +50,7 @@ const SHAPES: { id: EtsyShape; label: string }[] = [
   { id: "square", label: "Square" },
 ];
 const FULL = 0.995; // a box this share of the frame's width or height can't move that way
+const TRY_WAIT_MS = 3 * 60_000; // Swap stops waiting for previews when none has come for this long (a lost job)
 
 type Props = {
   productId: number;
@@ -142,7 +143,8 @@ function SlotView({
     initial === "swap" && productEditable && !r.saved && r.alternatives.length ? { all: false, kind: null } : null,
   );
   const [choices, setChoices] = useState<SlotChoices | null>(null);
-  const [tried, setTried] = useState<number[]>([]); // rooms whose previews were asked for
+  const [tried, setTried] = useState<number[]>([]); // rooms whose previews were asked for, and not given up on
+  const [tryError, setTryError] = useState<string | null>(null); // why previews were given up on
   const [nat, setNat] = useState<{ src: string; w: number; h: number } | null>(null); // the picture's own size
   // a new slot: fit, its own preview and full size, no error, popover or Swap from the last one
   const [slot, setSlot] = useState(r.id);
@@ -156,6 +158,7 @@ function SlotView({
     setSwapping(null);
     setChoices(null);
     setTried([]);
+    setTryError(null);
     clearError();
   }
 
@@ -177,11 +180,19 @@ function SlotView({
     picked && !picked.try
       ? fileUrl({ id: picked.mockup_id, prepared_at: picked.prepared_at }, "preview_plate.jpg")
       : null;
+  // the room looked at has no preview and none is being made: it failed, or was given up on (picking it asks again)
+  const pickedFailed = !!picked && !picked.try && (picked.failed || !tried.includes(picked.mockup_id));
   const shownRoom = picked ? `${roomLabel(picked.room_type)} #${picked.mockup_id}` : room;
+  // previews asked for that won't come: not waited for (they used to spin for ever), and why
+  const giveUp = (ids: number[] | "all", why: string) => {
+    setTried((t) => (ids === "all" ? [] : t.filter((i) => !ids.includes(i))));
+    setTryError(why);
+  };
   const askFor = (ids: number[]) => {
     if (!ids.length) return;
     setTried((t) => [...new Set([...t, ...ids])]);
-    void tryRooms(r.id, ids);
+    setTryError(null);
+    void tryRooms(r.id, ids).then((res) => !res.ok && giveUp(ids, res.error));
   };
   const pickRoom = (c: SwapChoice | null) => {
     setSwapping((s) => s && { ...s, pick: c ? c.mockup_id : null });
@@ -211,7 +222,7 @@ function SlotView({
       const best = c.choices.filter((x) => !x.try && !x.failed).map((x) => x.mockup_id);
       if (best.length) {
         setTried((t) => [...new Set([...t, ...best])]);
-        void tryRooms(r.id, best);
+        void tryRooms(r.id, best).then((res) => live && !res.ok && giveUp(best, res.error));
       }
       setSwapping((sw) => (sw && sw.pick === undefined ? { ...sw, pick: c.choices[0]?.mockup_id ?? null } : sw));
     });
@@ -219,10 +230,18 @@ function SlotView({
       live = false;
     };
   }, [swapOn, all, r.id]);
-  // while previews are being made, look again every 1.5 s
+  // while previews are being made, look again every 1.5 s, until none has come for TRY_WAIT_MS
   useEffect(() => {
     if (!swapOn || !waiting) return;
-    const t = setInterval(() => void slotChoices(r.id, all).then((c) => c && setChoices(c)), 1500);
+    const since = Date.now(); // the effect starts again each time a preview comes
+    const t = setInterval(() => {
+      if (Date.now() - since > TRY_WAIT_MS) {
+        clearInterval(t);
+        giveUp("all", "The previews are taking too long. Pick a room to ask again.");
+        return;
+      }
+      void slotChoices(r.id, all).then((c) => c && setChoices(c));
+    }, 1500);
     return () => clearInterval(t);
   }, [swapOn, all, waiting, r.id]);
 
@@ -378,7 +397,7 @@ function SlotView({
               QA failed: {(r.qa.reasons ?? []).map((x) => QA_LABEL[x] ?? x).join(", ")}. Swap the room or reject it.
             </p>
           )}
-          {error && <p className="text-sm text-danger">{error}</p>}
+          {(error || tryError) && <p className="text-sm text-danger">{error ?? tryError}</p>}
         </div>
         <Hint label="Close" k="Esc">
           <Button isIconOnly variant="tertiary" slot="close" aria-label="Close" className="shrink-0">
@@ -497,7 +516,7 @@ function SlotView({
             )}
           </div>
         )}
-        {(swapping?.pick ? !!plateSrc && !picked?.failed : busy) && <div className="halftone" />}
+        {(swapping?.pick ? !!plateSrc && !pickedFailed : busy) && <div className="halftone" />}
         {frame === "etsy" && canEdit && (
           // over the image, so the toolbar doesn't shift; a click hands focus back, as on the view control
           <div
@@ -531,7 +550,7 @@ function SlotView({
         )}
         {(loadingFull || plateSrc) && (
           <div className={`${PILL} absolute top-3 left-1/2 -translate-x-1/2 gap-2 px-3 text-sm`}>
-            {picked?.failed ? (
+            {pickedFailed ? (
               <span className="text-danger">This room couldn&apos;t be shown</span>
             ) : (
               <>

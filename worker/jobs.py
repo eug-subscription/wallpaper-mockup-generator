@@ -154,6 +154,11 @@ def try_room(render_id: int, mockup_id: int) -> str:
     return products.try_room(render_id, mockup_id, get_settings().data_dir)
 
 
+def on_try_failure(job, connection, exc_type, exc_value, tb) -> None:
+    """A Swap preview's job that raised or was killed (run by watch then): marked failed, so the page stops waiting."""
+    products.try_failed(*job.args, get_settings().data_dir)
+
+
 def on_render_failure(job, connection, exc_type, exc_value, tb) -> None:
     """Also run by watch when the job's process was killed (out of memory). A full-size view that failed is marked so
     (full_failed), so the page stops waiting for it and it can be asked for again; the slot itself is unchanged."""
@@ -187,5 +192,6 @@ ON_FAILURE = {
     "prepare": on_prepare_failure,
     "select_product": on_select_failure,
     "render_slot": on_render_failure,
+    "try_room": on_try_failure,
     "save_product": on_save_failure,
 }
