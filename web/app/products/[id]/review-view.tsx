@@ -16,7 +16,7 @@ import { AutoRefresh } from "@/lib/auto-refresh";
 import { QA_LABEL, RENDER_LABEL, productColor, productLabel, roomLabel } from "@/lib/product-display";
 import { previewUrl, type DriveStatus, type ProductDetail, type RenderView } from "@/lib/types";
 import { inCm } from "@/lib/units";
-import { approveAll, decide, requestFull, saveToDrive } from "../actions";
+import { approveAll, decide, requestFull, retryPicking, saveToDrive } from "../actions";
 import { RenameDialog } from "./rename-dialog";
 import { SlotMedia } from "./slot-media";
 import { Hover } from "@/lib/hover";
@@ -123,6 +123,11 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
             <Alert.Content>
               <Alert.Description>{error ?? p.error}</Alert.Description>
             </Alert.Content>
+            {p.status === "failed" && !cleared && (
+              <Button size="sm" isPending={pending} onPress={() => run(() => retryPicking(p.id))}>
+                Try again
+              </Button>
+            )}
           </Alert>
         )}
       </header>

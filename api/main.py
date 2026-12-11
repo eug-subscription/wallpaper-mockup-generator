@@ -490,6 +490,15 @@ def rename_product(product_id: int, body: Rename, db: Db, user: User) -> dict:
     return products.product_view(db, product_id)
 
 
+@router.post("/products/{product_id}/retry")
+def retry_product(product_id: int, db: Db, user: User) -> dict:
+    """Pick the rooms again after picking failed."""
+    _call(products.retry_select, db, product_id, user)
+    db.commit()
+    queue.enqueue_select(product_id)
+    return products.product_view(db, product_id)
+
+
 @router.post("/products/{product_id}/save")
 def save_product(product_id: int, db: Db, user: User) -> dict:
     """Save to Drive: only now does anything reach Drive (CLAUDE.md non-negotiable 3)."""

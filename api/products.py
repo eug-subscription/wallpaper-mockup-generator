@@ -506,6 +506,17 @@ def rename(db: Session, product_id: int, sku: str, name: str, user: str) -> None
     audit(db, user, "product.rename", "product", product_id, sku=p.sku, name=p.name)
 
 
+def retry_select(db: Session, product_id: int, user: str) -> None:
+    """Pick the rooms again after picking failed (owner, 11 Dec 2026, after a kie.ai outage failed one). A failed
+    pick records no slots, so it starts afresh; the caller commits, then queues it."""
+    p = _product(db, product_id)
+    _not_cleared(p)
+    if p.status != "failed":
+        raise ProductError("only a product whose picking failed can be tried again")
+    p.status, p.error = "selecting", None
+    audit(db, user, "product.retry", "product", product_id)
+
+
 def try_name(r: Render, mockup_id: int) -> str:
     """The file of a candidate room's preview in Swap (owner, 10 Dec 2026): this product's design on that room as the
     slot would show it (a close-up stays a close-up, a pattern at the slot's repeat: a new repeat, a new file)."""

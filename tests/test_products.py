@@ -3,6 +3,7 @@ renders -> review actions -> Save, and a Save retried after a failed upload. Job
 queued them."""
 
 import io
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -19,6 +20,7 @@ from api.main import app
 from api.models import AuditLog, DriveConnection, Mockup, Product, Render, now
 from api.settings import get_settings
 from engine import choose as ch
+from engine.ai import AIError
 from engine.template import Template
 from tests.test_library import TOKEN, add, env  # noqa: F401 - env is a fixture
 from worker import jobs
@@ -279,6 +281,36 @@ def test_rename(app_env):
     assert r.status_code == 409 and client.get(f"/products/{pid}").json()["sku"] == "EM2"
     with dbmod.session() as s:
         assert s.scalar(select(AuditLog).where(AuditLog.action == "product.rename")).data_json["sku"] == "EM2"
+
+
+def test_try_again_after_picking_failed(app_env):
+    # a kie.ai outage failed the pick (11 Dec 2026): Try again sends the product back to picking, and it reaches review
+    client, run, _, ai, _ = app_env
+    q = {"kind": "mural", "sku": "EM1", "name": "Waves", "filename": "waves.png"}
+    pid = client.post("/products", params=q, content=design_png()).json()["id"]
+    assert client.post(f"/products/{pid}/retry").status_code == 409  # still picking
+
+    def outage(image, prompt, schema):
+        raise AIError("chat failed on every model")
+
+    ai.describe = outage
+    with pytest.raises(AIError):
+        run()
+    jobs.on_select_failure(SimpleNamespace(args=[pid]), None, AIError, AIError("chat failed on every model"), None)
+    p = client.get(f"/products/{pid}").json()
+    assert p["status"] == "failed" and p["error"].startswith("Picking the rooms failed") and not p["renders"]
+
+    del ai.describe  # kie.ai is back
+    r = client.post(f"/products/{pid}/retry")
+    assert r.status_code == 200 and r.json()["status"] == "selecting" and r.json()["error"] is None
+    run()
+    p = client.get(f"/products/{pid}").json()
+    assert p["status"] == "review"
+    assert [r["slot"] for r in p["renders"]] == list(range(1, 11))  # one set of slots, not two
+    assert all(r["status"] == "done" for r in p["renders"]), [r["error"] for r in p["renders"]]
+    assert client.post(f"/products/{pid}/retry").status_code == 409  # only a product whose picking failed
+    with dbmod.session() as s:
+        assert s.scalar(select(AuditLog).where(AuditLog.action == "product.retry")) is not None
 
 
 def test_rejects_a_bad_upload(app_env):
