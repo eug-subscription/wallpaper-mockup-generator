@@ -41,29 +41,44 @@ def _size(path: Path) -> int:
 
 def clear_product(db: Session, data_dir: Path, p: Product, user: str = "clean-up") -> int:
     """Delete the product's review images, export copies and design file; returns the bytes freed. The design's
-    preview and thumbnail are made first if missing, as they're made from the design file."""
+    preview and thumbnail are made first if missing, as they're made from the design file. The product is marked
+    cleared and committed before anything is deleted: a run stopped between the two leaves files on disk, never a
+    product whose page lists images that are gone."""
     products.design_thumb(db, data_dir, p.id)  # writes preview.jpg too when it's missing
     design = Path(data_dir) / p.design_file
     targets = [render_dir(data_dir, p.id), export_dir(data_dir, p.id), design]
     freed = sum(_size(t) for t in targets)
+    p.cleared_at = now()
+    products.audit(db, user, "product.cleared", "product", p.id, freed_bytes=freed)
+    db.commit()
     for t in targets[:2]:
         shutil.rmtree(t, ignore_errors=True)
     design.unlink(missing_ok=True)
-    p.cleared_at = now()
-    products.audit(db, user, "product.cleared", "product", p.id, freed_bytes=freed)
     return freed
 
 
 def clear_old(db: Session, data_dir: Path, at: datetime | None = None) -> dict:
-    """Clear every idle product last saved or changed more than KEEP ago."""
+    """Clear every idle product last saved or changed more than KEEP ago, each committed on its own. A product that
+    can't be cleared is skipped, and the run fails at the end so it shows under the bell; the rest are cleared."""
     cutoff = (at or now()) - KEEP
-    rows = db.scalars(
-        select(Product).where(Product.cleared_at.is_(None), Product.status.in_(IDLE), Product.updated_at < cutoff)
+    rows = list(
+        db.scalars(
+            select(Product).where(Product.cleared_at.is_(None), Product.status.in_(IDLE), Product.updated_at < cutoff)
+        )
     )
-    cleared, freed = [], 0
+    cleared, failed, freed = [], [], 0
     for p in rows:
         if last_activity(db, p) < cutoff:
-            freed += clear_product(db, data_dir, p)
-            cleared.append(p.id)
+            pid = p.id
+            try:
+                freed += clear_product(db, data_dir, p)
+            except Exception as e:  # noqa: BLE001 - one product mustn't stop the rest
+                db.rollback()
+                log.exception("clean-up of product %s failed", pid)
+                failed.append(f"product #{pid} ({e})")
+                continue
+            cleared.append(pid)
     log.info("clean-up: %d products cleared, %.1f MB freed", len(cleared), freed / 2**20)
+    if failed:
+        raise RuntimeError(f"couldn't clear {', '.join(failed)}; {len(cleared)} other(s) cleared")
     return {"cleared": cleared, "freed_mb": round(freed / 2**20, 1)}

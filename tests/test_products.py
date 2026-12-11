@@ -592,3 +592,25 @@ def test_clean_up_after_30_days(app_env, monkeypatch):
         result = cleanup.clear_old(s, data_dir, at=now() + timedelta(days=51))
     assert result["cleared"] == [unsaved["id"]]
     assert (data_dir / "designs" / str(busy["id"]) / "design.png").is_file()
+
+
+def test_clean_up_one_product_at_a_time(app_env):
+    # each product is cleared and committed on its own: one that fails (here its design file and preview are gone, so
+    # its thumbnail can't be made) used to roll back the others after their files were deleted, and stop the rest.
+    # Now it's skipped, the others are cleared, and the run fails at the end, so it shows under the bell.
+    from datetime import timedelta
+
+    from api import cleanup
+
+    client, run, data_dir, *_ = app_env
+    a, b, c = (new_product(client, run, sku=sku)["id"] for sku in ("EM1", "EM2", "EM3"))
+    for name in ("design.png", "preview.jpg"):
+        (data_dir / "designs" / str(b) / name).unlink()
+    with dbmod.session() as s, pytest.raises(RuntimeError) as failed:
+        cleanup.clear_old(s, data_dir, at=now() + timedelta(days=31))
+    assert str(failed.value) == f"couldn't clear product #{b} (the design file is missing); 2 other(s) cleared"
+    with dbmod.session() as s:
+        assert [s.get(Product, i).cleared_at is not None for i in (a, b, c)] == [True, False, True]
+    assert not (data_dir / "renders" / str(a)).exists() and not (data_dir / "renders" / str(c)).exists()
+    assert (data_dir / "renders" / str(b)).is_dir()  # left as it was, for the next run
+    assert client.get(f"/products/{a}").json()["cleared_at"]
