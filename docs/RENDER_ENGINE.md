@@ -37,7 +37,7 @@ One call returns the descriptor (HANDOVER §6.1) plus preparation hints:
 - estimates of the ceiling height and of the visible wall's real width, judged from furniture (for scale, 3.5)
 - whether it's a room photo at all (product shots of wallpaper rolls are excluded)
 
-It runs on Gemini 3.6 Flash, with 3.8 Flash as a fallback (3.8 is often paused on kie.ai). The photo goes inline as base64, at most 1024 px on the long side. Prompt and schema: `engine/prep/describe.py`.
+It runs on Gemini 3.6 Flash, with Gemini 4 Hydrogen as a fallback (HANDOVER §2.2, 11 Dec 2026). The photo goes inline as base64, at most 1024 px on the long side. Prompt and schema: `engine/prep/describe.py`.
 
 A second, small call (`SURFACES_PROMPT`) says where the wallpaper goes (owner, 8 Dec 2026): every surface that has wallpaper or a mural in the photo, on every wall, otherwise the target wall; inside a frame or above wainscoting, only there. A corner shot (`geometry` "corner": two walls of similar size meeting in the middle) with no wallpaper on either papers both walls, in the main description's words for the target (owner, 8 Dec 2026). It returns the surfaces in words (`paper_on`) and how many surfaces and walls that is. It's a separate call so the main descriptor stays cached.
 

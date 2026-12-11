@@ -210,7 +210,7 @@ export function LibraryView({
         </div>
         {error && <p className="text-sm text-danger">{error}</p>}
 
-        {tab === "new" && shown.length > 0 && (
+        {(tab === "new" || tab === "failed") && shown.length > 0 && (
           <div className="flex flex-wrap items-end gap-3">
             <NumberField
               className="w-36"
@@ -230,7 +230,7 @@ export function LibraryView({
               isPending={pending}
               onPress={() => run(() => prepareMany(shown.slice(0, toPrepare).map((m) => m.id)))}
             >
-              Prepare · about {dollars(toPrepare)}
+              {tab === "failed" ? "Prepare again" : "Prepare"} · about {dollars(toPrepare)}
             </Button>
           </div>
         )}
