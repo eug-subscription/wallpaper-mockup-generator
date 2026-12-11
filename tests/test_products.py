@@ -678,6 +678,41 @@ def test_a_room_prepared_again_is_framed_again(app_env, monkeypatch):
     assert params["close_up"] == box and "crops" not in params
 
 
+def test_a_full_size_view_that_fails_is_told(app_env, monkeypatch):
+    # a full-size view that failed (or was killed) recorded nothing, so the card's button and the page's refresh
+    # waited for it for good; one for a slot whose room is gone was never even tried
+    client, run, *_ = app_env
+    p = new_product(client, run)
+    r = next(x for x in p["renders"] if x["status"] == "done")
+    real, failing = products.full_view, [True]
+
+    def full_view(*args):
+        if failing:
+            raise RuntimeError("out of memory")
+        return real(*args)
+
+    monkeypatch.setattr(products, "full_view", full_view)
+    client.post(f"/renders/{r['id']}/full")
+    with pytest.raises(RuntimeError):
+        run()  # the job fails, so it shows under the bell; RQ then runs its failure callback
+    jobs.on_render_failure(SimpleNamespace(args=(r["id"], r["version"], True)), None, RuntimeError, "oom", None)
+
+    def view():
+        return next(x for x in client.get(f"/products/{p['id']}").json()["renders"] if x["id"] == r["id"])
+
+    assert (view()["full_failed"], view()["full"], view()["status"]) == (True, None, "done")  # the slot is unchanged
+    failing.clear()
+    client.post(f"/renders/{r['id']}/full")  # asked for again
+    assert not view()["full_failed"]
+    run()
+    assert view()["full"] and not view()["full_failed"]
+
+    with dbmod.session() as s:  # its room gone from the library
+        s.get(Render, r["id"]).mockup_id = None
+    res = client.post(f"/renders/{r['id']}/full")
+    assert res.status_code == 409 and res.json()["detail"] == "its room was removed from the library"
+
+
 def test_products_list_has_every_product(app_env):
     # the list used to stop at the newest 200, so older products vanished from it, its search and its tab counts
     client, run, *_ = app_env

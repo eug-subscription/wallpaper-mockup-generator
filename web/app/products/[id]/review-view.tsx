@@ -29,13 +29,16 @@ const RESOLUTION_LABEL = { soft: "Low resolution", close_ups: "Soft close-ups" }
 
 export function ReviewView({ product: p, drive }: { product: ProductDetail; drive: DriveStatus }) {
   const { pending, error, run } = useAction();
-  const [waitingFull, setWaitingFull] = useState<number[]>([]);
+  // full-size views asked for, as "id:version": a new version, or one that came or failed, isn't waited for (it used
+  // to be kept by id alone, so the card's button and the page's refresh could wait for good)
+  const [waitingFull, setWaitingFull] = useState<string[]>([]);
+  const waitsFull = (r: RenderView) => waitingFull.includes(`${r.id}:${r.version}`) && !r.full && !r.full_failed;
   // the render open in the viewer, and what it opens on: an export's frame, or Swap
   const [viewing, setViewing] = useState<{ id: number; open?: Frame | "swap" } | null>(null);
   const [tool, setTool] = useState<{ id: number; name: ToolName } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const busy = p.renders.some((r) => BUSY.has(r.status));
-  const waiting = waitingFull.some((id) => !p.renders.find((r) => r.id === id)?.full);
+  const waiting = p.renders.some(waitsFull);
   const live = ["selecting", "rendering", "saving"].includes(p.status) || busy || waiting;
   // after Save too: the images not yet in Drive can still change, and be saved into the same folder
   // cleared after 30 days (api/cleanup.py): its images and design file are gone, so it's read-only
@@ -70,7 +73,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
     ? `${p.design.rooms} approved ${p.kind} room${p.design.rooms === 1 ? "" : "s"}`
     : undefined;
   const toolRender = tool && p.renders.find((r) => r.id === tool.id);
-  const onWaitFull = (id: number) => setWaitingFull((w) => [...w, id]);
+  const onWaitFull = (r: RenderView) => setWaitingFull((w) => [...w, `${r.id}:${r.version}`]);
 
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-6 pt-8 pb-32">
@@ -160,7 +163,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                     editable={editable}
                     saving={p.status === "saving"}
                     pool={pool}
-                    waitingFull={waitingFull.includes(r.id) && !r.full}
+                    waitingFull={waitsFull(r)}
                     onWaitFull={onWaitFull}
                     onView={(open) => setViewing({ id: r.id, open })}
                     onTool={(name) => setTool({ id: r.id, name })}
@@ -179,7 +182,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
           editable={editable}
           initial={viewing.open}
           pool={pool}
-          waitingFull={waitingFull}
+          waitsFull={waitsFull}
           onShow={(id) => setViewing({ id })}
           onClose={() => setViewing(null)}
           onWaitFull={onWaitFull}
@@ -422,7 +425,7 @@ function SlotCard({
   saving: boolean; // Save is running: the controls wait, disabled, where they are
   pool?: string;
   waitingFull: boolean;
-  onWaitFull: (id: number) => void;
+  onWaitFull: (r: RenderView) => void;
   onView: (open?: Frame | "swap") => void;
   onTool: (name: ToolName) => void;
 }) {
@@ -534,13 +537,13 @@ function SlotCard({
                 <Crop />
               </Tool>
               <Tool
-                label={r.full ? "Open full size" : "Full size"}
+                label={r.full ? "Open full size" : r.full_failed ? "Full size failed: try again" : "Full size"}
                 isDisabled={!shown || busy || (saving && !r.full)}
                 isPending={waitingFull}
                 onPress={() =>
                   r.full
                     ? window.open(previewUrl(productId, r.full), "_blank", "noopener")
-                    : run(() => requestFull(r.id), () => onWaitFull(r.id))
+                    : run(() => requestFull(r.id), () => onWaitFull(r))
                 }
               >
                 <ArrowUpRightFromSquare />

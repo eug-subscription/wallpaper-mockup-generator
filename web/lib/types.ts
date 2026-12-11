@@ -124,6 +124,7 @@ export type RenderView = {
   qa: { ok?: boolean; reasons?: string[]; fidelity?: number; coverage?: number };
   preview: string | null;
   full: string | null;
+  full_failed: boolean; // its full-size view for this version failed; it can be asked for again
   frame: Box;
   plate_size: [number, number] | null;
   repeat_in: number | null;

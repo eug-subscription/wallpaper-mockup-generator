@@ -155,12 +155,15 @@ def try_room(render_id: int, mockup_id: int) -> str:
 
 
 def on_render_failure(job, connection, exc_type, exc_value, tb) -> None:
-    """Also run by watch when the job's process was killed (out of memory)."""
+    """Also run by watch when the job's process was killed (out of memory). A full-size view that failed is marked so
+    (full_failed), so the page stops waiting for it and it can be asked for again; the slot itself is unchanged."""
     render_id, version, full = job.args
     product_id = None
     with session() as db:
         r = db.get(Render, render_id)
-        if r is not None and r.version == version and not full and r.status in products.BUSY:
+        if r is not None and r.version == version and full:
+            r.params_json = r.params_json | {"full_failed": version}
+        elif r is not None and r.version == version and not full and r.status in products.BUSY:
             r.status, r.error = "failed", f"{exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"[:2000]
             product_id = r.product_id
     if product_id:

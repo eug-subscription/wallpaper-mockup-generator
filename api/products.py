@@ -389,6 +389,8 @@ def render_slot(render_id: int, version: int, full: bool, data_dir: Path) -> str
             cv2.imwrite(str(out_dir / name), out["image"], [cv2.IMWRITE_JPEG_QUALITY, 88])
     except Exception as e:
         log.exception("render %s v%s failed", render_id, version)
+        if full:  # the job fails, so it shows under the bell, and its failure callback tells the page (full_failed)
+            raise
         with session() as db:
             r = db.get(Render, render_id)
             if r is not None and r.version == version and not full:
@@ -745,15 +747,19 @@ def adjust(db: Session, render_id: int, body: dict, user: str) -> tuple[int, int
 
 
 def request_full(db: Session, render_id: int) -> tuple[int, int] | None:
-    """Queue the slot's full-size view, unless it's already made for this version."""
+    """Queue the slot's full-size view, unless it's already made for this version. One that failed (full_failed) can
+    be asked for again."""
     r = db.get(Render, render_id)
     if r is None:
         raise LookupError("render not found")
     _not_cleared(db.get(Product, r.product_id))
     if r.status not in ("done", "qa_failed"):
         raise ProductError("wait until this slot has rendered")
+    if r.mockup_id is None:  # its job would find no room and stop, and the page would wait for it for good
+        raise ProductError(f"its room {ROOM_GONE}")
     if r.params_json.get("full_version") == r.version:
         return None
+    r.params_json = {k: v for k, v in r.params_json.items() if k != "full_failed"}
     return r.id, r.version
 
 
@@ -830,6 +836,7 @@ def render_view(db: Session, p: Product, r: Render, renders: list[Render], lead:
         "qa": r.qa_json,
         "preview": f"{r.id}-v{r.version}.jpg" if shown else None,
         "full": f"{r.id}-v{r.version}-full.jpg" if shown and params.get("full_version") == r.version else None,
+        "full_failed": params.get("full_failed") == r.version,  # so the page stops waiting for it
         "frame": list(params.get("close_up") or WHOLE),
         "plate_size": params.get("plate_size"),
         "repeat_in": params.get("repeat_in"),

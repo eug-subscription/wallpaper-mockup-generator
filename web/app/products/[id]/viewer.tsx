@@ -59,10 +59,10 @@ type Props = {
   editable: boolean;
   initial?: Frame | "swap"; // opened on an export's frame (the card's frames button), or in Swap
   pool?: string; // the rooms the picker chose from, for the "Next best" chip
-  waitingFull: number[];
+  waitsFull: (r: RenderView) => boolean;
   onShow: (id: number) => void;
   onClose: () => void;
-  onWaitFull: (id: number) => void;
+  onWaitFull: (r: RenderView) => void;
 };
 
 export function Viewer(props: Props) {
@@ -108,7 +108,7 @@ function SlotView({
   editable: productEditable,
   initial,
   pool,
-  waitingFull,
+  waitsFull,
   frame,
   onFrame,
   prev,
@@ -256,7 +256,7 @@ function SlotView({
   const openFull = () =>
     r.full
       ? window.open(previewUrl(productId, r.full), "_blank", "noopener")
-      : run(() => requestFull(r.id), () => onWaitFull(r.id));
+      : run(() => requestFull(r.id), () => onWaitFull(r));
 
   // the wheel zooms the image, not the page (a passive listener can't prevent scrolling)
   useEffect(() => {
@@ -313,9 +313,9 @@ function SlotView({
   useEffect(() => {
     if (!needFull) return;
     if (!fullSrc) {
-      if (asked.current !== `${r.id}:${r.version}` && shown && !busy && !waitingFull.includes(r.id)) {
+      if (asked.current !== `${r.id}:${r.version}` && shown && !busy && !waitsFull(r) && !r.full_failed) {
         asked.current = `${r.id}:${r.version}`;
-        run(() => requestFull(r.id), () => onWaitFull(r.id));
+        run(() => requestFull(r.id), () => onWaitFull(r));
       }
       return;
     }
@@ -718,9 +718,15 @@ function SlotView({
               </PopTool>
             )}
             <Tool
-              label={r.full ? "Open full size in a new tab" : "Full size in a new tab"}
+              label={
+                r.full
+                  ? "Open full size in a new tab"
+                  : r.full_failed
+                    ? "Full size failed: try again"
+                    : "Full size in a new tab"
+              }
               isDisabled={!shown || busy}
-              isPending={waitingFull.includes(r.id) && !r.full}
+              isPending={waitsFull(r)}
               onPress={openFull}
             >
               <ArrowUpRightFromSquare />

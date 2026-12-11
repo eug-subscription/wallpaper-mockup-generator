@@ -482,7 +482,7 @@ Not built: one Google account signs in, and it can do everything (owner, 10 Dec 
    - **Move mural** (drag or arrows, in inches)
    - **Pattern scale** (exact repeat in inches, or ±10%)
    - **Frames** (in the viewer on Etsy or Shopify: drag the frame to reposition it; Etsy shape 4:3, 3:4 or square, except slot 1, which is always 4:3; the card's button opens the viewer on Etsy)
-   - **Full size** at 100%
+   - **Full size** at 100%. One that fails shows under the bell, and its button says "Full size failed: try again" (11 Dec 2026: the button and the page's refresh used to wait for it for good, as they did after the slot changed). A slot whose room was removed from the library can't be shown at full size.
 
    Per product: **Approve all** and **Save to Drive**; after Save, the images in Drive are fixed ("Saved") and Save runs again for the images approved since, into the same folder (§2.2).
 5. **Products (history):** every product with its design's thumbnail, as a list (sortable by SKU, approved and date) or a grid; status tabs, Murals / Patterns and a search by SKU or name; an icon opens each saved product's Drive folder (§2.2). A product cleared after 30 days (§2.2) stays listed; one never saved shows as "Cleared", outside In review.
