@@ -5,8 +5,9 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
-    // the proxy (sign-in) buffers request bodies up to this size; designs are uploaded whole (up to 200 MB)
-    proxyClientMaxBodySize: "200mb",
+    // the proxy (sign-in) buffers request bodies up to this size; designs are uploaded whole (up to 200 MB), with
+    // the form's other fields beside them, so a 200 MB design still fits
+    proxyClientMaxBodySize: "201mb",
   },
   turbopack: {
     rules: {

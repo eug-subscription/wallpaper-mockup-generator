@@ -10,6 +10,17 @@ type Kind = "pattern" | "mural";
 type DropEvent = Parameters<NonNullable<ComponentProps<typeof DropZone.Area>["onDrop"]>>[0];
 
 const TURNED_SIDE = 2048; // a turned preview's long side at most: sharp at 2x in the drop zone
+// the API's limit (api/products.py MAX_DESIGN_BYTES), checked here first: a larger file was sent whole, cut short on
+// the way, and answered with a parser error (codebase review W4)
+const MAX_DESIGN_BYTES = 200 * 2 ** 20;
+const TOO_BIG = "The design is over 200 MB, the largest file the app takes.";
+
+// what a failed upload says when the answer has no message of its own
+function uploadFailed(status: number): string {
+  if (status === 401) return "You've been signed out. Reload the page to sign in, then upload again.";
+  if (status === 413) return TOO_BIG;
+  return `Upload failed (${status}).`;
+}
 
 function nameFrom(file: string): string {
   return file
@@ -75,7 +86,7 @@ function Form({ defaultRepeat, onUploaded }: { defaultRepeat: number; onUploaded
     setPreview(url);
     setSize(null);
     setRotation(0);
-    setError(null);
+    setError(f.size > MAX_DESIGN_BYTES ? TOO_BIG : null);
     // a name typed for the previous file doesn't belong to this one (owner, 10 Dec 2026)
     if (!ownName || file) {
       setName(nameFrom(f.name));
@@ -99,7 +110,8 @@ function Form({ defaultRepeat, onUploaded }: { defaultRepeat: number; onUploaded
 
   const turned: [number, number] | null = size && rotation % 180 ? [size[1], size[0]] : size; // as it will be used
   const warning = turned ? resolutionWarning(kind, turned, repeat) : null;
-  const ready = file && sku.trim() && name.trim() && (kind === "mural" || repeat >= 2);
+  const ready =
+    file && file.size <= MAX_DESIGN_BYTES && sku.trim() && name.trim() && (kind === "mural" || repeat >= 2);
 
   const submit = async () => {
     if (!file) return;
@@ -114,8 +126,8 @@ function Form({ defaultRepeat, onUploaded }: { defaultRepeat: number; onUploaded
     if (rotation) form.set("rotation", String(rotation));
     try {
       const res = await fetch("/api/products", { method: "POST", body: form });
-      const body = (await res.json()) as { id?: number; error?: string };
-      if (!res.ok || !body.id) throw new Error(body.error ?? `Upload failed (${res.status}).`);
+      const body = (await res.json().catch(() => ({}))) as { id?: number; error?: string };
+      if (!res.ok || !body.id) throw new Error(body.error ?? uploadFailed(res.status));
       startTransition(() => {
         router.push(`/products/${body.id}`);
         onUploaded();

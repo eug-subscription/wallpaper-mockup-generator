@@ -4,7 +4,14 @@ import { NextResponse } from "next/server";
 import { apiRaw } from "@/lib/api";
 
 export async function POST(request: Request) {
-  const form = await request.formData();
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    // cut short on the way: over the proxy's limit (next.config.ts), or the connection dropped
+    const error = "The upload didn't arrive whole. The design must be 200 MB or less; try again.";
+    return NextResponse.json({ error }, { status: 413 });
+  }
   const file = form.get("file");
   if (!(file instanceof File) || file.size === 0) {
     return NextResponse.json({ error: "Choose a design file." }, { status: 400 });
