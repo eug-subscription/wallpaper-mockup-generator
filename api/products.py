@@ -10,6 +10,7 @@ and at Save, which also sends back to review an image whose room was prepared ag
 Used by the API (create, review actions) and the worker (select, render and save jobs).
 """
 
+import io
 import json
 import logging
 import os
@@ -22,6 +23,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -170,7 +172,7 @@ def create_product(
     if suffix is None:
         raise ProductError("the design must be a JPG, PNG or WebP file")
     try:
-        image = decode(data, cv2.IMREAD_UNCHANGED)
+        image = read_design(data)
     except ValueError as e:
         raise ProductError("the design file can't be read as an image") from e
     if repeat_in is not None and not 2 <= repeat_in <= 200:
@@ -200,16 +202,59 @@ def create_product(
     return p
 
 
-def load_design(data_dir: Path, p: Product) -> np.ndarray:
-    """The design as BGR (transparency over white), turned as chosen on New product."""
-    img = cv2.imread(str(Path(data_dir) / p.design_file), cv2.IMREAD_UNCHANGED)
-    if img is None:
-        raise ProductError("the design file is missing")
+# a file's EXIF orientation (2–8) as the flips and quarter turns that show it upright, as a browser does
+EXIF_TURNS = {
+    2: lambda a: a[:, ::-1],
+    3: lambda a: a[::-1, ::-1],
+    4: lambda a: a[::-1],
+    5: lambda a: a.swapaxes(0, 1),
+    6: lambda a: cv2.rotate(a, cv2.ROTATE_90_CLOCKWISE),
+    7: lambda a: a.swapaxes(0, 1)[::-1, ::-1],
+    8: lambda a: cv2.rotate(a, cv2.ROTATE_90_COUNTERCLOCKWISE),
+}
+
+
+def read_design(data: bytes) -> np.ndarray:
+    """A design file's pixels as 8-bit BGR, as a browser shows the file (11 Dec 2026, codebase review P4, P5): a 16-bit
+    PNG brought to 8 bits (every step after assumes 8, so its renders came out white or garbled), grey as colour,
+    transparency over white, and the file's EXIF orientation applied (OpenCV ignores it when reading a file as it is,
+    so renders used a phone photo unturned while New product showed and measured it turned). Only flips and quarter
+    turns, as the browser makes them (non-negotiable 1). Raises ValueError for a file that isn't an image."""
+    img = decode(data, cv2.IMREAD_UNCHANGED)
+    if img.dtype == np.uint16:
+        img = cv2.convertScaleAbs(img, alpha=1 / 257)
     if img.ndim == 2:
         img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
     elif img.shape[2] == 4:
         a = img[..., 3:].astype(np.float32) / 255
         img = (img[..., :3] * a + 255 * (1 - a)).astype(np.uint8)
+    turn = EXIF_TURNS.get(_orientation(data))
+    return img if turn is None else np.ascontiguousarray(turn(img))
+
+
+def _orientation(data: bytes) -> int:
+    """The file's EXIF orientation, read from its header only (Pillow's getexif would decode a PNG's pixels to look
+    further). 1, shown as stored, when there's none or it can't be read."""
+    try:
+        raw = Image.open(io.BytesIO(data)).info.get("exif")
+        if not raw:
+            return 1
+        exif = Image.Exif()
+        exif.load(raw)
+        return int(exif.get(0x0112, 1))
+    except Exception:
+        return 1
+
+
+def load_design(data_dir: Path, p: Product) -> np.ndarray:
+    """The design as 8-bit BGR, as the browser shows the file (read_design), turned as chosen on New product."""
+    path = Path(data_dir) / p.design_file
+    if not path.is_file():
+        raise ProductError("the design file is missing")
+    try:
+        img = read_design(path.read_bytes())
+    except ValueError as e:
+        raise ProductError("the design file can't be read as an image") from e
     turn = ROTATIONS[p.rotation]
     return img if turn is None else cv2.rotate(img, turn)
 

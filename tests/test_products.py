@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -183,6 +183,37 @@ def test_a_change_is_committed_before_the_answer(app_env, monkeypatch):
 
     monkeypatch.setattr(Session, "commit", broken)
     assert quiet.post(f"/renders/{done['id']}/decision", json={"decision": "approved"}).status_code == 500
+
+
+def test_a_design_is_read_as_the_browser_shows_it(app_env):
+    # a 16-bit PNG came out white or garbled (every step after reading assumes 8 bits), and a phone photo with an EXIF
+    # turn was rendered unturned while New product showed and measured it turned (codebase review P4, P5)
+    client, *_ = app_env
+    bgr = np.zeros((20, 30, 3), np.uint8)
+    bgr[..., 0], bgr[..., 1], bgr[..., 2] = 50, 100, 200
+    deep = cv2.imencode(".png", bgr.astype(np.uint16) * 257)[1].tobytes()
+    assert np.array_equal(products.read_design(deep), bgr)
+    see_through = np.dstack([bgr, np.full((20, 30), 255, np.uint8)])
+    see_through[:, 15:, 3] = 0  # the right half transparent: white
+    out = products.read_design(cv2.imencode(".png", see_through.astype(np.uint16) * 257)[1].tobytes())
+    assert out.dtype == np.uint8 and np.array_equal(out[:, :15], bgr[:, :15]) and (out[:, 15:] == 255).all()
+
+    rgb = np.random.default_rng(1).integers(0, 256, (20, 30, 3), np.uint8)
+    for orientation in range(1, 9):  # each as Pillow, and so a browser, turns it
+        exif = Image.Exif()
+        exif[0x0112] = orientation
+        buf = io.BytesIO()
+        Image.fromarray(rgb).save(buf, "PNG", exif=exif)
+        shown = np.asarray(ImageOps.exif_transpose(Image.open(io.BytesIO(buf.getvalue()))))
+        assert np.array_equal(products.read_design(buf.getvalue()), shown[..., ::-1]), orientation
+
+    exif = Image.Exif()
+    exif[0x0112] = 6  # a phone photo, stored 400 × 200 and shown 200 × 400
+    buf = io.BytesIO()
+    Image.new("RGB", (400, 200), (200, 100, 50)).save(buf, "JPEG", exif=exif)
+    q = {"kind": "mural", "sku": "EX1", "name": "Turned", "filename": "photo.jpg"}
+    made = client.post("/products", params=q, content=buf.getvalue())
+    assert made.status_code == 200 and made.json()["design_size"] == [200, 400]
 
 
 def test_upload_to_review(app_env):
