@@ -216,6 +216,25 @@ def test_a_design_is_read_as_the_browser_shows_it(app_env):
     assert made.status_code == 200 and made.json()["design_size"] == [200, 400]
 
 
+def test_a_long_reason_from_the_model_is_cut(app_env, monkeypatch):
+    # the model's reason went into a 1000-character column uncut: Postgres refuses a longer one, failing the pick
+    # (SQLite doesn't check, so this checks the length; codebase review P8)
+    client, run, _, ai, _ = app_env
+    asked = ai.ask
+    monkeypatch.setattr(
+        ai,
+        "ask",
+        lambda prompt, schema: {"ratings": [x | {"reason": "x" * 1500} for x in asked(prompt, schema)["ratings"]]},
+    )
+    p = new_product(client, run)
+    with dbmod.session() as s:
+        reasons = [
+            r.reason
+            for r in s.scalars(select(Render).where(Render.product_id == p["id"], Render.mockup_id.is_not(None)))
+        ]
+    assert reasons and all(len(x) == 1000 for x in reasons)
+
+
 def test_upload_to_review(app_env):
     client, run, data_dir, ai, _ = app_env
     p = new_product(client, run)
