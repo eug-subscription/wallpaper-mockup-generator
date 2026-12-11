@@ -136,6 +136,7 @@ export type RenderView = {
   alternatives: SwapChoice[];
   exports: Record<string, { name: string; width: number; height: number; bytes: number; drive_file_id: string | null }>;
   saved: boolean; // in Drive: it can't change any more
+  to_save: boolean; // approved and not yet in Drive as both files: what the next Save uploads
 };
 
 export type ProductDetail = ProductSummary & {

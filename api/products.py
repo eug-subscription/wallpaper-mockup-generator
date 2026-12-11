@@ -4,7 +4,8 @@ New product -> select (the design described from a copy at most 1024 px, the 10 
 rendered at 1600 px for the review grid, with QA -> review (approve, reject, swap, move the mural, pattern scale,
 Etsy shape and crops) -> Save: each approved render is rendered again at export size, crop by crop, from the design
 file itself, then uploaded to Drive (api/drive_write.py). Nothing reaches Drive before Save (CLAUDE.md
-non-negotiable 3), and only Ready, approved mockups are ever rendered (non-negotiable 4).
+non-negotiable 3), and only Ready, approved mockups are ever rendered (non-negotiable 4): checked again at each render
+and at Save, which also sends back to review an image whose room was prepared again after it was made.
 
 Used by the API (create, review actions) and the worker (select, render and save jobs).
 """
@@ -14,6 +15,7 @@ import logging
 import os
 import re
 from collections.abc import Callable
+from datetime import UTC
 from math import ceil
 from pathlib import Path
 from typing import Any
@@ -80,6 +82,10 @@ DESIGN_PREVIEW = "preview.jpg"  # in designs/<id>/, beside the design as uploade
 DESIGN_THUMB = "thumb.jpg"  # the same, smaller, for the Products list and grid
 THUMB_SIDE = 640  # a grid card is about 290 px wide, so this is sharp at 2x
 FOLDER_DASH = " – "  # `SKU – Design name` (decision 2)
+# why a slot's room can't be used as it was reviewed (room_change), worded to follow "the room" or "slot 3's room"
+ROOM_GONE = "was removed from the library"
+ROOM_UNAPPROVED = "isn't approved in the library now"
+ROOM_PREPARED = "was prepared again"
 
 
 class ProductError(Exception):
@@ -347,19 +353,27 @@ def full_view(directory: Path, design: np.ndarray, kind: str, params: dict) -> n
 
 def render_slot(render_id: int, version: int, full: bool, data_dir: Path) -> str:
     """The worker's render job for one slot (its preview, or with `full` its full-size view). A job for an older
-    version (the slot was swapped or adjusted since) leaves the slot alone."""
+    version (the slot was swapped or adjusted since) leaves the slot alone. A slot whose room was taken out of the
+    library since it was picked fails instead, to swap or reject."""
     with session() as db:
         r = db.get(Render, render_id)
-        if r is None or r.version != version or r.mockup_id is None:
+        if r is None or r.version != version or (full and r.mockup_id is None):
             return "stale"
         p = db.get(Product, r.product_id)
-        if not full:
+        m = db.get(Mockup, r.mockup_id) if r.mockup_id is not None else None
+        unusable = None if full else room_unusable(m)
+        if unusable:
+            r.status, r.error = "failed", f"The room {unusable}: swap it for another, or reject it."
+        elif not full:
             r.status = "rendering"
         job = dict(kind=p.kind, product_id=p.id, mockup_id=r.mockup_id, crop=r.crop, slot=r.slot)
         params = dict(r.params_json)
-        m = db.get(Mockup, r.mockup_id)
         keep = [s["box"] for s in (m.descriptor_json or {}).get("subjects", [])] if m is not None else []
-        design = load_design(data_dir, p)
+        stamp = prepared_stamp(m) if m is not None else None
+        design = None if unusable else load_design(data_dir, p)
+    if unusable:
+        finish_rendering(job["product_id"])
+        return "failed"
     directory = mockup_dir(data_dir, job["mockup_id"])
     out_dir = render_dir(data_dir, job["product_id"])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -388,8 +402,9 @@ def render_slot(render_id: int, version: int, full: bool, data_dir: Path) -> str
             return "stale"
         if full:
             r.params_json = r.params_json | {"full_version": version}
-        else:
-            r.params_json, r.placement_json, r.qa_json = out["params"], out["placement"], out["qa"]
+        else:  # with the room's preparation it was made from, which Save checks (room_change)
+            r.params_json = out["params"] | {"room_prepared_at": stamp}
+            r.placement_json, r.qa_json = out["placement"], out["qa"]
             r.status, r.error = ("done" if out["qa"]["ok"] else "qa_failed"), None
             for old in out_dir.glob(f"{render_id}-v*.jpg"):  # earlier versions' previews (local files only)
                 if not old.name.startswith(f"{render_id}-v{version}"):
@@ -433,9 +448,51 @@ def in_drive(r: Render) -> bool:
     return any(e.get("drive_file_id") for e in (r.exports_json or {}).values())
 
 
+def fully_saved(r: Render) -> bool:
+    return all((r.exports_json or {}).get(k, {}).get("drive_file_id") for k in ("etsy", "shopify"))
+
+
+def to_save(r: Render) -> bool:
+    """Approved and not yet in Drive as both files: what the next Save uploads. An image with one file in Drive (a
+    Save that failed between its two uploads) can't change, but is still to save, so Save can finish it."""
+    return r.decision == "approved" and not fully_saved(r)
+
+
 def _unsaved(r: Render) -> None:
     if in_drive(r):
         raise ProductError("this image is saved to Drive, so it can't change")
+
+
+def prepared_stamp(m: Mockup) -> str | None:
+    """The room's preparation a render is made from (its prepared_at, in UTC), kept with the render."""
+    t = m.prepared_at
+    if t is None:
+        return None
+    return (t.replace(tzinfo=UTC) if t.tzinfo is None else t.astimezone(UTC)).isoformat()
+
+
+def room_unusable(m: Mockup | None) -> str | None:
+    """Why a room can't be rendered from now, if so: only Ready, approved rooms are (CLAUDE.md non-negotiable 4)."""
+    if m is None:
+        return ROOM_GONE
+    return None if m.selectable else ROOM_UNAPPROVED
+
+
+def room_change(r: Render, m: Mockup | None) -> str | None:
+    """Why an approved image can't be saved as it was reviewed, if so (11 Dec 2026): its room is gone or unusable, or
+    was prepared again after the image was made, so its exports would come from a mask nobody reviewed. An image with
+    a file in Drive already can't go back to review, so it's finished from its room as it is, if still usable.
+    Renders made before the stamp (11 Dec 2026) are checked for a gone or unusable room only."""
+    why = room_unusable(m)
+    made = r.params_json.get("room_prepared_at")
+    if why is None and made and made != prepared_stamp(m) and not in_drive(r):
+        why = ROOM_PREPARED
+    return why
+
+
+def _rooms(db: Session, renders: list[Render]) -> dict[int, Mockup]:
+    ids = {r.mockup_id for r in renders if r.mockup_id is not None}
+    return {m.id: m for m in db.scalars(select(Mockup).where(Mockup.id.in_(ids)))} if ids else {}
 
 
 def renders_of(db: Session, product_id: int) -> list[Render]:
@@ -774,6 +831,7 @@ def render_view(db: Session, p: Product, r: Render, renders: list[Render], lead:
         "alternatives": swap_choices(db, renders, r) if (shown or r.status == "failed") and not saved else [],
         "exports": r.exports_json,
         "saved": saved,
+        "to_save": to_save(r),
     }
 
 
@@ -793,14 +851,16 @@ def product_view(db: Session, product_id: int) -> dict:
     }
 
 
-def list_products(db: Session, q: str = "", limit: int = 200) -> list[dict]:
-    rows = list(db.scalars(select(Product).order_by(Product.id.desc()).limit(limit)))
+def list_products(db: Session, q: str = "") -> list[dict]:
+    """Every product, newest first (cleared ones stay listed, HANDOVER §7.2), searched by SKU or name with `q`. The
+    slots' counts are read from their status and decision alone, not whole render rows."""
+    rows = list(db.scalars(select(Product).order_by(Product.id.desc())))
     if q:
         ql = q.lower()
         rows = [p for p in rows if ql in p.sku.lower() or ql in p.name.lower()]
-    renders: dict[int, list[Render]] = {}
+    renders: dict[int, list] = {}
     if rows:
-        for r in db.scalars(select(Render).where(Render.product_id.in_([p.id for p in rows]))):
+        for r in db.execute(select(Render.product_id, Render.status, Render.decision)):
             renders.setdefault(r.product_id, []).append(r)
     return [product_summary(p, renders.get(p.id, [])) for p in rows]
 
@@ -819,7 +879,11 @@ def writer_for(conn: DriveConnection) -> DriveWriter:
     return DriveWriter(s.auth_google_id, s.auth_google_secret.get_secret_value(), token)
 
 
-def start_save(db: Session, product_id: int, user: str) -> None:
+def start_save(db: Session, product_id: int, user: str) -> tuple[bool, list[tuple[int, int]]]:
+    """Start Save, or refuse. Returns whether Save started (the caller commits, then queues it) and the renders to
+    queue. An approved image whose room changed since it was made (room_change) goes back to review instead and
+    nothing is saved, with why in the product's error: rendered again from the room as it is now, or failed, to swap
+    or reject, when the room can't be used."""
     p = _product(db, product_id)
     _not_cleared(p)
     if p.status not in ("review", "saved"):
@@ -827,13 +891,38 @@ def start_save(db: Session, product_id: int, user: str) -> None:
     renders = renders_of(db, product_id)
     if any(r.status in BUSY for r in renders):
         raise ProductError("wait until every slot has rendered")
-    if not any(r.decision == "approved" and not in_drive(r) for r in renders):
+    todo = [r for r in renders if to_save(r)]
+    if not todo:
         raise ProductError("approve another image first" if any(map(in_drive, renders)) else "approve an image first")
     conn = drive_connection(db)
     if conn is None or not conn.output_folder_id:
         raise ProductError("connect Drive and pick the output folder in Settings first")
+    rooms = _rooms(db, todo)
+    changed = [(r, why) for r in todo if (why := room_change(r, rooms.get(r.mockup_id)))]
+    back = [(r, why) for r, why in changed if not in_drive(r)]
+    if back:
+        jobs = []
+        for r, why in back:
+            if why == ROOM_PREPARED:
+                jobs.append(rerender(r))
+            else:
+                r.decision, r.status, r.error = (
+                    "pending",
+                    "failed",
+                    f"The room {why}: swap it for another, or reject it.",
+                )
+        each = ", ".join(f"slot {r.slot}'s room {why}" for r, why in back)
+        p.error = (
+            f"Nothing was saved: since approval, {each}. Check {'it' if len(back) == 1 else 'them'} again, then Save."
+        )
+        audit(db, user, "product.save_rooms_changed", "product", product_id, slots=[r.slot for r, _ in back])
+        return False, jobs
+    if len(changed) == len(todo):  # only images half in Drive whose room can't be used: none can be finished
+        r, why = changed[0]
+        raise ProductError(f"slot {r.slot} can't be finished: one of its files is in Drive, and its room {why}")
     p.status, p.error, p.saved_by = "saving", None, user
     audit(db, user, "product.save_start", "product", product_id)
+    return True, []
 
 
 def export_image(
@@ -853,24 +942,32 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
     """The worker's Save job: export each approved render not yet in Drive (Etsy in its shape, Shopify square),
     named by its slot number (slot 4: `04-…`, owner, 10 Dec 2026), then upload to `<output folder>/<SKU – name>/
     {Etsy,Shopify}/`. A slot's number never changes, so a later Save adds files beside the earlier ones and nothing in
-    Drive is renamed or replaced; a retry after a failure skips what's already uploaded. The product goes back to
-    review with the error if anything fails."""
+    Drive is renamed or replaced; a retry after a failure skips what's already uploaded, and finishes an image with
+    one file uploaded. The product goes back to review with the error if anything fails, or if a room changed in the
+    library since Save was pressed (start_save checks it again then)."""
     with session() as db:
         p = _product(db, product_id)
         if p.status != "saving":
             return "not saving"
         renders = renders_of(db, product_id)
         lead = lead_id(renders)
-        approved = [r for r in renders if r.decision == "approved"]
+        todo = [r for r in renders if to_save(r)]
+        rooms = _rooms(db, todo)
+        for r in todo:
+            why = room_change(r, rooms.get(r.mockup_id))
+            if why and not in_drive(r):
+                p.status, p.error = "review", f"Save failed: slot {r.slot}'s room {why}. Save again to check it."
+                audit(db, p.saved_by or "admin", "product.save_failed", "product", product_id, error=p.error)
+                return "failed"
         design = load_design(data_dir, p)
         conn = drive_connection(db)
         kind, folder_base, output = p.kind, f"{p.sku}{FOLDER_DASH}{p.name}", conn.output_folder_id
         fmt = setting(db, "export_format")  # webp or jpg (Settings › Exports)
         writer = writer_for(conn)
         work = []
-        for r in approved:
-            if all(r.exports_json.get(k, {}).get("drive_file_id") for k in ("etsy", "shopify")):
-                continue  # saved before
+        for r in todo:
+            if room_change(r, rooms.get(r.mockup_id)):
+                continue  # half in Drive, and its room can't be used: it can't be finished (start_save says so)
             name = export_name(r.slot, r.room_type, r.need, r.crop, fmt)
             shape, crops = crops_of(r, r.id == lead)
             work.append((r.id, r.version, r.mockup_id, dict(r.params_json), name, shape, crops))

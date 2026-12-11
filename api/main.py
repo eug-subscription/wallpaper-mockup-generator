@@ -501,10 +501,14 @@ def retry_product(product_id: int, db: Db, user: User) -> dict:
 
 @router.post("/products/{product_id}/save")
 def save_product(product_id: int, db: Db, user: User) -> dict:
-    """Save to Drive: only now does anything reach Drive (CLAUDE.md non-negotiable 3)."""
-    _call(products.start_save, db, product_id, user)
+    """Save to Drive: only now does anything reach Drive (CLAUDE.md non-negotiable 3). An approved image whose room
+    changed in the library since goes back to review instead, and nothing is saved (products.start_save)."""
+    saving, renders = _call(products.start_save, db, product_id, user)
     db.commit()
-    queue.enqueue_save(product_id)
+    for job in renders:
+        queue.enqueue_render(*job)
+    if saving:
+        queue.enqueue_save(product_id)
     return products.product_view(db, product_id)
 
 

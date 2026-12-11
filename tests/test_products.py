@@ -113,6 +113,7 @@ def app_env(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(jobs, "ai_provider", lambda meter=None: ai)
     data_dir = env / "data"
     approved = {"state": "ready", "approved_at": now(), "approved_by": "owner", "width": W, "height": H}
+    approved["prepared_at"] = now()
     rooms = {}
     types = (
         "living",
@@ -488,6 +489,113 @@ def test_save_to_drive(app_env, monkeypatch):
     assert {u[1] for u in added} == {"folder-2", "folder-3"} and {u[0][:3] for u in added} == {"04-"}
     assert all(u[0].endswith(".jpg") and u[3] == "image/jpeg" for u in added)
     assert client.post(f"/products/{pid}/save").status_code == 409
+
+
+def test_save_finishes_a_half_saved_image(app_env, monkeypatch):
+    # a Save that failed between an image's two uploads left it half in Drive: it can't change, but it's still to save,
+    # and the next Save uploads the missing file (it used to say "approve another image first" for ever)
+    client, run, _, _, key = app_env
+    p = new_product(client, run)
+    pid, one = p["id"], p["renders"][1]
+    client.post(f"/renders/{one['id']}/decision", json={"decision": "approved"})
+    connect_drive(key)
+    drive = FakeDrive(fail_upload_at=1)  # the Etsy file goes; the Shopify one fails
+    monkeypatch.setattr(products, "writer_for", lambda conn: drive)
+    client.post(f"/products/{pid}/save")
+    run()
+    p = client.get(f"/products/{pid}").json()
+    half = next(r for r in p["renders"] if r["id"] == one["id"])
+    assert p["status"] == "review" and "Save failed" in p["error"] and len(drive.uploads) == 1
+    assert half["saved"] and half["to_save"]
+    assert client.post(f"/renders/{one['id']}/decision", json={"decision": "rejected"}).status_code == 409  # fixed
+
+    with dbmod.session() as s:  # its room taken out of the library: it can't be finished, and Save says why
+        s.get(Mockup, one["mockup_id"]).state = "excluded"
+    r = client.post(f"/products/{pid}/save")
+    assert r.status_code == 409 and "can't be finished" in r.json()["detail"]
+    with dbmod.session() as s:
+        s.get(Mockup, one["mockup_id"]).state = "ready"
+
+    assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
+    run()
+    p = client.get(f"/products/{pid}").json()
+    done = next(r for r in p["renders"] if r["id"] == one["id"])
+    assert p["status"] == "saved" and done["saved"] and not done["to_save"]
+    assert [(u[0][:3], u[1]) for u in drive.uploads] == [("02-", "folder-2"), ("02-", "folder-3")]  # Etsy, Shopify
+    assert client.post(f"/products/{pid}/save").status_code == 409  # nothing left to save
+
+
+def test_save_checks_the_rooms(app_env, monkeypatch):
+    # an approved image is saved only from its room as it was reviewed (non-negotiable 4): a room prepared again sends
+    # it back to review, rendered again; a room excluded or gone fails it, to swap or reject; nothing is saved then
+    client, run, _, _, key = app_env
+    p = new_product(client, run)
+    pid = p["id"]
+    a, b, c, d = [r for r in p["renders"] if r["slot"] > 1 and not r["crop"]][:4]
+    client.post(f"/products/{pid}/approve-all")
+    connect_drive(key)
+    drive = FakeDrive()
+    monkeypatch.setattr(products, "writer_for", lambda conn: drive)
+    with dbmod.session() as s:
+        s.get(Mockup, a["mockup_id"]).prepared_at = now()  # prepared again (a fix) after the image was made
+        s.get(Mockup, b["mockup_id"]).state = "excluded"
+        s.get(Render, c["id"]).mockup_id = None  # its photo was deleted from Drive, and the mockup with it
+    r = client.post(f"/products/{pid}/save").json()
+    assert r["status"] == "review" and not drive.uploads
+    assert r["error"] == (
+        f"Nothing was saved: since approval, slot {a['slot']}'s room was prepared again, slot {b['slot']}'s room "
+        f"isn't approved in the library now, slot {c['slot']}'s room was removed from the library. Check them again, "
+        "then Save."
+    )
+    views = {x["id"]: x for x in r["renders"]}
+    assert views[a["id"]]["status"] == "queued" and views[a["id"]]["decision"] == "pending"
+    assert views[b["id"]]["status"] == views[c["id"]]["status"] == "failed"
+    assert views[b["id"]]["decision"] == views[c["id"]]["decision"] == "pending"
+    assert views[c["id"]]["error"] == "The room was removed from the library: swap it for another, or reject it."
+    assert views[b["id"]]["alternatives"]  # Swap is offered
+
+    run()  # a, from its room as it is now
+    client.post(f"/renders/{a['id']}/decision", json={"decision": "approved"})
+    for x in (b, c):
+        client.post(f"/renders/{x['id']}/decision", json={"decision": "rejected"})
+    with dbmod.session() as s:  # a re-render from a room taken out of the library since fails too
+        s.get(Mockup, d["mockup_id"]).approved_at = None
+    client.post(f"/renders/{d['id']}/adjust", json={"offset": [0, -1]})
+    run()
+    moved = next(x for x in client.get(f"/products/{pid}").json()["renders"] if x["id"] == d["id"])
+    assert moved["status"] == "failed" and "isn't approved" in moved["error"]
+    client.post(f"/renders/{d['id']}/decision", json={"decision": "rejected"})
+
+    assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
+    with dbmod.session() as s:  # prepared again after Save was pressed, before its job ran
+        s.get(Mockup, a["mockup_id"]).prepared_at = now()
+    run()
+    p = client.get(f"/products/{pid}").json()
+    assert p["status"] == "review" and not drive.uploads
+    assert p["error"] == f"Save failed: slot {a['slot']}'s room was prepared again. Save again to check it."
+    client.post(f"/products/{pid}/save")  # back to review, rendered again
+    run()
+    client.post(f"/renders/{a['id']}/decision", json={"decision": "approved"})
+    assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
+    run()
+    p = client.get(f"/products/{pid}").json()
+    assert p["status"] == "saved" and p["error"] is None
+    approved = [x for x in p["renders"] if x["decision"] == "approved"]
+    assert len(drive.uploads) == 2 * len(approved) and all(x["saved"] for x in approved)
+
+
+def test_products_list_has_every_product(app_env):
+    # the list used to stop at the newest 200, so older products vanished from it, its search and its tab counts
+    client, run, *_ = app_env
+    with dbmod.session() as s:
+        for i in range(205):
+            s.add(Product(sku=f"OLD-{i}", name=f"Design {i}", kind="mural", design_file="", design_w=1, design_h=1))
+    p = new_product(client, run)
+    client.post(f"/products/{p['id']}/approve-all")
+    listed = client.get("/products").json()["products"]
+    assert len(listed) == 206 and listed[-1]["sku"] == "OLD-0"
+    assert (listed[0]["id"], listed[0]["slots"], listed[0]["approved"], listed[0]["busy"]) == (p["id"], 10, 10, 0)
+    assert [x["sku"] for x in client.get("/products", params={"q": "old-0"}).json()["products"]] == ["OLD-0"]
 
 
 class FakeSam:

@@ -84,23 +84,30 @@ export function SlotChips({ r, chipClass, pool }: { r: RenderView; chipClass?: s
   );
 }
 
-// A slot's decision where it can't change: "Saved" for an image in Drive (its files on hover), else Approved or Rejected.
+// A slot's decision where it can't change: "Saved" for an image in Drive (its files on hover), "Partly saved" while
+// only one of its two files is, else Approved or Rejected.
 export function DecisionChip({ r }: { r: RenderView }) {
   if (r.saved) {
     const { etsy, shopify } = r.exports;
     const file = (e: RenderView["exports"][string]) => `${e.width} × ${e.height}, ${(e.bytes / 2 ** 20).toFixed(1)} MB`;
+    const missing = r.to_save ? (etsy?.drive_file_id ? "Shopify" : "Etsy") : null;
     const tip = (
       <span className="flex flex-col gap-1">
-        <span>In Drive as {(etsy ?? shopify)?.name}. A saved image can&apos;t change.</span>
+        <span>
+          In Drive as {(etsy ?? shopify)?.name}.{missing && ` The ${missing} file isn't yet: Save uploads it.`} A saved
+          image can&apos;t change.
+        </span>
         <span className="tabular-nums">
-          {[etsy && `Etsy ${file(etsy)}`, shopify && `Shopify ${file(shopify)}`].filter(Boolean).join(" · ")}
+          {[etsy?.drive_file_id && `Etsy ${file(etsy)}`, shopify?.drive_file_id && `Shopify ${file(shopify)}`]
+            .filter(Boolean)
+            .join(" · ")}
         </span>
       </span>
     );
     return (
-      <Hover label="Saved" tip={tip}>
-        <Chip size="sm" variant="soft" color="success">
-          Saved
+      <Hover label={missing ? "Partly saved" : "Saved"} tip={tip}>
+        <Chip size="sm" variant="soft" color={missing ? "warning" : "success"}>
+          {missing ? "Partly saved" : "Saved"}
         </Chip>
       </Hover>
     );

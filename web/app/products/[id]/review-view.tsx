@@ -47,8 +47,9 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   const rendered = p.renders.filter((r) => r.status === "done" || r.status === "qa_failed").length;
   const approved = p.renders.filter((r) => r.decision === "approved").length;
   const toApprove = p.renders.filter((r) => r.status === "done" && r.decision === "pending").length;
-  const saved = p.renders.filter((r) => r.saved).length;
-  const toSave = p.renders.filter((r) => r.decision === "approved" && !r.saved).length;
+  // an image with one of its two files in Drive (a Save that failed between them) is still to save
+  const saved = p.renders.filter((r) => r.saved && !r.to_save).length;
+  const toSave = p.renders.filter((r) => r.to_save).length;
   const driveReady = drive.connected && !!drive.folder_id;
   const saveBlocker = !driveReady
     ? "Set up Drive in Settings first"
