@@ -4,7 +4,7 @@ Tests, lint and the golden test pass, and the non-negotiables hold in code. I fo
 
 Each finding is tagged Must fix or Should fix as you defined them, with an impact word so you can rank.
 
-**Status, 11 Dec 2026:** the five most important (P1, J1, P2, J2, P3) are fixed, each with a test that fails on the old code and passes on the new: commits `a81c506` (J1), `e3add6a` (J2) and `da20713` (P1, P2, P3, HANDOVER). `make test` (180 passed), `make lint` and the web typecheck pass. Not pushed yet. Every other finding is still open.
+**Status, 11 Dec 2026:** the five most important (P1, J1, P2, J2, P3) are fixed, each with a test that fails on the old code and passes on the new: commits `a81c506` (J1), `e3add6a` (J2) and `da20713` (P1, P2, P3, HANDOVER), pushed in `5a05692`. Later the same day every other Must fix was fixed too (A1, W1, J3, W2, P6, P4, P5, W6, W5, W3, W4), plus P8, in `37a5744` to `31d585a`, after the four bugs the [audit](codebase-review-audit-2026-12-11.md) found in the first fixes (`c089d7b`). The API changes have tests; the web changes were checked in a browser on the local app, without Save. `make test` (194 passed), `make lint` and the web typecheck pass. Not pushed yet. The Should fix findings and the questions are still open.
 
 ## Most important, in priority order
 
@@ -42,20 +42,23 @@ Each finding is tagged Must fix or Should fix as you defined them, with an impac
 - Fix: paginate, or search and filter on the server.
 - Visible: older products reappear.
 
-**P4 · Must fix (medium, only for such files) · 16-bit PNG designs are mis-rendered** · [products.py:167](../../api/products.py#L167), [products.py:199-206](../../api/products.py#L199-L206), [color.py:8](../../engine/color.py#L8)
+**P4 · Must fix (medium, only for such files) · 16-bit PNG designs are mis-rendered · ✅ Done 11 Dec 2026 (`6907384`)** · [products.py:167](../../api/products.py#L167), [products.py:199-206](../../api/products.py#L199-L206), [color.py:8](../../engine/color.py#L8)
+- Done: One reader, `read_design`, for upload and every render: 16-bit to 8 bits, grey to colour, transparency over white. Test: `test_a_design_is_read_as_the_browser_shows_it`.
 - Code: `cv2.imread(..., cv2.IMREAD_UNCHANGED)`, then `a = img[..., 3:].astype(np.float32) / 255` and `x = img_u8.astype(np.float32) / 255.0`.
 - Wrong: the upload accepts 16-bit PNGs, but every later step assumes 8 bits.
 - Scenario (run on synthetic files): a 16-bit RGB design comes out 99.6% pure white after lighting, and so does its 1024 px copy for the model. A 16-bit RGBA design becomes garbage 8-bit values. I did not run a full render.
 - Fix: convert to 8 bits in `load_design`, or refuse at upload with a clear message.
 - Visible: only for 16-bit files, which are broken today.
 
-**P5 · Must fix (low) · JPEGs with EXIF rotation are placed unrotated** · [products.py:167](../../api/products.py#L167), [products.py:199](../../api/products.py#L199), [new-product-form.tsx:71](../../web/app/products/new/new-product-form.tsx#L71)
+**P5 · Must fix (low) · JPEGs with EXIF rotation are placed unrotated · ✅ Done 11 Dec 2026 (`6907384`)** · [products.py:167](../../api/products.py#L167), [products.py:199](../../api/products.py#L199), [new-product-form.tsx:71](../../web/app/products/new/new-product-form.tsx#L71)
+- Done: `read_design` applies the EXIF orientation, read from the header only; all eight checked against Pillow's own turning. A phone photo stored 400 × 200 with orientation 6 is now 200 × 400 on the server too.
 - Wrong: `IMREAD_UNCHANGED` ignores EXIF orientation, while the browser preview and `naturalWidth` apply it.
 - Scenario (run): an orientation-6 JPEG reads as 400 × 200 on the server and 200 × 400 in the browser. The form's size and warning are for the turned image; renders use the unturned one.
 - Fix: apply EXIF orientation in `load_design` and `create_product`.
 - Visible: only for such files.
 
-**P6 · Must fix (medium) · full size can get stuck for good** · [review-view.tsx:72](../../web/app/products/[id]/review-view.tsx#L72), [review-view.tsx:38](../../web/app/products/[id]/review-view.tsx#L38), [viewer.tsx:316](../../web/app/products/[id]/viewer.tsx#L316), [products.py:376-383](../../api/products.py#L376-L383)
+**P6 · Must fix (medium) · full size can get stuck for good · ✅ Done 11 Dec 2026 (`d352a8e`)** · [review-view.tsx:72](../../web/app/products/[id]/review-view.tsx#L72), [review-view.tsx:38](../../web/app/products/[id]/review-view.tsx#L38), [viewer.tsx:316](../../web/app/products/[id]/viewer.tsx#L316), [products.py:376-383](../../api/products.py#L376-L383)
+- Done: The page waits by slot and version; a failed full-size render fails its job (shown under the bell) and its failure callback, also run for a killed job, marks it `full_failed`, so the button says "Full size failed: try again". A slot whose room is gone is refused. Test: `test_a_full_size_view_that_fails_is_told`; Full size checked in the browser.
 - Code: `setWaitingFull((w) => [...w, id])` is the only write, keyed by id rather than version. On the server a failed full render stores nothing and returns "failed" as a normal result.
 - Scenario: ask for Full size on slot 3, then move, scale or swap it. The new version has no full image and the id is still listed. The card's button spins for ever, the viewer never asks again, and the page refreshes every 2 s while open. The same happens when the full-size job fails, and no alert is raised.
 - Fix: track id and version, drop the entry when the image arrives or the version changes, and record a failed full render.
@@ -66,7 +69,8 @@ Each finding is tagged Must fix or Should fix as you defined them, with an impac
 - Blocks: changing export sizes (HANDOVER §8 says they can change later). Every product saved before the change would raise `StopIteration` and answer 500.
 - Fix: store the shape name in `exports_json`. Visible: no.
 
-**P8 · Should fix · the model's reason is stored untruncated** · [products.py:259](../../api/products.py#L259), [models.py:139](../../api/models.py#L139)
+**P8 · Should fix · the model's reason is stored untruncated · ✅ Done 11 Dec 2026 (`31d585a`)** · [products.py:259](../../api/products.py#L259), [models.py:139](../../api/models.py#L139)
+- Done: Cut to 1000. Test: `test_a_long_reason_from_the_model_is_cut`.
 - Code: `reason=k["reason"] or ""` into `String(1000)`.
 - Scenario: a garbled long reason makes Postgres refuse the insert, and the product fails at picking. SQLite tests can't see this.
 - Fix: cut to 1000, as errors are cut to 2000. Visible: no.
@@ -89,7 +93,8 @@ Each finding is tagged Must fix or Should fix as you defined them, with an impac
 - Fix: commit per product and catch per-product errors.
 - Visible: no.
 
-**J3 · Must fix (medium) · the bell misses repeat failures and floods on recurring ones** · [alerts.py:116-117](../../api/alerts.py#L116-L117), [alerts.py:124](../../api/alerts.py#L124), [queue.py:26-27](../../api/queue.py#L26-L27)
+**J3 · Must fix (medium) · the bell misses repeat failures and floods on recurring ones · ✅ Done 11 Dec 2026 (`1439f37`)** · [alerts.py:116-117](../../api/alerts.py#L116-L117), [alerts.py:124](../../api/alerts.py#L124), [queue.py:26-27](../../api/queue.py#L26-L27)
+- Done: Job alerts are keyed by job, arguments and the error's last line, and dated by when the job failed; a failure is told once an alert with its key was recorded at or after it. The old `job:<id>` keys are still read, so nothing is told twice on deploy. Opening the panel marks read only the rows it shows. Tests: `test_a_job_that_fails_again_is_told_again`, `test_a_recurring_failure_counts_up_on_one_row`, `test_failures_told_before_the_new_keys_arent_told_again`, `test_only_the_alerts_shown_are_marked_read`.
 - Code: `known = set(... Alert.key.in_([f"job:{i}" for i in ids]))` with fixed job ids such as `f"prepare-{mockup_id}"` and `"thumbnails"`.
 - Scenario A: mockup 12 fails to prepare, is prepared again and fails again. The second failure is "known" and never shown, for 90 days.
 - Scenario B: a broken Drive key fails the sync every 15 minutes. Each failure has a new job id, so it adds a new row instead of counting up: 96 a day.
@@ -105,7 +110,8 @@ Each finding is tagged Must fix or Should fix as you defined them, with an impac
 
 ### API and data
 
-**A1 · Must fix (medium, frequency unknown) · writes are committed after the response is sent** · [main.py:79-81](../../api/main.py#L79-L81), [db.py:36-38](../../api/db.py#L36-L38)
+**A1 · Must fix (medium, frequency unknown) · writes are committed after the response is sent · ✅ Done 11 Dec 2026 (`37a5744`)** · [main.py:79-81](../../api/main.py#L79-L81), [db.py:36-38](../../api/db.py#L36-L38)
+- Done: `Depends(get_db, scope="function")`. Test: `test_a_change_is_committed_before_the_answer` (a failed commit answered 200; now 500).
 - Code: `with session() as s: yield s`, with the commit on exit.
 - Wrong: in the installed FastAPI 0.165.2 the response is sent inside the dependency's scope, so the commit runs after the client has its 200. Swap, adjust, Save and create commit explicitly; decisions, approve-all, rename, mockup approve/exclude/fix, settings and the Drive routes don't.
 - Scenario: press Approve. The server action then refreshes the page, and that read can land before the commit, showing the old state. A failed commit is never reported to the user.
@@ -158,30 +164,36 @@ Render maths, light map, QA thresholds, key and plate checks: none. They match R
 
 ### Web app
 
-**W1 · Must fix (low-medium) · emptied number fields give NaN** · [new-product-form.tsx:237](../../web/app/products/new/new-product-form.tsx#L237), [slot-tools.tsx:235](../../web/app/products/[id]/slot-tools.tsx#L235), [fixer.tsx:394](../../web/app/library/[id]/fix/fixer.tsx#L394), [library-view.tsx:220](../../web/app/library/library-view.tsx#L220)
+**W1 · Must fix (low-medium) · emptied number fields give NaN · ✅ Done 11 Dec 2026 (`003bc19`)** · [new-product-form.tsx:237](../../web/app/products/new/new-product-form.tsx#L237), [slot-tools.tsx:235](../../web/app/products/[id]/slot-tools.tsx#L235), [fixer.tsx:394](../../web/app/library/[id]/fix/fixer.tsx#L394), [library-view.tsx:220](../../web/app/library/library-view.tsx#L220)
+- Done: `numberOr` in `web/lib/units.ts`, in the four fields. Checked in the browser: an emptied repeat goes back to 28 in, an emptied ceiling to 96 in, with Save still disabled.
 - Code: `onChange={(v) => setRepeat(v ?? defaultRepeat)}`. The field sends NaN, not null, when emptied (read in react-stately 3.52.0), so `??` never applies.
 - Scenario: the screens show "NaN in (NaN cm)" and "about $NaN". In the fixer, clearing the ceiling enables Save with nothing changed; the API then re-prepares the mockup and clears its approval.
 - Fix: one helper that maps NaN to the fallback, as [settings-view.tsx:196](../../web/app/settings/settings-view.tsx#L196) already does.
 - Visible: the NaN texts go.
 
-**W2 · Must fix (low) · the bell says "No errors" when it couldn't load** · [alerts-bell.tsx:56](../../web/app/alerts-bell.tsx#L56)
+**W2 · Must fix (low) · the bell says "No errors" when it couldn't load · ✅ Done 11 Dec 2026 (`1439f37`)** · [alerts-bell.tsx:56](../../web/app/alerts-bell.tsx#L56)
+- Done: It says "Couldn't load the errors".
 - Code: `if (!list) return setItems([]);`
 - Fix: a "couldn't load" state. Visible: on failure only.
 
-**W3 · Must fix (low) · Swap previews spin for ever on failure** · [viewer.tsx:181](../../web/app/products/[id]/viewer.tsx#L181), [viewer.tsx:222](../../web/app/products/[id]/viewer.tsx#L222)
+**W3 · Must fix (low) · Swap previews spin for ever on failure · ✅ Done 11 Dec 2026 (`c7b4421`)** · [viewer.tsx:181](../../web/app/products/[id]/viewer.tsx#L181), [viewer.tsx:222](../../web/app/products/[id]/viewer.tsx#L222)
+- Done: A preview job that raised early or was killed is marked failed by a failure callback (`on_try_failure`, also run by the watch); a refused request says why; after 3 minutes with no preview, Swap stops waiting. Test: `test_a_swap_preview_whose_job_dies_is_marked_failed`; Swap checked in the browser.
 - Code: `void tryRooms(r.id, ids);`, then a 1.5 s poll while any preview is awaited.
 - Scenario: the request is refused or the job dies. Nothing is shown and the polling never ends.
 - Fix: use the result and stop after a limit.
 
-**W4 · Must fix (low) · upload errors show a parser message** · [new-product-form.tsx:116-118](../../web/app/products/new/new-product-form.tsx#L116-L118), [route.ts:7](../../web/app/api/products/route.ts#L7), [next.config.ts:9](../../web/next.config.ts#L9)
+**W4 · Must fix (low) · upload errors show a parser message · ✅ Done 11 Dec 2026 (`9116010`)** · [new-product-form.tsx:116-118](../../web/app/products/new/new-product-form.tsx#L116-L118), [route.ts:7](../../web/app/api/products/route.ts#L7), [next.config.ts:9](../../web/next.config.ts#L9)
+- Done: The form refuses a file over 200 MB as it's chosen, the route answers a cut-short body with a message, answers are read safely (401: reload and sign in), and the proxy limit is 201 MB. Checked in the browser with a 201 MB file.
 - Scenario: a file over 200 MB uploads in full, the proxy cuts the body, `formData()` throws, and the form shows a JSON parse error. The API's own "over 200 MB" message can't be reached. The same happens for a 401 after the session ends.
 - Fix: check `file.size` first and parse answers defensively.
 
-**W5 · Must fix (low) · room images cached for a year without a version** · [slot-media.tsx:61](../../web/app/products/[id]/slot-media.tsx#L61), [viewer.tsx:176](../../web/app/products/[id]/viewer.tsx#L176), [viewer.tsx:590](../../web/app/products/[id]/viewer.tsx#L590), [route.ts:12](../../web/app/files/[id]/[name]/route.ts#L12)
+**W5 · Must fix (low) · room images cached for a year without a version · ✅ Done 11 Dec 2026 (`c9b24af`)** · [slot-media.tsx:61](../../web/app/products/[id]/slot-media.tsx#L61), [viewer.tsx:176](../../web/app/products/[id]/viewer.tsx#L176), [viewer.tsx:590](../../web/app/products/[id]/viewer.tsx#L590), [route.ts:12](../../web/app/files/[id]/[name]/route.ts#L12)
+- Done: The API sends `room_prepared_at` on a slot and `prepared_at` on a Swap choice; the page uses `fileUrl`. Test: `test_room_images_carry_their_version`; in the browser every room image asked for has `?v=`.
 - These three URLs skip the `?v=prepared_at` the Library uses, yet are served `immutable`. After a room is re-prepared, product pages keep the old plate.
 - Fix: use `fileUrl`.
 
-**W6 · Must fix (low, from 28 Mar 2027) · times are formatted in two time zones** · [product-display.ts:64-72](../../web/lib/product-display.ts#L64-L72), [products-view.tsx:270](../../web/app/products/products-view.tsx#L270), [detail-view.tsx:237](../../web/app/library/[id]/detail-view.tsx#L237)
+**W6 · Must fix (low, from 28 Mar 2027) · times are formatted in two time zones · ✅ Done 11 Dec 2026 (`e7d0c5c`)** · [product-display.ts:64-72](../../web/lib/product-display.ts#L64-L72), [products-view.tsx:270](../../web/app/products/products-view.tsx#L270), [detail-view.tsx:237](../../web/app/library/[id]/detail-view.tsx#L237)
+- Done: `TIME_ZONE = "Europe/London"` in `web/lib/display.ts`, in all four places (with the audit's `review-view.tsx` one); no hydration warnings in the browser.
 - `toLocaleString("en-GB", …)` has no `timeZone`. These client components render first on the server (UTC), then in the browser.
 - The two agree in winter. Under BST the server HTML is an hour behind and React reports a hydration mismatch.
 - Fix: pass `timeZone: "Europe/London"`.
@@ -219,7 +231,7 @@ All Should fix.
 - **T3**: the homography test can't fail ([test_engine_units.py:33-40](../../tests/test_engine_units.py#L33-L40)). It checks P·P⁻¹·P against P; mirrored and wrongly scaled matrices passed in a mutation run.
 - **T4**: the sRGB check passes for any profile over 300 bytes ([test_view_exports.py:169](../../tests/test_view_exports.py#L169)).
 - **T5**: job names are strings and every `enqueue_*` is stubbed. `worker/cron.py`, the four failure callbacks and the sync's `rmtree` have no test, and the cron service has no health check. A renamed job would pass the gate and fail live.
-- **T6**: no tests for the P1, P2 and J2 cases, and none in `web/`. *(11 Dec 2026: tests added for P1, P2, P3, J1 and J2; `web/` still has none.)*
+- **T6**: no tests for the P1, P2 and J2 cases, and none in `web/`. *(11 Dec 2026: tests added for P1, P2, P3, J1 and J2, and for the API side of the later fixes; `web/` still has none, so its fixes were checked in a browser.)*
 
 No skips or xfails, no network use, no order dependence.
 
