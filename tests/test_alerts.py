@@ -34,7 +34,7 @@ def test_repeats_count_up_while_unread():
         a = alerts.record(db, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'a'")
         b = alerts.record(db, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'b'")
         assert a.id == b.id and b.count == 2 and b.message == "KeyError: 'b'"
-        alerts.mark_seen(db)
+        alerts.mark_seen(db, [b.id])
         c = alerts.record(db, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'c'")
         assert c.id != a.id and c.count == 1  # once read, the next one is news again
         # an hour after the last one, also a new row
@@ -45,8 +45,9 @@ def test_repeats_count_up_while_unread():
 
 def test_once_records_a_key_a_single_time():
     with dbmod.session() as db:
-        assert alerts.record(db, "disk", "disk:2026-12-10", "Low", once=True) is not None
-        alerts.mark_seen(db)
+        a = alerts.record(db, "disk", "disk:2026-12-10", "Low", once=True)
+        assert a is not None
+        alerts.mark_seen(db, [a.id])
         assert alerts.record(db, "disk", "disk:2026-12-10", "Low", once=True) is None
 
 
@@ -115,10 +116,50 @@ def test_failed_jobs_become_alerts_once(tmp_path, monkeypatch):
         assert alerts.failed_jobs(db, None) == (2, [])  # both ran their failure callbacks, if any
         assert alerts.failed_jobs(db, None) == (0, [])  # the next minute: nothing new
         rows = {a.key: a for a in db.scalars(select(Alert))}
-    assert set(rows) == {"job:prepare-7", "job:a1"}  # three days old isn't news
-    assert rows["job:prepare-7"].message == "httpx.ReadTimeout: timed out"
-    assert rows["job:prepare-7"].detail == TRACE and rows["job:prepare-7"].link == "/library/7"
-    assert rows["job:a1"].message == "Stopped"
+    prepare, sync = "job:prepare(7):httpx.ReadTimeout: timed out", "job:sync_drive():Stopped"
+    assert set(rows) == {prepare, sync}  # three days old isn't news
+    assert rows[prepare].message == "httpx.ReadTimeout: timed out"
+    assert rows[prepare].detail == TRACE and rows[prepare].link == "/library/7"
+    assert rows[sync].message == "Stopped"
+
+
+def test_a_job_that_fails_again_is_told_again(monkeypatch):
+    # prepare's job id is fixed (prepare-<id>), so a second failure of the same mockup used to look told already: not
+    # shown for 90 days, and, if its process was killed, never put right
+    first = job("prepare-7", "worker.jobs.prepare", (7,), TRACE, ended_ago=timedelta(minutes=30))
+    fake_rq(monkeypatch, {"prepare": [first]})
+    with dbmod.session() as db:
+        assert alerts.failed_jobs(db, None) == (1, [])
+    again = job("prepare-7", "worker.jobs.prepare", (7,), KILLED, ended_ago=timedelta(minutes=1))
+    fake_rq(monkeypatch, {"prepare": [again]})
+    with dbmod.session() as db:
+        assert alerts.failed_jobs(db, None) == (1, [("prepare", (7,))])
+        assert alerts.failed_jobs(db, None) == (0, [])  # told once
+
+
+def test_a_recurring_failure_counts_up_on_one_row(monkeypatch):
+    # the scheduled sync gets a new job id each run, so a broken Drive key added a row every 15 minutes (96 a day)
+    runs = [
+        job(f"s{i}", "worker.jobs.sync_drive", (), TRACE, ended_ago=timedelta(minutes=m))
+        for i, m in enumerate((50, 35))
+    ]
+    fake_rq(monkeypatch, {"default": runs})
+    with dbmod.session() as db:
+        assert alerts.failed_jobs(db, None) == (2, [])
+    runs.append(job("s2", "worker.jobs.sync_drive", (), TRACE, ended_ago=timedelta(minutes=20)))
+    fake_rq(monkeypatch, {"default": runs})
+    with dbmod.session() as db:
+        assert alerts.failed_jobs(db, None) == (1, [])
+        rows = list(db.scalars(select(Alert)))
+    assert len(rows) == 1 and rows[0].count == 3 and rows[0].title == "The check of Drive for new mockups failed"
+
+
+def test_failures_told_before_the_new_keys_arent_told_again(monkeypatch):
+    # alerts were keyed by job id until 11 Dec 2026: a failure told then isn't told (or put right) again on deploy
+    fake_rq(monkeypatch, {"default": [job("k1", "worker.jobs.save_product", (3,), KILLED)]})
+    with dbmod.session() as db:
+        alerts.record(db, "job", "job:k1", "Saving to Drive failed for a product", "Work-horse terminated")
+        assert alerts.failed_jobs(db, None) == (0, [])
 
 
 def test_stuck_products_are_told_once():
@@ -248,8 +289,18 @@ def test_endpoints_list_count_and_mark_read(client):
     listed = client.get("/alerts").json()
     assert listed["unread"] == 1 and listed["alerts"][0]["count"] == 2 and listed["alerts"][0]["kind"] == "web"
     assert client.get("/alerts?limit=0").json() == {"unread": 1, "alerts": []}
-    assert client.post("/alerts/seen").json() == {"seen": 1}
+    shown = client.get("/alerts").json()["alerts"]
+    assert client.post("/alerts/seen", json={"ids": [shown[0]["id"]]}).json() == {"seen": 1}
     assert client.get("/alerts").json()["alerts"][0]["seen"] is True
+
+
+def test_only_the_alerts_shown_are_marked_read(client):
+    # the panel shows the newest 50, but opening it marked every unread alert read, shown or not
+    for k in ("a", "b"):
+        client.post("/alerts", json={"key": k, "title": f"Page error {k}"})
+    older, newer = sorted(client.get("/alerts").json()["alerts"], key=lambda a: a["id"])
+    assert client.post("/alerts/seen", json={"ids": [newer["id"]]}).json() == {"seen": 1}
+    assert client.get("/alerts?limit=0").json()["unread"] == 1
     assert TestClient(app).get("/alerts").status_code == 401  # the internal token, as everywhere
 
 

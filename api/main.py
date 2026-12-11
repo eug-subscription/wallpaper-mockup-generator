@@ -382,9 +382,14 @@ def alerts_(db: Db, limit: int = Query(50, ge=0, le=200)) -> dict:
     return alerts.listing(db, limit)
 
 
+class Seen(BaseModel):
+    ids: list[int] = Field(max_length=200)
+
+
 @router.post("/alerts/seen")
-def alerts_seen(db: Db) -> dict:
-    return {"seen": alerts.mark_seen(db)}
+def alerts_seen(body: Seen, db: Db) -> dict:
+    """Mark read the alerts the bell's panel showed."""
+    return {"seen": alerts.mark_seen(db, body.ids)}
 
 
 @router.post("/alerts")

@@ -1,6 +1,6 @@
 "use client";
 // The bell in the top bar (owner, 10 Dec 2026: "just show errors inside of the app"): what went wrong (api/alerts.py),
-// with a count of the unread. Opening it lists them, newest first, and marks them read.
+// with a count of the unread. Opening it lists them, newest first, and marks the ones it shows read.
 import { Bell } from "@gravity-ui/icons";
 import { Badge, Button, Drawer, Spinner, Tooltip } from "@heroui/react";
 import Link from "next/link";
@@ -27,7 +27,8 @@ function when(iso: string): string {
 
 export function AlertsBell() {
   const [unread, setUnread] = useState(0);
-  const [items, setItems] = useState<AlertItem[] | null>(null);
+  // "failed": the list couldn't be loaded (it used to say "No errors.")
+  const [items, setItems] = useState<AlertItem[] | "failed" | null>(null);
   const [open, setOpen] = useState(false);
 
   // the count: now, every minute while the tab is shown, and when it's shown again
@@ -52,12 +53,13 @@ export function AlertsBell() {
     setOpen(next);
     if (!next) return;
     setItems(null);
-    const list = await load(50);
-    if (!list) return setItems([]);
+    const list = await load(Math.min(200, Math.max(50, unread))); // every unread one, up to 200
+    if (!list) return setItems("failed");
     setItems(list.alerts); // the unread keep their dot while the panel is open
-    if (list.unread > 0) {
-      await fetch("/api/alerts", { method: "POST" }).catch(() => null);
-      setUnread(0);
+    const shown = list.alerts.filter((a) => !a.seen).map((a) => a.id);
+    if (shown.length > 0) {
+      await fetch("/api/alerts", { method: "POST", body: JSON.stringify({ ids: shown }) }).catch(() => null);
+      setUnread(Math.max(0, list.unread - shown.length));
     }
   };
 
@@ -87,6 +89,8 @@ export function AlertsBell() {
             <Drawer.Body>
               {items === null ? (
                 <Spinner className="mx-auto my-8" />
+              ) : items === "failed" ? (
+                <p className="text-sm text-danger">Couldn’t load the errors. Close this and open it again.</p>
               ) : items.length === 0 ? (
                 <p className="text-sm text-muted">No errors.</p>
               ) : (

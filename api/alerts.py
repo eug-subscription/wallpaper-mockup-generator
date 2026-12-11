@@ -4,11 +4,12 @@ Recorded from failed background jobs (RQ's failed-job registries, read every min
 sees a job whose worker was killed for memory or ran past its timeout, and then runs the failure callback RQ didn't,
 so its product, slot or mockup isn't left busy), the API's own unhandled errors, the web app's
 server errors (POST /alerts), products stuck in a busy state, and low disk space. The same error again within an hour,
-while unread, counts up on its row instead of adding one.
+while unread, counts up on its row instead of adding one: for a job, the same job with the same arguments failing
+the same way (11 Dec 2026).
 """
 
 import shutil
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -41,11 +42,13 @@ def record(
     detail: str = "",
     link: str | None = None,
     once: bool = False,
+    at: datetime | None = None,
 ) -> Alert | None:
     """Add an alert, or count up the same unread one from the last hour. With `once`, nothing if the key was ever
-    recorded (a state that holds, like a stuck product, is told once)."""
+    recorded (a state that holds, like a stuck product, is told once). `at`: when it happened, if not now (a job's
+    failure, which watch reads up to a minute later)."""
     key = key[:200]
-    t = now()
+    t = at or now()
     if once and db.scalar(select(Alert.id).where(Alert.key == key).limit(1)) is not None:
         return None
     a = db.scalar(
@@ -72,6 +75,11 @@ def record(
     db.add(a)
     db.flush()
     return a
+
+
+def _utc(t: datetime) -> datetime:
+    """The database gives back times without a zone; they're UTC."""
+    return t.replace(tzinfo=UTC) if t.tzinfo is None else t.astimezone(UTC)
 
 
 def last_line(text: str) -> str:
@@ -109,27 +117,47 @@ def describe_job(db: Session, func_name: str, args: tuple) -> tuple[str, str | N
     return f"A background job failed ({name})", None
 
 
+def job_key(name: str, args: tuple, exc: str) -> str:
+    """What makes two failed jobs the same error (11 Dec 2026, codebase review J3): the job, its arguments and the
+    error's last line. Not the job's id: some ids are fixed (`prepare-<id>`), so a second failure looked told already,
+    and the scheduled jobs get a new id each run, so a sync failing every 15 minutes added a row each time."""
+    return f"job:{name}({', '.join(map(repr, args))}):{last_line(exc) or 'Stopped'}"[:200]
+
+
 def failed_jobs(db: Session, connection: Redis) -> tuple[int, list[tuple[str, tuple]]]:
-    """An alert for each job in the failed registries not seen before. Returns how many were added, and those of them
-    RQ ran no failure callback for, as (function name, arguments): each is told once, so it's put right once."""
+    """An alert for each failure in the failed registries not told before. Returns how many were added, and those of
+    them RQ ran no failure callback for, as (function name, arguments): each failure is told once, so it's put right
+    once. A failure is told once an alert with its key was recorded at or after it ended; alerts are dated by when the
+    job failed. Before 11 Dec 2026 the key was `job:<id>`, which is still read, so those aren't told twice."""
     since = now() - JOBS_SINCE
-    added, uncalled = 0, []
+    failures = []
     for name in QUEUES:
         ids = FailedJobRegistry(name, connection=connection).get_job_ids()
-        if not ids:
-            continue
-        known = set(db.scalars(select(Alert.key).where(Alert.key.in_([f"job:{i}" for i in ids]))))
-        new = [i for i in ids if f"job:{i}" not in known]
-        for job in Job.fetch_many(new, connection=connection):
-            if job is None or (job.ended_at is not None and job.ended_at < since):
+        for job in Job.fetch_many(ids, connection=connection) if ids else []:
+            if job is None or (job.ended_at is not None and _utc(job.ended_at) < since):
                 continue
             result = job.latest_result()
+            ended = job.ended_at or (result.created_at if result is not None else None) or job.created_at
+            if _utc(ended) < since:
+                continue
             exc = (result.exc_string if result is not None else None) or ""
-            title, link = describe_job(db, job.func_name, tuple(job.args or ()))
-            record(db, "job", f"job:{job.id}", title, last_line(exc) or "Stopped", exc, link)
-            added += 1
-            if exc.startswith(NO_CALLBACK):
-                uncalled.append((job.func_name.rsplit(".", 1)[-1], tuple(job.args or ())))
+            func_name = job.func_name.rsplit(".", 1)[-1]
+            failures.append((_utc(ended), job.id, func_name, tuple(job.args or ()), exc))
+    keys = {k for _, jid, fn, args, exc in failures for k in (job_key(fn, args, exc), f"job:{jid}")}
+    told = {}
+    if keys:
+        rows = db.execute(select(Alert.key, func.max(Alert.last_at)).where(Alert.key.in_(keys)).group_by(Alert.key))
+        told = {k: _utc(t) for k, t in rows}
+    added, uncalled = 0, []
+    for ended, jid, func_name, args, exc in sorted(failures, key=lambda f: f[0]):
+        key = job_key(func_name, args, exc)
+        if any(k in told and ended <= told[k] for k in (key, f"job:{jid}")):
+            continue
+        title, link = describe_job(db, func_name, args)
+        record(db, "job", key, title, last_line(exc) or "Stopped", exc, link, at=ended)
+        added += 1
+        if exc.startswith(NO_CALLBACK):
+            uncalled.append((func_name, args))
     return added, uncalled
 
 
@@ -203,5 +231,8 @@ def listing(db: Session, limit: int = 50) -> dict[str, Any]:
     return {"unread": unread, "alerts": [row(a) for a in rows]}
 
 
-def mark_seen(db: Session) -> int:
-    return db.execute(update(Alert).where(Alert.seen_at.is_(None)).values(seen_at=now())).rowcount
+def mark_seen(db: Session, ids: list[int]) -> int:
+    """Mark read the alerts the bell's panel showed (it used to mark every unread one, shown or not)."""
+    if not ids:
+        return 0
+    return db.execute(update(Alert).where(Alert.id.in_(ids), Alert.seen_at.is_(None)).values(seen_at=now())).rowcount
