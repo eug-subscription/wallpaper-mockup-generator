@@ -1,4 +1,5 @@
 // Labels and colours for products and their slots.
+import { TIME_ZONE } from "./display";
 import type { Decision, ProductStatus, RenderStatus } from "./types";
 
 type Color = "default" | "accent" | "success" | "warning" | "danger";
@@ -63,10 +64,16 @@ export const QA_LABEL: Record<string, string> = {
 
 export function day(iso: string | null): string {
   if (!iso) return "";
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: TIME_ZONE });
 }
 
 export function when(iso: string | null): string {
   if (!iso) return "";
-  return new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return new Date(iso).toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: TIME_ZONE,
+  });
 }

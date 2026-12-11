@@ -10,6 +10,10 @@ export function kindOf(name: string): Kind | null {
 
 export const KIND_LABEL: Record<Kind, string> = { murals: "Mural", patterns: "Pattern" };
 
+// Dates and times are shown in the shop's time zone: pages are drawn first on the server (UTC), then in the browser,
+// and without a zone the two disagree under British Summer Time (an hour apart, and React reports a mismatch).
+export const TIME_ZONE = "Europe/London";
+
 export function fileName(name: string): string {
   return name.split("/").pop() ?? name;
 }

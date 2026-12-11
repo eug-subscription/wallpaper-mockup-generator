@@ -3,7 +3,7 @@ import { Breadcrumbs, Button, Card, Chip, Input, Spinner, Tabs } from "@heroui/r
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
-import { KIND_LABEL, fileName, kindOf, title } from "@/lib/display";
+import { KIND_LABEL, TIME_ZONE, fileName, kindOf, title } from "@/lib/display";
 import { BLOCKING, ISSUES, STATE_COLOR, STATE_LABEL, inchesText, issueLabel } from "@/lib/issues";
 import { fileUrl, type ActionResult, type MockupDetail } from "@/lib/types";
 import { approve, exclude, prepare, saveFix } from "../actions";
@@ -234,7 +234,7 @@ export function DetailView({ m }: { m: MockupDetail }) {
                 {m.fixed_by && (
                   <p>
                     Fixed by {m.fixed_by}
-                    {m.fixed_at ? ` on ${new Date(m.fixed_at).toLocaleString("en-GB")}` : ""}
+                    {m.fixed_at ? ` on ${new Date(m.fixed_at).toLocaleString("en-GB", { timeZone: TIME_ZONE })}` : ""}
                   </p>
                 )}
               </Card.Footer>

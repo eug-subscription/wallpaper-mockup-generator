@@ -13,6 +13,7 @@ import { ActionBar, Loader, TextShimmer } from "@heroui-pro/react";
 import { Alert, Breadcrumbs, Button, Card, Chip, Modal, Separator, Skeleton, Tooltip } from "@heroui/react";
 import { useEffect, useState } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
+import { TIME_ZONE } from "@/lib/display";
 import { QA_LABEL, RENDER_LABEL, productColor, productLabel, roomLabel } from "@/lib/product-display";
 import { previewUrl, type DriveStatus, type ProductDetail, type RenderView } from "@/lib/types";
 import { inCm } from "@/lib/units";
@@ -274,6 +275,7 @@ function Cleared({ p }: { p: ProductDetail }) {
     day: "numeric",
     month: "long",
     year: "numeric",
+    timeZone: TIME_ZONE,
   });
   return (
     <section className="flex flex-col gap-4">
