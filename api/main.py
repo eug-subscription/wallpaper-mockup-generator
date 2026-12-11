@@ -81,7 +81,10 @@ def get_db() -> Iterator[Session]:
         yield s
 
 
-Db = Annotated[Session, Depends(get_db)]
+# committed when the route returns, before the answer is sent (scope="function"): by default FastAPI ran the commit
+# after the client had its 200, so a page refreshed straight after a change could read the old state, and a commit
+# that failed was never reported (codebase review A1, 11 Dec 2026)
+Db = Annotated[Session, Depends(get_db, scope="function")]
 User = Annotated[str, Depends(acting_user)]
 router = APIRouter(dependencies=[Depends(require_token)])
 

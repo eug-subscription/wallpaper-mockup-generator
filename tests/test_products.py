@@ -12,6 +12,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from api import db as dbmod
 from api import products, queue
@@ -167,6 +168,21 @@ def new_product(client, run, **query) -> dict:
     assert r.json()["status"] == "selecting"
     run()
     return client.get(f"/products/{r.json()['id']}").json()
+
+
+def test_a_change_is_committed_before_the_answer(app_env, monkeypatch):
+    # the commit ran after the answer was sent, so Approve answered 200 even when the commit then failed, and the page
+    # refreshed straight after it could read the old state
+    client, run, *_ = app_env
+    p = new_product(client, run)
+    done = next(r for r in p["renders"] if r["status"] == "done")
+    quiet = TestClient(app, headers=dict(client.headers), raise_server_exceptions=False)
+
+    def broken(self):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(Session, "commit", broken)
+    assert quiet.post(f"/renders/{done['id']}/decision", json={"decision": "approved"}).status_code == 500
 
 
 def test_upload_to_review(app_env):
