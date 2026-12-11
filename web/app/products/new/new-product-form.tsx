@@ -4,7 +4,7 @@ import { DropZone, Segment } from "@heroui-pro/react";
 import { Alert, Button, Card, Description, Input, Label, NumberField, TextField, Tooltip } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { type ComponentProps, startTransition, useLayoutEffect, useRef, useState } from "react";
-import { inCm, resolutionWarning } from "@/lib/units";
+import { inCm, numberOr, resolutionWarning } from "@/lib/units";
 
 type Kind = "pattern" | "mural";
 type DropEvent = Parameters<NonNullable<ComponentProps<typeof DropZone.Area>["onDrop"]>>[0];
@@ -234,7 +234,7 @@ function Form({ defaultRepeat, onUploaded }: { defaultRepeat: number; onUploaded
               maxValue={200}
               step={0.5}
               value={repeat}
-              onChange={(v) => setRepeat(v ?? defaultRepeat)}
+              onChange={(v) => setRepeat(numberOr(v, defaultRepeat))}
             >
               <Label>Repeat width (in)</Label>
               <NumberField.Group className="max-w-40">

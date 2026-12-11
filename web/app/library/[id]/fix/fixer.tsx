@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { inchesText, issueLabel } from "@/lib/issues";
 import { fileUrl, type FixInput, type MockupDetail, type Stroke } from "@/lib/types";
+import { numberOr } from "@/lib/units";
 import { saveFix } from "../../actions";
 
 type Tool = "corners" | "add" | "remove" | "wall";
@@ -391,7 +392,7 @@ export function Fixer({ m }: { m: MockupDetail }) {
           minValue={60}
           maxValue={300}
           value={ceiling}
-          onChange={(v) => setCeiling(Math.round(v ?? initialCeiling))}
+          onChange={(v) => setCeiling(Math.round(numberOr(v, initialCeiling)))}
         >
           <Label className="text-xs">Ceiling height (in)</Label>
           <NumberField.Group>

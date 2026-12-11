@@ -9,7 +9,7 @@ import { type ComponentProps, useState, useTransition } from "react";
 import { Hover } from "@/lib/hover";
 import { DECISION_COLOR } from "@/lib/product-display";
 import { previewUrl, type ActionResult, type Box, type RenderView } from "@/lib/types";
-import { inCm } from "@/lib/units";
+import { inCm, numberOr } from "@/lib/units";
 import { moveMural, setRepeat } from "../actions";
 
 export type ToolName = "move" | "scale";
@@ -239,7 +239,7 @@ export function ScalePanel({ r, pending, onApply }: { r: RenderView; pending: bo
           maxValue={200}
           step={0.5}
           value={value}
-          onChange={(v) => setValue(v ?? current)}
+          onChange={(v) => setValue(numberOr(v, current))}
         >
           <Label>Repeat width (in)</Label>
           <NumberField.Group className="max-w-40">

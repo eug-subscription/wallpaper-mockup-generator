@@ -31,6 +31,7 @@ import {
   type MockupSummary,
   type SyncAnswer,
 } from "@/lib/types";
+import { numberOr } from "@/lib/units";
 import { approve, exclude, prepare, prepareMany, setAutoPrepare, syncDrive } from "./actions";
 import { GapsView, shortCount } from "./gaps-view";
 
@@ -217,7 +218,7 @@ export function LibraryView({
               minValue={1}
               maxValue={shown.length}
               value={toPrepare}
-              onChange={(v) => setNext(v ?? 1)}
+              onChange={(v) => setNext(numberOr(v, 1))}
             >
               <Label>Photos to prepare</Label>
               <NumberField.Group>

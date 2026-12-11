@@ -4,6 +4,12 @@ export function inCm(inches: number, digits = 1): string {
   return `${r(inches)} in (${r(inches * 2.54)} cm)`;
 }
 
+// A NumberField sends NaN, not null, when its text is emptied (react-stately), so `v ?? fallback` never applied and
+// the screens showed "NaN in" (codebase review W1, 11 Dec 2026).
+export function numberOr(v: number | null | undefined, fallback: number): number {
+  return v == null || Number.isNaN(v) ? fallback : v;
+}
+
 // Resolution warning thresholds, as api/products.py (which explains the calibration, 9 Dec 2026). Patterns: design
 // px per inch at the repeat. Murals: px per inch when the mural covers a typical mural wall (128 × 100 in).
 export const PATTERN_ROOM_PPI = 32;
