@@ -584,6 +584,84 @@ def test_save_checks_the_rooms(app_env, monkeypatch):
     assert len(drive.uploads) == 2 * len(approved) and all(x["saved"] for x in approved)
 
 
+def test_save_says_which_half_saved_image_it_cant_finish(app_env, monkeypatch):
+    # an image half in Drive whose room was then taken out of the library can't be finished: Save used to leave it out
+    # without a word and call the product saved, even with nothing uploaded when it was the only one
+    client, run, _, _, key = app_env
+    p = new_product(client, run)
+    pid, one = p["id"], p["renders"][1]
+    two = next(r for r in p["renders"] if r["status"] == "done" and r["mockup_id"] != one["mockup_id"])
+    client.post(f"/renders/{one['id']}/decision", json={"decision": "approved"})
+    connect_drive(key)
+    drive = FakeDrive(fail_upload_at=1)  # the Etsy file goes; the Shopify one fails
+    monkeypatch.setattr(products, "writer_for", lambda conn: drive)
+    client.post(f"/products/{pid}/save")
+    run()
+    cant = (
+        f"slot {one['slot']} can't be finished: one of its files is in Drive, and its room isn't approved in the "
+        "library now"
+    )
+
+    assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
+    with dbmod.session() as s:  # taken out of the library after Save was pressed, before its job ran
+        s.get(Mockup, one["mockup_id"]).state = "excluded"
+    run()
+    p = client.get(f"/products/{pid}").json()
+    assert (p["status"], p["error"], len(drive.uploads)) == ("review", f"Save failed: {cant}.", 1)
+
+    client.post(f"/renders/{two['id']}/decision", json={"decision": "approved"})
+    assert client.post(f"/products/{pid}/save").json()["status"] == "saving"  # the other one can still be saved
+    run()
+    p = client.get(f"/products/{pid}").json()
+    assert (p["status"], p["error"], len(drive.uploads)) == ("saved", f"Saved the others, but {cant}.", 3)
+    assert next(r for r in p["renders"] if r["id"] == one["id"])["to_save"]  # still "Partly saved"
+
+
+def test_a_change_in_review_clears_the_save_message(app_env, monkeypatch):
+    # "Nothing was saved: …" was cleared only by a Save that worked, so on a product saved already, rejecting the slot
+    # it named left the red message on the page for good
+    client, run, _, _, key = app_env
+    p = new_product(client, run)
+    pid = p["id"]
+    one, two = [r for r in p["renders"] if r["status"] == "done"][:2]
+    client.post(f"/renders/{one['id']}/decision", json={"decision": "approved"})
+    connect_drive(key)
+    monkeypatch.setattr(products, "writer_for", lambda conn: FakeDrive())
+    client.post(f"/products/{pid}/save")
+    run()
+    client.post(f"/renders/{two['id']}/decision", json={"decision": "approved"})
+    with dbmod.session() as s:
+        s.get(Mockup, two["mockup_id"]).prepared_at = now()
+    r = client.post(f"/products/{pid}/save").json()
+    assert r["status"] == "saved" and r["error"].startswith("Nothing was saved")
+    run()  # rendered again from the room as it is now
+    client.post(f"/renders/{two['id']}/decision", json={"decision": "rejected"})
+    p = client.get(f"/products/{pid}").json()
+    assert p["status"] == "saved" and p["error"] is None
+
+
+def test_a_room_prepared_again_is_framed_again(app_env, monkeypatch):
+    # sent back to review because its room was prepared again, a close-up kept its box (and any crop moved by hand)
+    # from the old mask; both are worked out again from the room as it is now
+    client, run, _, _, key = app_env
+    p = new_product(client, run)
+    d = next(r for r in p["renders"] if r["crop"] == "detail")
+    client.post(f"/renders/{d['id']}/decision", json={"decision": "approved"})
+    connect_drive(key)
+    monkeypatch.setattr(products, "writer_for", lambda conn: FakeDrive())
+    with dbmod.session() as s:
+        r = s.get(Render, d["id"])
+        box = r.params_json["close_up"]
+        old = {"close_up": [0.0, 0.0, 0.25, 0.25], "crops": {"shopify": {"box": [0.0, 0.0, 0.1, 0.1]}}}
+        r.params_json = r.params_json | old  # as made from the old mask
+        s.get(Mockup, d["mockup_id"]).prepared_at = now()
+    assert client.post(f"/products/{p['id']}/save").json()["error"].startswith("Nothing was saved")
+    run()
+    with dbmod.session() as s:
+        params = s.get(Render, d["id"]).params_json
+    assert params["close_up"] == box and "crops" not in params
+
+
 def test_products_list_has_every_product(app_env):
     # the list used to stop at the newest 200, so older products vanished from it, its search and its tab counts
     client, run, *_ = app_env

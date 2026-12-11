@@ -209,6 +209,32 @@ def test_killed_jobs_are_put_right(monkeypatch):
         assert db.get(Product, ids["saving"]).status == "saving"
 
 
+def test_a_killed_job_that_cant_be_put_right_leaves_the_rest(monkeypatch):
+    # watch tells each killed job once, so a callback that raised (a database error, say) used to drop every job after
+    # it for good: their products stayed busy
+    from worker import jobs
+
+    def broken(*args):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=50 * 1024**3))
+    monkeypatch.setitem(jobs.ON_FAILURE, "save_product", broken)
+    with dbmod.session() as db:
+        saving, picking = product(db, "saving", "SAVE-1").id, product(db, "selecting", "PICK-1").id
+    fake_rq(
+        monkeypatch,
+        {
+            "default": [
+                job("k1", "worker.jobs.save_product", (saving,), KILLED),
+                job("k2", "worker.jobs.select_product", (picking,), KILLED),
+            ]
+        },
+    )
+    assert len(jobs.watch()["uncalled"]) == 2
+    with dbmod.session() as db:
+        assert db.get(Product, picking).status == "failed"
+
+
 @pytest.fixture
 def client():
     return TestClient(app, headers=HEADERS, raise_server_exceptions=False)

@@ -67,8 +67,12 @@ def watch() -> dict:
         result = alerts.watch(db, redis(), get_settings().data_dir)
     for name, args in result["uncalled"]:
         callback = ON_FAILURE.get(name)
-        if callback is not None:
+        if callback is None:
+            continue
+        try:
             callback(SimpleNamespace(args=args), None, None, "the job's process was killed, likely out of memory", None)
+        except Exception:  # each job is told once, so one that can't be put right mustn't stop the rest
+            log.exception("putting right killed job %s%s failed", name, args)
     return result
 
 

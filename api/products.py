@@ -490,6 +490,13 @@ def room_change(r: Render, m: Mockup | None) -> str | None:
     return why
 
 
+def _cant_finish(left: list[tuple[int, str]]) -> str:
+    """Why images half in Drive can't be finished: their rooms can't be used now, and what's in Drive can't change."""
+    return "; ".join(
+        f"slot {slot} can't be finished: one of its files is in Drive, and its room {why}" for slot, why in left
+    )
+
+
 def _rooms(db: Session, renders: list[Render]) -> dict[int, Mockup]:
     ids = {r.mockup_id for r in renders if r.mockup_id is not None}
     return {m.id: m for m in db.scalars(select(Mockup).where(Mockup.id.in_(ids)))} if ids else {}
@@ -531,11 +538,12 @@ def decide(db: Session, render_id: int, decision: str, user: str) -> None:
     """Approve, reject, or back to pending (undo)."""
     if decision not in ("approved", "rejected", "pending"):
         raise ProductError("the decision is approved, rejected or pending")
-    r, _ = _render(db, render_id)
+    r, p = _render(db, render_id)
     _unsaved(r)
     if decision == "approved" and r.status != "done":
         raise ProductError("only a finished render that passed QA can be approved")
     r.decision = decision
+    p.error = None  # the last Save's message: a change in review answers it (it used to stay until a Save worked)
     audit(db, user, f"render.{decision}", "render", r.id, slot=r.slot)
 
 
@@ -548,6 +556,7 @@ def approve_all(db: Session, product_id: int, user: str) -> int:
     for r in renders_of(db, product_id):
         if r.status == "done" and r.decision == "pending":
             r.decision, n = "approved", n + 1
+    p.error = None  # the last Save's message (decide)
     audit(db, user, "product.approve_all", "product", product_id, approved=n)
     return n
 
@@ -667,7 +676,7 @@ def try_room(render_id: int, mockup_id: int, data_dir: Path) -> str:
 
 
 def swap(db: Session, render_id: int, mockup_id: int, user: str) -> tuple[int, int]:
-    r, _ = _render(db, render_id)
+    r, p = _render(db, render_id)
     _unsaved(r)
     if mockup_id not in [c["mockup_id"] for c in swap_choices(db, renders_of(db, r.product_id), r, None)]:
         raise ProductError("that room isn't one of this slot's choices")
@@ -678,6 +687,7 @@ def swap(db: Session, render_id: int, mockup_id: int, user: str) -> tuple[int, i
     r.gap, r.score, r.reason = False, None, "Swapped in review"
     keep = {"repeat_in": r.params_json.get("repeat_in")}
     r.params_json = {}
+    p.error = None  # the last Save's message (decide)
     audit(db, user, "render.swap", "render", r.id, slot=r.slot, from_mockup=old, to_mockup=mockup_id)
     return rerender(r, **keep)
 
@@ -692,6 +702,7 @@ def adjust(db: Session, render_id: int, body: dict, user: str) -> tuple[int, int
         if p.kind != "mural":
             raise ProductError("only murals can be moved")
         x, y = body["offset"]
+        p.error = None  # the last Save's message (decide)
         audit(db, user, "render.move", "render", r.id, offset=[x, y])
         return rerender(r, offset_x_in=float(x), offset_y_in=float(y))
     if "repeat_in" in body:
@@ -700,6 +711,7 @@ def adjust(db: Session, render_id: int, body: dict, user: str) -> tuple[int, int
         value = float(body["repeat_in"])
         if not 2 <= value <= 200:
             raise ProductError("the repeat width must be between 2 and 200 inches")
+        p.error = None  # the last Save's message (decide)
         audit(db, user, "render.scale", "render", r.id, repeat_in=value)
         return rerender(r, repeat_in=round(value, 2))
     params = dict(r.params_json)
@@ -727,6 +739,7 @@ def adjust(db: Session, render_id: int, body: dict, user: str) -> tuple[int, int
     else:
         raise ProductError("nothing to change")
     r.params_json = params
+    p.error = None  # the last Save's message (decide)
     audit(db, user, "render.crop", "render", r.id, **{k: body[k] for k in ("etsy_shape", "crop") if k in body})
     return None
 
@@ -883,7 +896,8 @@ def start_save(db: Session, product_id: int, user: str) -> tuple[bool, list[tupl
     """Start Save, or refuse. Returns whether Save started (the caller commits, then queues it) and the renders to
     queue. An approved image whose room changed since it was made (room_change) goes back to review instead and
     nothing is saved, with why in the product's error: rendered again from the room as it is now, or failed, to swap
-    or reject, when the room can't be used."""
+    or reject, when the room can't be used. An image half in Drive whose room can't be used can't be finished: Save
+    is refused if only such images are left, and otherwise saves the rest and says so (save_product)."""
     p = _product(db, product_id)
     _not_cleared(p)
     if p.status not in ("review", "saved"):
@@ -903,8 +917,8 @@ def start_save(db: Session, product_id: int, user: str) -> tuple[bool, list[tupl
     if back:
         jobs = []
         for r, why in back:
-            if why == ROOM_PREPARED:
-                jobs.append(rerender(r))
+            if why == ROOM_PREPARED:  # framed again from the new mask: the close-up and any crops moved by hand go
+                jobs.append(rerender(r, close_up=None, crops=None))
             else:
                 r.decision, r.status, r.error = (
                     "pending",
@@ -918,8 +932,7 @@ def start_save(db: Session, product_id: int, user: str) -> tuple[bool, list[tupl
         audit(db, user, "product.save_rooms_changed", "product", product_id, slots=[r.slot for r, _ in back])
         return False, jobs
     if len(changed) == len(todo):  # only images half in Drive whose room can't be used: none can be finished
-        r, why = changed[0]
-        raise ProductError(f"slot {r.slot} can't be finished: one of its files is in Drive, and its room {why}")
+        raise ProductError(_cant_finish([(r.slot, why) for r, why in changed]))
     p.status, p.error, p.saved_by = "saving", None, user
     audit(db, user, "product.save_start", "product", product_id)
     return True, []
@@ -944,7 +957,8 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
     {Etsy,Shopify}/`. A slot's number never changes, so a later Save adds files beside the earlier ones and nothing in
     Drive is renamed or replaced; a retry after a failure skips what's already uploaded, and finishes an image with
     one file uploaded. The product goes back to review with the error if anything fails, or if a room changed in the
-    library since Save was pressed (start_save checks it again then)."""
+    library since Save was pressed (start_save checks it again then). An image half in Drive whose room can't be used
+    is left out, and the saved product's error says which; if nothing else was to save, Save fails with that."""
     with session() as db:
         p = _product(db, product_id)
         if p.status != "saving":
@@ -964,13 +978,18 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
         kind, folder_base, output = p.kind, f"{p.sku}{FOLDER_DASH}{p.name}", conn.output_folder_id
         fmt = setting(db, "export_format")  # webp or jpg (Settings › Exports)
         writer = writer_for(conn)
-        work = []
+        work, left = [], []
         for r in todo:
-            if room_change(r, rooms.get(r.mockup_id)):
-                continue  # half in Drive, and its room can't be used: it can't be finished (start_save says so)
+            if why := room_change(r, rooms.get(r.mockup_id)):
+                left.append((r.slot, why))  # half in Drive, and its room can't be used: it can't be finished
+                continue
             name = export_name(r.slot, r.room_type, r.need, r.crop, fmt)
             shape, crops = crops_of(r, r.id == lead)
             work.append((r.id, r.version, r.mockup_id, dict(r.params_json), name, shape, crops))
+        if not work:  # only those are left (their rooms changed after Save was pressed): nothing was saved
+            p.status, p.error = "review", f"Save failed: {_cant_finish(left)}."
+            audit(db, p.saved_by or "admin", "product.save_failed", "product", product_id, error=p.error)
+            return "failed"
     out = export_dir(data_dir, product_id)
     try:
         for rid, version, mockup_id, params, name, shape, crops in work:
@@ -1032,7 +1051,8 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
         return "failed"
     with session() as db:
         p = db.get(Product, product_id)
-        p.status, p.error, p.saved_at = "saved", None, now()
+        p.status, p.saved_at = "saved", now()
+        p.error = f"Saved the others, but {_cant_finish(left)}." if left else None  # those stay "Partly saved"
         files = 2 * len(work)
         audit(
             db, p.saved_by or "admin", "product.saved", "product", product_id, folder=drive["folder_name"], files=files
