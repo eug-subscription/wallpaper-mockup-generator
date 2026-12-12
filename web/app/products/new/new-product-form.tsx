@@ -105,6 +105,7 @@ function Form({ defaultRepeat, onUploaded }: { defaultRepeat: number; onUploaded
     setPreview(null);
     setSize(null);
     setRotation(0);
+    setError(null); // a file's "over 200 MB" went with it
     setOwnName(false); // the next file brings its own name
   };
 

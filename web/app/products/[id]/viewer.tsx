@@ -191,6 +191,12 @@ function SlotView({
   const askFor = (ids: number[]) => {
     if (!ids.length) return;
     setTried((t) => [...new Set([...t, ...ids])]);
+    // a failed one asked again is being made: waited for, so the page looks for it (it said "couldn't be shown" for
+    // good; codebase review audit 2)
+    setChoices(
+      (cur) =>
+        cur && { ...cur, choices: cur.choices.map((c) => (ids.includes(c.mockup_id) ? { ...c, failed: false } : c)) },
+    );
     setTryError(null);
     void tryRooms(r.id, ids).then((res) => !res.ok && giveUp(ids, res.error));
   };
@@ -207,6 +213,7 @@ function SlotView({
   const takeRoom = () => picked && run(() => swap(r.id, picked.mockup_id), () => setSwapping(null));
   const startSwap = () => {
     setChoices(null);
+    setTryError(null);
     setSwapping({ all: false, kind: null });
   };
 
@@ -350,7 +357,10 @@ function SlotView({
     };
   });
   const src = swapping?.pick ? candidateSrc : fullSrc && fullReady === fullSrc ? fullSrc : previewSrc;
-  const loadingFull = needFull && src !== fullSrc;
+  // spun for only while it's loading or being made; one that failed is said (it spun for good while zoomed in;
+  // codebase review audit 2)
+  const loadingFull = needFull && (fullSrc ? fullReady !== fullSrc : waitsFull(r));
+  const fullFailed = needFull && !fullSrc && r.full_failed;
 
   // the export's frame: a fixed-size box of its shape, dragged along the way it's free to move
   const saved = frame && !swapping ? r.crops[frame] : null;
@@ -397,7 +407,8 @@ function SlotView({
               QA failed: {(r.qa.reasons ?? []).map((x) => QA_LABEL[x] ?? x).join(", ")}. Swap the room or reject it.
             </p>
           )}
-          {(error || tryError) && <p className="text-sm text-danger">{error ?? tryError}</p>}
+          {/* Swap's own message only in Swap: it stayed on the slot once Swap closed */}
+          {(error || (swapping && tryError)) && <p className="text-sm text-danger">{error ?? tryError}</p>}
         </div>
         <Hint label="Close" k="Esc">
           <Button isIconOnly variant="tertiary" slot="close" aria-label="Close" className="shrink-0">
@@ -548,10 +559,12 @@ function SlotView({
             )}
           </div>
         )}
-        {(loadingFull || plateSrc) && (
+        {(loadingFull || fullFailed || plateSrc) && (
           <div className={`${PILL} absolute top-3 left-1/2 -translate-x-1/2 gap-2 px-3 text-sm`}>
             {pickedFailed ? (
               <span className="text-danger">This room couldn&apos;t be shown</span>
+            ) : fullFailed ? (
+              <span className="text-danger">Full size failed</span>
             ) : (
               <>
                 <Spinner size="sm" />

@@ -5,6 +5,7 @@ import { KPI } from "@heroui-pro/react/kpi";
 import { Button, Drawer } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
+import { TIME_ZONE } from "@/lib/display";
 import { Hover } from "@/lib/hover";
 import { COST_PERIODS, type CostPeriod, type CostProvider, type CostPurpose, type Costs } from "@/lib/types";
 
@@ -286,7 +287,8 @@ function unit(v: number | null): string {
 }
 
 function measured(c: Costs): string {
-  const today = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
+  // YYYY-MM-DD in the shop's time zone, as `since` is (the server drew it in UTC, the browser in its own)
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: TIME_ZONE });
   if (c.units.since === today && c.units.per_mockup === null && c.units.per_product === null)
     return "Measured from today: these fill in as mockups are prepared and products made.";
   return `Measured on calls recorded since ${day(c.units.since, { day: "numeric", month: "short" })}.`;
