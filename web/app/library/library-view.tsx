@@ -20,7 +20,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
-import { KIND_LABEL, fileName, kindOf, title, type Kind } from "@/lib/display";
+import { KIND_LABEL, PREP_COST, fileName, kindOf, title, type Kind } from "@/lib/display";
 import { Hover } from "@/lib/hover";
 import { BLOCKING, issueLabel } from "@/lib/issues";
 import {
@@ -34,8 +34,6 @@ import {
 import { numberOr } from "@/lib/units";
 import { approve, exclude, prepare, prepareMany, setAutoPrepare, syncDrive } from "./actions";
 import { GapsView, shortCount } from "./gaps-view";
-
-const PREP_COST = 0.15; // dollars per preparation, roughly: the AI calls (HANDOVER §12)
 
 // The first four always show; the last two only while they hold something (or are open), so the others never move.
 const TABS: { id: string; label: string; always?: boolean; match: (m: MockupSummary) => boolean }[] = [

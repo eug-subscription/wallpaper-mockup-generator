@@ -17,7 +17,13 @@ type View = { s: number; x: number; y: number }; // zoom over the fitted size; o
 const TINT = "rgb(236, 0, 140)"; // the wallpaper area
 const ERASE = "rgb(0, 190, 255)"; // remove strokes, when the mask is hidden
 const BY_COLOUR = "rgb(255, 196, 0)"; // "wall colour only" strokes: decided by colour when saved
-const CORNER_ISSUES = new Set(["geometry_implausible", "scale_unknown", "low_line_support", "scale_uncertain"]);
+const CORNER_ISSUES = new Set([
+  "geometry_implausible",
+  "scale_unknown",
+  "low_line_support",
+  "scale_uncertain",
+  "wall_too_tall",
+]);
 const CORNER_NAMES = ["top left", "top right", "bottom right", "bottom left"];
 const DEFAULT_CORNERS: Pt[] = [
   [0.1, 0.1],

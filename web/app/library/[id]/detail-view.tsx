@@ -3,10 +3,10 @@ import { Breadcrumbs, Button, Card, Chip, Input, Spinner, Tabs } from "@heroui/r
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
-import { KIND_LABEL, TIME_ZONE, fileName, kindOf, title } from "@/lib/display";
+import { KIND_LABEL, PREP_COST, TIME_ZONE, fileName, kindOf, title } from "@/lib/display";
 import { BLOCKING, ISSUES, STATE_COLOR, STATE_LABEL, inchesText, issueLabel } from "@/lib/issues";
 import { fileUrl, type ActionResult, type MockupDetail } from "@/lib/types";
-import { approve, exclude, prepare, saveFix } from "../actions";
+import { approve, exclude, newPlate, prepare, saveFix } from "../actions";
 
 const VIEWS = [
   { id: "preview_pattern.jpg", label: "Pattern", full: "render_pattern.jpg" },
@@ -157,6 +157,11 @@ export function DetailView({ m }: { m: MockupDetail }) {
               >
                 {m.state === "new" ? "Prepare" : "Prepare again"}
               </Button>
+              {(m.plate_kind === "clean" || m.issues.includes("plate_changed_room")) && !m.approved && !busy && (
+                <Button fullWidth variant="outline" isPending={pending} onPress={() => run(() => newPlate(m.id))}>
+                  New plate · about ${PREP_COST.toFixed(2)}
+                </Button>
+              )}
               {m.fix && !busy && (
                 <Button
                   fullWidth

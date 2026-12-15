@@ -26,6 +26,11 @@ export async function prepare(id: number) {
   return run(`/mockups/${id}/prepare`);
 }
 
+// Has the AI clean the room photo again: paid, where Prepare again replays the mockup's saved AI answers.
+export async function newPlate(id: number) {
+  return run(`/mockups/${id}/prepare`, { new_plate: true });
+}
+
 export async function prepareMany(ids: number[]) {
   return run("/mockups/prepare", { ids });
 }

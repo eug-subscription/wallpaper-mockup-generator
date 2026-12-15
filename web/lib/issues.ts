@@ -32,7 +32,7 @@ export const ISSUES: Record<string, Issue> = {
   plate_changed_room: {
     label: "Plate changed the room",
     detail: "The AI-cleaned room photo differs from the original outside the wall, so it can't be trusted.",
-    fix: "Not fixable here: exclude it, or prepare again for a new plate.",
+    fix: "Press New plate to have the AI clean the photo again, or exclude it. Prepare again reuses the same plate.",
   },
   plate_failed: { label: "Plate failed", detail: "The AI upscale failed; the original photo is used." },
   key_failed: {
@@ -65,6 +65,11 @@ export const ISSUES: Record<string, Issue> = {
     label: "Scale uncertain",
     detail: "The ceiling-based scale and the furniture-based estimate disagree by more than 25%.",
     fix: "Set the ceiling height if you know it.",
+  },
+  wall_too_tall: {
+    label: "Wall too tall",
+    detail: "At the estimated scale the wall is taller than its ceiling, so designs would show too small.",
+    fix: "Drag the corners to where the wall meets the ceiling and the floor, even outside the photo.",
   },
   small_wall: { label: "Small wall", detail: "The wallpaper covers under 12% of the photo." },
   weak_wall_mask: { label: "Weak wall mask", detail: "SAM wasn't confident about the wall." },

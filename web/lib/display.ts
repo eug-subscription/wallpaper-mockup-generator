@@ -8,6 +8,8 @@ export function kindOf(name: string): Kind | null {
   return folder === "for murals" ? "murals" : folder === "for patterns" ? "patterns" : null;
 }
 
+export const PREP_COST = 0.15; // dollars per preparation, roughly: the AI calls (HANDOVER §12)
+
 export const KIND_LABEL: Record<Kind, string> = { murals: "Mural", patterns: "Pattern" };
 
 // Dates and times are shown in the shop's time zone: pages are drawn first on the server (UTC), then in the browser,
