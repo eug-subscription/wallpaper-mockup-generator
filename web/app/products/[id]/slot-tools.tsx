@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { type ComponentProps, useState, useTransition } from "react";
 import { Hover } from "@/lib/hover";
 import { DECISION_COLOR } from "@/lib/product-display";
+import { settle } from "@/lib/settle";
 import { previewUrl, type ActionResult, type Box, type RenderView } from "@/lib/types";
 import { inCm, numberOr } from "@/lib/units";
 import { moveMural, setRepeat } from "../actions";
@@ -23,7 +24,7 @@ export function useAction() {
   const [error, setError] = useState<string | null>(null);
   const run: Run = (fn, then) =>
     start(async () => {
-      const r = await fn();
+      const r = await settle(fn());
       setError(r.ok ? null : r.error);
       if (r.ok) then?.();
       router.refresh();

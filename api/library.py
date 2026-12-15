@@ -25,8 +25,8 @@ from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir, review_d
 from engine import qa
 from engine.ai import AIError
 from engine.imaging import decode, resize_long_side
-from engine.prep.fix import Fix
-from engine.prep.pipeline import prepare_mockup
+from engine.prep.fix import SIZE_NOTES, Fix, validate
+from engine.prep.pipeline import prepare_mockup, score
 from engine.prep.record import Record, RecordedAI, RecordedSegmenter
 from engine.prep.segment import SegmentError
 from engine.render import checker_preview, render
@@ -227,6 +227,25 @@ def _write_outputs(directory: Path, original: np.ndarray, p, designs: dict[str, 
         os.replace(f, directory / f.name)
     tmp.rmdir()
     return review
+
+
+def size_only(m: Mockup) -> bool:
+    """Whether an estimated size is all that keeps a mockup from Ready, so a look at the renders settles it. A wall
+    taller than its ceiling isn't an estimate but a wrong size, so that still needs a fix."""
+    rest = [i for i in m.issues_json or [] if i not in SIZE_NOTES]
+    return m.state == "needs_fix" and "wall_too_tall" not in rest and score(rest)[1] == "ready"
+
+
+def accept_size(m: Mockup) -> None:
+    """The admin has seen that the size looks right: those notes are accepted, for later preparations too, and the
+    mockup is scored without them. Nothing is prepared again, as nothing in the picture changes."""
+    notes = sorted(set(m.issues_json) & SIZE_NOTES)
+    fix = dict(m.fix_json or {})
+    m.fix_json = validate(fix | {"accept": [*(fix.get("accept") or []), *notes]})
+    m.issues_json = [i for i in m.issues_json if i not in SIZE_NOTES]
+    metrics = dict(m.metrics_json or {})
+    m.metrics_json = metrics | {"issues_cleared": sorted({*(metrics.get("issues_cleared") or []), *notes})}
+    m.confidence, m.state = score(m.issues_json)
 
 
 def make_thumbnail(mockup_id: int, *, drive, data_dir: Path) -> bool:

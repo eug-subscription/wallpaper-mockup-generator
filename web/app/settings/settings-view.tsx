@@ -6,6 +6,7 @@ import { ItemCard, Segment } from "@heroui-pro/react";
 import Link from "next/link";
 import { type ReactNode, useState, useTransition } from "react";
 import { when } from "@/lib/product-display";
+import { settle } from "@/lib/settle";
 import type { About, AppSettings, ExportFormat } from "@/lib/types";
 import { setExportFormat, setPatternRepeat } from "./actions";
 import { Section } from "./section";
@@ -196,7 +197,7 @@ function RepeatRow({ initial }: { initial: number }) {
     if (Number.isNaN(v) || v === value) return;
     setValue(v);
     start(async () => {
-      const r = await setPatternRepeat(v);
+      const r = await settle(setPatternRepeat(v));
       setError(r.ok ? null : r.error);
     });
   };
@@ -235,7 +236,7 @@ function FormatRow({ initial, quality }: { initial: ExportFormat; quality: Recor
   const choose = (f: ExportFormat) => {
     setFormat(f);
     start(async () => {
-      const r = await setExportFormat(f);
+      const r = await settle(setExportFormat(f));
       setError(r.ok ? null : r.error);
     });
   };

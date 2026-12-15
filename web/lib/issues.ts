@@ -21,63 +21,83 @@ export const STATE_COLOR: Record<MockupState, "default" | "accent" | "success" |
 
 type Issue = { label: string; detail: string; fix?: string };
 
+// Written for someone who has never seen the app's insides: what's wrong in the picture, then what to press. No model
+// names, no "plate", "mask" or "scale" (owner, 15 Dec 2026: "clear for any ops").
+const DRAG_CORNERS =
+  "In the fixer, choose Corners and drag them to where the wall meets the ceiling and the floor, even outside the photo.";
+
 export const ISSUES: Record<string, Issue> = {
-  not_a_room: { label: "Not a room", detail: "The vision model says this isn't a room photo." },
-  no_wall: { label: "No wall found", detail: "SAM found no wall to paper." },
+  not_a_room: { label: "Not a room", detail: "The AI doesn’t see a room in this photo." },
+  no_wall: { label: "No wall found", detail: "The app couldn’t find a wall for wallpaper." },
   geometry_implausible: {
-    label: "Odd geometry",
-    detail: "The ceiling and floor lines don't make a believable wall.",
-    fix: "Drag the four corners to the wall's corners.",
+    label: "Wall shape looks wrong",
+    detail: "The ceiling and floor lines the app found don’t make a real wall.",
+    fix: DRAG_CORNERS,
   },
   plate_changed_room: {
-    label: "Plate changed the room",
-    detail: "The AI-cleaned room photo differs from the original outside the wall, so it can't be trusted.",
-    fix: "Press New plate to have the AI clean the photo again, or exclude it. Prepare again reuses the same plate.",
+    label: "AI changed the room",
+    detail: "While removing the old wallpaper, the AI seems to have changed something else in the photo.",
+    fix: "Compare Blank wall with Original photo. Press Redo blank wall to try again, or exclude the room.",
   },
-  plate_failed: { label: "Plate failed", detail: "The AI upscale failed; the original photo is used." },
+  plate_failed: {
+    label: "Blank wall not made",
+    detail: "The AI didn’t answer, so the original photo is used as it is.",
+    fix: "Press Prepare again.",
+  },
   key_failed: {
-    label: "Wall mask failed its check",
-    detail: "The AI key-colour mask didn't pass, so a rougher colour mask is used.",
-    fix: "Brush wall in or out where the mask is wrong.",
+    label: "Wallpaper edges may be wrong",
+    detail: "The AI couldn’t mark the wall reliably, so a rougher method was used.",
+    fix: "In the fixer, use Brush wall in or Brush wall out where the edge is wrong.",
   },
   edge_leak: {
-    label: "Old wall at the edge",
-    detail: "Some of the old wall would still show next to the paper.",
-    fix: "Brush wall in where it shows.",
+    label: "Old wall still showing",
+    detail: "Some of the old wall shows next to the wallpaper.",
+    fix: "In the fixer, use Brush wall in where it shows.",
   },
   edge_sliver: {
-    label: "Strip along the edge",
-    detail: "A thin line along the paper's edge doesn't belong to the wall, such as a strip of the next wall.",
-    fix: "Brush it out (or in) along the edge.",
+    label: "Thin strip at the edge",
+    detail: "A thin line along the wallpaper’s edge isn’t part of this wall, such as a strip of the next one.",
+    fix: "In the fixer, use Brush wall out along it.",
   },
   surfaces_missing: {
-    label: "Surface not papered",
-    detail: "Fewer surfaces got paper than the vision model listed.",
-    fix: "Brush wall in on the missing surface.",
+    label: "A wall has no wallpaper",
+    detail: "At least one wall or panel that should have wallpaper is still plain.",
+    fix: "In the fixer, use Brush wall in on it.",
   },
-  two_walls: { label: "Two walls", detail: "The fallback mask papers one wall only." },
+  two_walls: { label: "Only one wall done", detail: "The photo shows more than one wall, but only one has wallpaper." },
   scale_unknown: {
-    label: "Scale unknown",
-    detail: "Ceiling or floor is out of frame and there's no width estimate.",
-    fix: "Drag the corners to ceiling and floor, and set the ceiling height.",
+    label: "Size unknown",
+    detail: "Nothing in the photo shows how big the wall is, so designs could be any size.",
+    fix: DRAG_CORNERS,
   },
   scale_uncertain: {
-    label: "Scale uncertain",
-    detail: "The ceiling-based scale and the furniture-based estimate disagree by more than 25%.",
-    fix: "Set the ceiling height if you know it.",
+    label: "Size is uncertain",
+    detail: "Two ways of measuring the wall disagree by more than 25%.",
   },
   wall_too_tall: {
     label: "Wall too tall",
-    detail: "At the estimated scale the wall is taller than its ceiling, so designs would show too small.",
-    fix: "Drag the corners to where the wall meets the ceiling and the floor, even outside the photo.",
+    detail: "The wall comes out taller than its ceiling, so designs would look too small.",
+    fix: DRAG_CORNERS,
   },
-  small_wall: { label: "Small wall", detail: "The wallpaper covers under 12% of the photo." },
-  weak_wall_mask: { label: "Weak wall mask", detail: "SAM wasn't confident about the wall." },
-  ceiling_not_visible: { label: "Ceiling out of frame", detail: "Scale comes from the width estimate." },
-  floor_not_visible: { label: "Floor out of frame", detail: "Scale comes from the width estimate." },
-  low_line_support: { label: "Weak ceiling or floor line", detail: "Few columns agree on the line." },
-  ceiling_estimated: { label: "Ceiling estimated", detail: "The vision model's ceiling height replaced 8 ft." },
-  framed_area: { label: "Framed area", detail: "The paper goes inside a frame, panel or above wainscoting." },
+  small_wall: { label: "Little wall to see", detail: "The wallpaper covers less than 12% of the photo." },
+  weak_wall_mask: { label: "Wall hard to find", detail: "Check the wallpaper’s edges: the app wasn’t sure about them." },
+  ceiling_not_visible: {
+    label: "Top of the wall hidden",
+    detail: "The photo doesn’t show where the wall meets the ceiling, so its size is estimated.",
+  },
+  floor_not_visible: {
+    label: "Bottom of the wall hidden",
+    detail: "The photo doesn’t show where the wall meets the floor, so its size is estimated.",
+  },
+  low_line_support: {
+    label: "Wall line partly hidden",
+    detail: "Only a little of the ceiling or floor line shows, so the wall’s size may be slightly off.",
+  },
+  ceiling_estimated: {
+    label: "Ceiling height estimated",
+    detail: "The AI thinks this ceiling isn’t the usual 8 ft, and used its own estimate.",
+  },
+  framed_area: { label: "Only part of the wall", detail: "The wallpaper goes inside a frame or panel, or above panelling." },
 };
 
 // Issues that keep a mockup out of Ready whatever its confidence (engine/prep/pipeline.py BLOCKING).

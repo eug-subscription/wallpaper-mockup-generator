@@ -8,6 +8,7 @@ import { buttonVariants } from "@heroui/styles";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { day } from "@/lib/product-display";
+import { settle } from "@/lib/settle";
 import type { DriveStatus } from "@/lib/types";
 import { disconnect, pickerToken, setFolder } from "./actions";
 import { Section } from "./section";
@@ -85,7 +86,7 @@ export function DriveSection({
         setError("GOOGLE_PICKER_API_KEY and GOOGLE_CLOUD_PROJECT_NUMBER are not set.");
         return;
       }
-      const t = await pickerToken();
+      const t = await settle(pickerToken());
       if (!t.ok) return setError(t.error);
       try {
         const google = await loadPicker();
@@ -103,7 +104,7 @@ export function DriveSection({
             const doc = data.docs?.[0];
             if (data.action !== google.picker.Action.PICKED || !doc) return;
             start(async () => {
-              const r = await setFolder(doc.id);
+              const r = await settle(setFolder(doc.id));
               setError(r.ok ? null : r.error);
               router.replace("/settings");
             });
@@ -225,7 +226,7 @@ export function DriveSection({
                 variant="danger"
                 onPress={() =>
                   start(async () => {
-                    const r = await disconnect();
+                    const r = await settle(disconnect());
                     setError(r.ok ? null : r.error);
                     router.refresh();
                   })

@@ -7,6 +7,7 @@ export type MockupSummary = {
   name: string;
   state: MockupState;
   confidence: number | null;
+  size_only: boolean; // only an estimated size keeps it from Ready: "Size looks right" settles it
   issues: string[];
   plate_kind: string | null;
   approved: boolean;

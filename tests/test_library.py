@@ -269,6 +269,36 @@ def test_api_approve_only_ready(client):
     assert counts["approved"] == 1 and counts["all"] == 2
 
 
+def test_api_size_looks_right_makes_an_estimated_room_ready(client):
+    notes = ["ceiling_estimated", "ceiling_not_visible", "floor_not_visible", "framed_area"]
+    mid = add(state="needs_fix", template_dir="mockups/1", confidence=0.75)
+    other = add(drive_file_id="b", state="needs_fix", template_dir="mockups/2", confidence=0.75)
+    with dbmod.session() as s:
+        s.get(Mockup, mid).issues_json = notes
+        s.get(Mockup, other).issues_json = ["floor_not_visible", "wall_too_tall"]  # a wrong size, not an estimate
+    cards = {m["id"]: m for m in client.get("/mockups").json()["mockups"]}
+    assert cards[mid]["size_only"] and not cards[other]["size_only"]
+    assert client.post(f"/mockups/{other}/size-ok").status_code == 409
+    assert client.post(f"/mockups/{mid}/approve").status_code == 409
+    card = client.post(f"/mockups/{mid}/size-ok").json()
+    assert (card["state"], card["issues"], card["confidence"]) == ("ready", ["framed_area"], 1.0)
+    assert not card["approved"] and not card["fixed"] and not card["size_only"]  # approving is still a step of its own
+    assert client.queued == []  # nothing in the picture changes, so nothing is prepared again
+    assert client.post(f"/mockups/{mid}/approve").json()["selectable"]
+    with dbmod.session() as s:
+        m = s.get(Mockup, mid)
+        assert set(notes) - {"framed_area"} <= Fix.from_json(m.fix_json).cleared()  # and at the next preparation
+        assert m.metrics_json["issues_cleared"] == ["ceiling_estimated", "ceiling_not_visible", "floor_not_visible"]
+
+
+@pytest.mark.parametrize("issue", ["plate_changed_room", "key_failed", "edge_leak", "scale_unknown"])
+def test_api_size_looks_right_never_passes_a_real_fault(client, issue):
+    mid = add(state="needs_fix", template_dir="mockups/1")
+    with dbmod.session() as s:
+        s.get(Mockup, mid).issues_json = ["floor_not_visible", issue]
+    assert client.post(f"/mockups/{mid}/size-ok").status_code == 409
+
+
 def test_api_exclude_then_prepare_clears_it(client):
     mid = add(state="ready", template_dir="mockups/1")
     assert client.post(f"/mockups/{mid}/exclude", json={"reason": "not our style"}).json()["state"] == "excluded"

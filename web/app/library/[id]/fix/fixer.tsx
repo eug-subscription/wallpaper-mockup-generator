@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { inchesText, issueLabel } from "@/lib/issues";
+import { settle } from "@/lib/settle";
 import { fileUrl, type FixInput, type MockupDetail, type Stroke } from "@/lib/types";
 import { numberOr } from "@/lib/units";
 import { saveFix } from "../../actions";
@@ -323,7 +324,7 @@ export function Fixer({ m }: { m: MockupDetail }) {
 
   const save = () =>
     start(async () => {
-      const r = await saveFix(m.id, fix);
+      const r = await settle(saveFix(m.id, fix));
       if (r.ok) router.push(`/library/${m.id}`);
       else setError(r.error);
     });
@@ -407,7 +408,7 @@ export function Fixer({ m }: { m: MockupDetail }) {
             <NumberField.IncrementButton />
           </NumberField.Group>
         </NumberField>
-        <span className="pb-2 text-sm text-muted">{inchesText(ceiling)}</span>
+        <span className="pb-2 text-sm text-muted">{inchesText(ceiling)}. Not sure? Leave it.</span>
       </div>
       <p className="text-sm text-muted">
         {HINT[tool]}

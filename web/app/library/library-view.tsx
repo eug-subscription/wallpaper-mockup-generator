@@ -23,6 +23,7 @@ import { AutoRefresh } from "@/lib/auto-refresh";
 import { KIND_LABEL, PREP_COST, fileName, kindOf, title, type Kind } from "@/lib/display";
 import { Hover } from "@/lib/hover";
 import { BLOCKING, issueLabel } from "@/lib/issues";
+import { settle } from "@/lib/settle";
 import {
   fileUrl,
   type ActionResult,
@@ -64,7 +65,7 @@ function useAction() {
   const [error, setError] = useState<string | null>(null);
   const run: Run = (fn, then) =>
     start(async () => {
-      const r = await fn();
+      const r = await settle(fn());
       setError(r.ok ? null : r.error);
       if (r.ok) then?.();
       router.refresh();
@@ -130,7 +131,7 @@ export function LibraryView({
   };
   const sync = () =>
     startSync(async () => {
-      const r = await syncDrive();
+      const r = await settle(syncDrive());
       setError(r.ok ? null : r.error);
       if (r.ok) setChecked(syncText(r));
       router.refresh();
@@ -348,6 +349,7 @@ function cardNote(m: MockupSummary): { text: string; danger?: boolean } | null {
   if (m.excluded_by_admin) return m.exclude_reason ? { text: m.exclude_reason } : null;
   const blocking = m.issues.filter((i) => BLOCKING.has(i));
   if (blocking.length) return { text: blocking.map(issueLabel).join(" · "), danger: true };
+  if (m.size_only) return { text: "Does the wallpaper look the right size? Open it to check." };
   if (m.state === "needs_fix" || m.state === "excluded")
     return m.issues.length ? { text: m.issues.map(issueLabel).join(" · ") } : null;
   return null;
@@ -370,7 +372,7 @@ function MockupCard({ m, pending, run, review }: { m: MockupSummary; pending: bo
           <div className="flex flex-wrap items-center gap-2">
             {m.state === "needs_fix" && (
               <Chip size="sm" variant="soft" color="warning">
-                Needs a fix
+                {m.size_only ? "Check the size" : "Needs a fix"}
               </Chip>
             )}
             {m.fixed && (

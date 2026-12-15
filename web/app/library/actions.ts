@@ -18,6 +18,11 @@ export async function approve(id: number) {
   return run(`/mockups/${id}/approve`);
 }
 
+// The estimated size, judged on the renders: the room becomes Ready, to approve next.
+export async function sizeLooksRight(id: number) {
+  return run(`/mockups/${id}/size-ok`);
+}
+
 export async function exclude(id: number, reason: string) {
   return run(`/mockups/${id}/exclude`, { reason });
 }

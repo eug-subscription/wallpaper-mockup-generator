@@ -15,7 +15,7 @@ const PROVIDERS: { key: CostProvider; label: string; color: string; use: string 
     label: "kie.ai",
     color: "var(--cost-kie)",
     use:
-      "Nano Banana cleans and upscales each room photo and paints its walls a key colour for the mask. " +
+      "Nano Banana removes the old wallpaper from each room photo, sharpens it and marks the wall. " +
       "Gemini describes rooms and designs, and rates the rooms for each design.",
   },
   {
@@ -36,7 +36,7 @@ const PURPOSE_LABEL: Record<CostPurpose, string> = {
 };
 
 const PURPOSE_TIP: Record<CostPurpose, string> = {
-  prepare: "Room photos made ready for the library: clean plates, wall masks, descriptions.",
+  prepare: "Room photos made ready for the library: old wallpaper removed, the wall marked, the room described.",
   product: "Describing each new design and choosing its 10 rooms.",
   other: "Rooms chosen outside a product, for tests.",
   estimate: "Estimated once from the AI results the app had kept, at list prices: each one was a paid call.",

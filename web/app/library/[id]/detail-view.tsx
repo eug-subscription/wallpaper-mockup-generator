@@ -5,16 +5,28 @@ import { useState, useTransition, type ReactNode } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
 import { KIND_LABEL, PREP_COST, TIME_ZONE, fileName, kindOf, title } from "@/lib/display";
 import { BLOCKING, ISSUES, STATE_COLOR, STATE_LABEL, inchesText, issueLabel } from "@/lib/issues";
+import { settle } from "@/lib/settle";
 import { fileUrl, type ActionResult, type MockupDetail } from "@/lib/types";
-import { approve, exclude, newPlate, prepare, saveFix } from "../actions";
+import { approve, exclude, newPlate, prepare, saveFix, sizeLooksRight } from "../actions";
 
 const VIEWS = [
   { id: "preview_pattern.jpg", label: "Pattern", full: "render_pattern.jpg" },
   { id: "preview_mural.jpg", label: "Mural", full: "render_mural.jpg" },
   { id: "preview_checker.jpg", label: "Checkerboard" },
-  { id: "preview_plate.jpg", label: "Plate" },
-  { id: "preview_original.jpg", label: "Original" },
+  { id: "preview_plate.jpg", label: "Blank wall" },
+  { id: "preview_original.jpg", label: "Original photo" },
 ];
+
+const SIZE_FROM: Record<string, string> = {
+  ceiling: "ceiling height",
+  estimate: "the AI’s estimate",
+  corners: "corners set by hand",
+};
+const BLANK_WALL: Record<string, string> = {
+  clean: "old wallpaper removed by AI",
+  upscaled: "already plain in the photo",
+  original: "original photo, unchanged",
+};
 
 type Review = { kind: string; design: string; qa_ok: boolean; qa: string[] };
 
@@ -40,7 +52,7 @@ export function DetailView({ m }: { m: MockupDetail }) {
   const [view, setView] = useState(views[0]?.id ?? "preview_original.jpg");
   const run = (fn: () => Promise<ActionResult>) =>
     start(async () => {
-      const r = await fn();
+      const r = await settle(fn());
       setError(r.ok ? null : r.error);
       router.refresh();
     });
@@ -78,7 +90,7 @@ export function DetailView({ m }: { m: MockupDetail }) {
             ) : (
               <Chip variant="soft" color={STATE_COLOR[m.state]}>
                 {busy && <Spinner size="sm" color="current" />}
-                {STATE_LABEL[m.state]}
+                {m.size_only ? "Check the size" : STATE_LABEL[m.state]}
                 {busy && m.job === "queued" && " (queued)"}
               </Chip>
             )}
@@ -136,6 +148,22 @@ export function DetailView({ m }: { m: MockupDetail }) {
         </section>
 
         <aside className="flex flex-col gap-4">
+          {m.size_only && (
+            <Card>
+              <Card.Header>
+                <Card.Title>Does the wallpaper look the right size?</Card.Title>
+                <Card.Description>
+                  The app had to estimate how big this wall is. Compare the wallpaper with the furniture in the picture.
+                </Card.Description>
+              </Card.Header>
+              <Card.Content className="gap-2">
+                <Button fullWidth isPending={pending} onPress={() => run(() => sizeLooksRight(m.id))}>
+                  Size looks right
+                </Button>
+                <p className="text-xs text-muted">If it doesn’t, exclude the room or set the corners in the fixer.</p>
+              </Card.Content>
+            </Card>
+          )}
           <Card>
             <Card.Content className="gap-2">
               {m.state === "ready" && !m.approved && (
@@ -159,8 +187,14 @@ export function DetailView({ m }: { m: MockupDetail }) {
               </Button>
               {(m.plate_kind === "clean" || m.issues.includes("plate_changed_room")) && !m.approved && !busy && (
                 <Button fullWidth variant="outline" isPending={pending} onPress={() => run(() => newPlate(m.id))}>
-                  New plate · about ${PREP_COST.toFixed(2)}
+                  Redo blank wall · about ${PREP_COST.toFixed(2)}
                 </Button>
+              )}
+              {m.plate_kind === "clean" && !m.approved && !busy && (
+                <p className="text-xs text-muted">
+                  Prepare again repeats the checks on the same blank wall. Redo blank wall has the AI remove the old
+                  wallpaper again: use it if the Blank wall picture looks wrong.
+                </p>
               )}
               {m.fix && !busy && (
                 <Button
@@ -222,7 +256,7 @@ export function DetailView({ m }: { m: MockupDetail }) {
                         {issueLabel(code)}
                         {BLOCKING.has(code) && (
                           <Chip size="sm" variant="soft" color="warning">
-                            Blocks Ready
+                            Must be fixed
                           </Chip>
                         )}
                       </span>
@@ -235,10 +269,10 @@ export function DetailView({ m }: { m: MockupDetail }) {
             )}
             {(cleared.length > 0 || m.fixed_by) && (
               <Card.Footer className="flex-col items-start gap-1 text-xs text-muted">
-                {cleared.length > 0 && <p>Resolved by a fix: {cleared.map(issueLabel).join(", ")}.</p>}
+                {cleared.length > 0 && <p>Settled by hand: {cleared.map(issueLabel).join(", ")}.</p>}
                 {m.fixed_by && (
                   <p>
-                    Fixed by {m.fixed_by}
+                    Last changed by {m.fixed_by}
                     {m.fixed_at ? ` on ${new Date(m.fixed_at).toLocaleString("en-GB", { timeZone: TIME_ZONE })}` : ""}
                   </p>
                 )}
@@ -284,18 +318,20 @@ export function DetailView({ m }: { m: MockupDetail }) {
                 )}
                 {m.ceiling_in && <Fact label="Ceiling">{inchesText(m.ceiling_in)}</Fact>}
                 {num(metrics.planes) !== null && <Fact label="Walls">{String(metrics.planes)}</Fact>}
-                {typeof metrics.scale_source === "string" && <Fact label="Scale from">{metrics.scale_source}</Fact>}
-                {m.plate_kind && <Fact label="Plate">{m.plate_kind}</Fact>}
-                {typeof metrics.matte === "string" && (
-                  <Fact label="Wall mask">{metrics.matte === "key" ? "AI key colour" : "colour (fallback)"}</Fact>
+                {typeof metrics.scale_source === "string" && (
+                  <Fact label="Size from">{SIZE_FROM[metrics.scale_source] ?? metrics.scale_source}</Fact>
                 )}
-                {typeof m.descriptor.paper_on === "string" && <Fact label="Paper on">{m.descriptor.paper_on}</Fact>}
+                {m.plate_kind && <Fact label="Blank wall">{BLANK_WALL[m.plate_kind] ?? m.plate_kind}</Fact>}
+                {typeof metrics.matte === "string" && (
+                  <Fact label="Wall found by">{metrics.matte === "key" ? "AI" : "backup method"}</Fact>
+                )}
+                {typeof m.descriptor.paper_on === "string" && <Fact label="Wallpaper on">{m.descriptor.paper_on}</Fact>}
               </dl>
             </Card.Content>
             {m.width && m.height && (
               <Card.Footer className="text-xs tabular-nums text-muted">
                 Original {m.width} × {m.height} px
-                {m.plate_size ? ` · plate ${m.plate_size[0]} × ${m.plate_size[1]} px` : ""} · template v
+                {m.plate_size ? ` · prepared ${m.plate_size[0]} × ${m.plate_size[1]} px` : ""} · template v
                 {m.template_version ?? "–"}
               </Card.Footer>
             )}

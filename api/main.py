@@ -107,7 +107,8 @@ def summary(m: Mockup) -> dict[str, Any]:
         "approved": m.approved_at is not None,
         "selectable": m.selectable,
         "in_drive": m.in_drive,
-        "fixed": bool(m.fix_json),
+        "fixed": bool(set(m.fix_json or {}) - {"accept"}),  # changed by hand, not only judged fine
+        "size_only": library.size_only(m),
         "excluded_by_admin": m.excluded_by is not None,
         "error": m.error,
         "template_version": m.template_version,
@@ -207,6 +208,18 @@ def approve(mockup_id: int, db: Db, user: User) -> dict:
         raise HTTPException(409, "only Ready mockups can be approved")
     m.approved_by, m.approved_at = user, now()
     products.audit(db, user, "mockup.approve", "mockup", m.id)
+    return summary(m)
+
+
+@router.post("/mockups/{mockup_id}/size-ok")
+def size_ok(mockup_id: int, db: Db, user: User) -> dict:
+    """ "Size looks right": the estimated size, judged on the renders. The mockup becomes Ready; approving is next."""
+    m = _mockup(db, mockup_id)
+    if not library.size_only(m):
+        raise HTTPException(409, "this room has something else to fix")
+    library.accept_size(m)
+    m.fixed_by, m.fixed_at = user, now()
+    products.audit(db, user, "mockup.size_ok", "mockup", m.id)
     return summary(m)
 
 
