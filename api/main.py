@@ -226,9 +226,9 @@ def exclude(mockup_id: int, body: Exclude, db: Db, user: User) -> dict:
     return summary(m)
 
 
-def _queue_prepare(db: Session, mockups: list[Mockup]) -> list[int]:
+def _queue_prepare(db: Session, mockups: list[Mockup], new_plate: bool = False) -> list[int]:
     """Queue preparation by the admin's hand: their earlier exclusion and approval no longer stand."""
-    queued = set(queue.enqueue_prepare([m.id for m in mockups]))
+    queued = set(queue.enqueue_prepare([m.id for m in mockups], new_plate))
     for m in mockups:
         if m.id in queued:
             m.state, m.error = "preparing", None
@@ -237,12 +237,21 @@ def _queue_prepare(db: Session, mockups: list[Mockup]) -> list[int]:
     return sorted(queued)
 
 
+class Prepare(BaseModel):
+    new_plate: bool = False  # have the image model clean the photo again (paid), instead of replaying the record
+
+
 @router.post("/mockups/{mockup_id}/prepare")
-def prepare(mockup_id: int, db: Db) -> dict:
+def prepare(mockup_id: int, db: Db, body: Prepare | None = None) -> dict:
     m = _mockup(db, mockup_id)
     if m.state == "preparing":
         raise HTTPException(409, "already preparing")
-    _queue_prepare(db, [m])
+    new_plate = body is not None and body.new_plate
+    if new_plate and m.fix_json:  # what the owner accepted, they judged on the old plate's renders
+        m.fix_json = {k: v for k, v in m.fix_json.items() if k != "accept"} or None
+        if m.fix_json is None:
+            m.fixed_by = m.fixed_at = None
+    _queue_prepare(db, [m], new_plate)
     return summary(m)
 
 

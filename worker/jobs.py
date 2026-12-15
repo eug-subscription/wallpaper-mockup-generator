@@ -99,7 +99,7 @@ def thumbnails() -> int:
     return made
 
 
-def prepare(mockup_id: int) -> str:
+def prepare(mockup_id: int, new_plate: bool = False) -> str:
     s = get_settings()
     drive = DriveReader(load_service_account(s))
     paid = meter("prepare", mockup_id=mockup_id)
@@ -112,7 +112,7 @@ def prepare(mockup_id: int) -> str:
         cache_dir=cache_dir(s.data_dir, "ai"),
         meter=paid,
     )
-    return prepare_one(mockup_id, drive=drive, sam=sam, ai=ai, data_dir=s.data_dir)
+    return prepare_one(mockup_id, drive=drive, sam=sam, ai=ai, data_dir=s.data_dir, new_plate=new_plate)
 
 
 def on_prepare_failure(job, connection, exc_type, exc_value, tb) -> None:

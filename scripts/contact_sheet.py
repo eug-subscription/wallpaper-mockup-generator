@@ -26,6 +26,7 @@ ISSUES = {
     "small_wall": "Little wall visible",
     "weak_wall_mask": "Wall detection unsure",
     "scale_uncertain": "Scale estimates disagree",
+    "wall_too_tall": "Wall taller than its ceiling (scale wrong)",
     "ceiling_not_visible": "Ceiling out of frame (scale estimated)",
     "floor_not_visible": "Floor line hidden (scale estimated)",
     "low_line_support": "Ceiling or floor line only partly visible",

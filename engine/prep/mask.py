@@ -34,6 +34,9 @@ BRUSH_SHADOW = (
     0.35  # the "wall colour only" brush: a fine object's own shadow on the wall is wall, so darkness counts less
 )
 
+GAP_REACH = 0.03  # share of the long side: bare wall round a plant is looked for this far from SAM's plant masks
+GAP_RIM = 0.001  # ... and grown by this: a leaf's edge pixels mix leaf and wall
+
 
 def _disk(r: int) -> np.ndarray:
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
@@ -229,6 +232,23 @@ def foliage_zone(plants: np.ndarray, core: np.ndarray, allowed: np.ndarray) -> n
     r = FOLIAGE_RING * max(2, round(BAND * max(core.shape)))
     near = lambda m: cv2.dilate(m.astype(np.uint8), _disk(r)).astype(bool)  # noqa: E731
     return (plants | (near(plants) & near(core))) & ~core & allowed
+
+
+def wall_gaps(plate: np.ndarray, walls: np.ndarray, plants: np.ndarray) -> np.ndarray:
+    """Bare wall on a clean plate that SAM's wall masks leave out: between a plant's leaves, and in pockets round it
+    (SAM masks a plant as one blob). Judged by colour against the wall around, its shade forgiven. `walls`, `plants`:
+    SAM's masks at the plate's size. Returns a bool mask, with the leaves' edge pixels."""
+    long = max(walls.shape)
+    reach = _disk(max(1, round(GAP_REACH * long)))
+    zone = cv2.dilate(plants.astype(np.uint8), reach).astype(bool) & ~walls
+    sure = cv2.erode(walls.astype(np.uint8), _disk(max(1, round(BAND * long)))).astype(bool)
+    if not zone.any() or not sure.any():
+        return np.zeros(walls.shape, bool)
+    lab = lab_of(plate.astype(np.float32))
+    wall = fill(lab, sure, [long / 512, long / 128, long / 32, long / 8])
+    gaps = np.zeros(walls.shape, np.uint8)
+    gaps[zone] = wall_dist(lab[zone], wall[zone], BRUSH_SHADOW) < FOLIAGE_DIST[1]
+    return cv2.dilate(gaps, _disk(max(1, round(GAP_RIM * long)))).astype(bool) & zone
 
 
 def wall_alpha(

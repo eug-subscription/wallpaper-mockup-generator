@@ -1,0 +1,175 @@
+"""The plate check inside the whole preparation, with a stand-in image model (RENDER_ENGINE §3.2, §3.5, §3.8): old
+wallpaper between a plant's leaves isn't a changed room, a real change still is, a new plate is really new, and a wall
+taller than its ceiling is flagged."""
+
+import cv2
+import numpy as np
+import pytest
+
+from engine.prep import describe, pipeline
+from engine.prep.pipeline import PLATE_ASKS, check_gaps, prepare_mockup
+from engine.prep.plate import verify
+from engine.prep.record import Record, RecordedAI, RecordedSegmenter
+from engine.prep.segment import Mask
+
+H, W = 600, 800
+PAINT, PATTERN, LEAF = (205, 215, 222), (30, 45, 35), (60, 170, 110)
+
+
+class Room:
+    """A room with dark wallpaper, a white ceiling and a wooden floor, and a trailing plant that SAM masks as one blob.
+    `photo` is the original; `clean` the image model's plate: light paint on the wall, also between the leaves."""
+
+    def __init__(self):
+        yy, xx = np.mgrid[:H, :W]
+        rng = np.random.default_rng(1)
+        self.ceiling, self.floor = yy < 60, yy >= 520
+        self.leaves = np.zeros((H, W), bool)
+        for x, y in rng.integers((420, 160), (620, 440), (70, 2)):
+            self.leaves |= ((xx - x) / 11) ** 2 + ((yy - y) / 8) ** 2 < 1
+        self.plant = (xx > 400) & (xx < 640) & (yy > 140) & (yy < 460)
+        self.wall = ~self.ceiling & ~self.floor & ~self.plant  # as SAM sees it
+        self.window = (xx > 680) & (yy > 150) & (yy < 400)
+        self.wall &= ~self.window
+        self.photo, self.clean = self._room(PATTERN), self._room(PAINT)
+        self.gaps = self.plant & ~self.leaves
+
+    def _room(self, wall):
+        img = np.full((H, W, 3), wall, np.uint8)
+        if wall == PATTERN:
+            img[:, ::40] = img[::40] = (60, 90, 70)
+        img[self.ceiling], img[self.floor], img[self.window] = (235, 235, 235), (70, 110, 150), (250, 240, 225)
+        img[270:280, 680:] = (40, 70, 100)  # the window's bar
+        img[self.leaves] = LEAF
+        return img
+
+
+class Sam:
+    def __init__(self, room):
+        self.masks = {"wall": room.wall, "ceiling": room.ceiling, "floor": room.floor, "plant": room.plant}
+        self.masks["window"] = room.window
+        self.asked = 0
+
+    def segment_many(self, image, prompts):
+        self.asked += len(prompts)
+        return {p: [Mask(0.9, self.masks[p])] if p in self.masks else [] for p in prompts}
+
+
+class Model:
+    """describe, the plates in turn (by attempt number), and a key painted on whatever light wall the plate shows."""
+
+    def __init__(self, plate, **descriptor):
+        self.plate = plate
+        self.descriptor = {"is_room_photo": True, "target_wall": "the back wall", "wall_has": ["wallpaper"]}
+        self.descriptor |= {"visible_wall_width_in": 150} | descriptor
+        self.plates, self.keys, self.described = [], [], 0
+
+    def describe(self, image, prompt, schema):
+        self.described += 1
+        return dict(self.descriptor) if prompt == describe.PROMPT else {"paper_on": "the back wall", "surfaces": 1}
+
+    def edit_image(self, image, instruction, size="4K", variant=0):
+        if "chroma-key" not in instruction:
+            self.plates.append(variant)
+            return self.plate(variant)
+        self.keys.append(variant)
+        out = image.copy()
+        y0, y1 = round(image.shape[0] * 60 / H), round(image.shape[0] * 520 / H)
+        light = np.abs(image.astype(int) - PAINT).max(-1) < 25
+        light[:y0] = light[y1:] = False
+        out[light] = (255, 0, 255) if "magenta" in instruction else (0, 255, 0)
+        return out
+
+
+@pytest.fixture
+def room(monkeypatch):
+    monkeypatch.setattr(pipeline, "plate_size", lambda h, w: (w * 2, h * 2))  # a small plate, for speed
+    return Room()
+
+
+def boxed(img):
+    """A real change away from the wall: something dark in the window."""
+    out = img.copy()
+    out[180:260, 720:780] = (20, 20, 20)
+    return out
+
+
+def _keep(room):
+    g = round(0.03 * W)
+    return ~cv2.dilate(room.wall.astype(np.uint8), np.ones((2 * g + 1,) * 2, np.uint8)).astype(bool)
+
+
+def test_old_wallpaper_between_leaves_is_not_a_changed_room(room):
+    keep = _keep(room)
+    assert not verify(room.photo, room.clean, keep).ok  # what flagged the live mockup
+    v, photo = check_gaps(room.photo, room.clean, keep, room.wall, room.plant)
+    assert v.ok
+    deep = cv2.erode(room.gaps.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    assert np.abs(photo[deep].astype(int) - PAINT).max() < 5  # its colours won't come back
+    assert (photo[room.window] == room.photo[room.window]).all()
+
+
+def test_a_real_change_still_fails(room):
+    thing_in_plant = room.clean.copy()
+    cv2.circle(thing_in_plant, (520, 300), 40, (40, 40, 190), -1)
+    for changed in (boxed(room.clean), thing_in_plant):
+        assert check_gaps(room.photo, changed, _keep(room), room.wall, room.plant) is None
+
+
+def test_preparation_papers_between_the_leaves(room):
+    ai = Model(lambda n: room.clean)
+    p = prepare_mockup(room.photo, Sam(room), ai=ai)
+    assert "plate_changed_room" not in p.issues and "key_failed" not in p.issues
+    assert p.metrics["plate_gaps"] and ai.plates == [0, 1]
+    assert set(ai.keys) == {1}  # a fresh key: one recorded on the smudged plate has nothing between the leaves
+    deep = cv2.erode(room.gaps.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+    deep = cv2.resize(deep.astype(np.uint8), (W * 2, H * 2), interpolation=cv2.INTER_NEAREST).astype(bool)
+    assert p.plate[deep].mean() > 180  # no dark smudge of old wallpaper
+    assert p.template.alpha[deep].mean() > 0.95
+
+
+def test_a_retry_that_passes_is_kept_as_before(room):
+    """A mockup already marked good keeps its plate: the gaps count only once both tries have failed."""
+    smudged = np.where(room.gaps[..., None], room.photo, room.clean)  # leaves the old wall there, so it passes
+    ai = Model(lambda n: smudged if n else room.clean)
+    p = prepare_mockup(room.photo, Sam(room), ai=ai)
+    assert "plate_changed_room" not in p.issues and not p.metrics["plate_gaps"]
+    assert ai.plates == [0, 1] and 1 not in ai.keys  # its recorded key is replayed
+
+
+def test_preparation_flags_a_changed_room_after_a_retry(room):
+    ai = Model(lambda n: boxed(room.clean))
+    p = prepare_mockup(room.photo, Sam(room), ai=ai)
+    assert "plate_changed_room" in p.issues and p.state != "ready"
+    assert ai.plates == [0, 1] and not p.metrics["plate_gaps"]
+
+
+def test_a_new_plate_is_a_new_one_and_is_then_kept(room, tmp_path):
+    ai, sam = Model(lambda n: boxed(room.clean) if n < PLATE_ASKS else room.clean), Sam(room)
+
+    def prepare():
+        record = Record(tmp_path / "record")
+        return prepare_mockup(
+            room.photo, RecordedSegmenter(sam, record), ai=RecordedAI(ai, record), first_plate=record.first_plate()
+        )
+
+    assert "plate_changed_room" in prepare().issues
+    described, segmented = ai.described, sam.asked
+    assert "plate_changed_room" in prepare().issues  # prepared again: the same plates, nothing asked
+    assert (ai.plates, ai.described, sam.asked) == ([0, 1], described, segmented)
+    Record(tmp_path / "record").new_plate()
+    assert "plate_changed_room" not in prepare().issues
+    assert ai.plates == [0, 1, PLATE_ASKS, PLATE_ASKS + 1]  # numbers the shared cache hasn't seen either
+    assert ai.described == described and sam.asked == 2 * segmented  # the photo is the same; its masks are the plate's
+    asked = len(ai.plates), len(ai.keys), sam.asked
+    assert "plate_changed_room" not in prepare().issues  # and from now on the new plate is replayed
+    assert (len(ai.plates), len(ai.keys), sam.asked) == asked
+
+
+def test_a_wall_taller_than_its_ceiling_is_flagged(room):
+    room.floor[:] = False  # out of frame, so the scale comes from the width estimate
+    tall = prepare_mockup(room.photo, Sam(room), ai=Model(lambda n: room.clean, visible_wall_width_in=220))
+    assert tall.template.area_in[3] - tall.template.area_in[1] > 1.25 * 96
+    assert "wall_too_tall" in tall.issues and tall.state == "needs_fix"
+    fits = prepare_mockup(room.photo, Sam(room), ai=Model(lambda n: room.clean, visible_wall_width_in=110))
+    assert "wall_too_tall" not in fits.issues

@@ -227,7 +227,7 @@ Contracts: none. Every route the web calls exists; field names, nullability and 
 
 All Should fix.
 - **T1**: the only code that writes to Drive is never run by a test. `DriveWriter`, `exchange_code`, `decrypt` and the five `/drive` routes are always replaced ([drive_write.py:89-176](../../api/drive_write.py#L89-L176)). Flipping `safe_to_retry` on upload would pass every test.
-- **T2**: every preparation test passes `ai=None`, so the plate-changed and key-failed decisions in [pipeline.py:396-426](../../engine/prep/pipeline.py#L396-L426) are untested. Dropping the verify step would pass the gate.
+- **T2**: every preparation test passes `ai=None`, so the plate-changed and key-failed decisions in [pipeline.py:396-426](../../engine/prep/pipeline.py#L396-L426) are untested. Dropping the verify step would pass the gate. Done for the plate check 15 Dec 2026: `tests/test_plate_check.py` prepares with a stand-in image model. The `key_failed` path is still untested.
 - **T3**: the homography test can't fail ([test_engine_units.py:33-40](../../tests/test_engine_units.py#L33-L40)). It checks P·P⁻¹·P against P; mirrored and wrongly scaled matrices passed in a mutation run.
 - **T4**: the sRGB check passes for any profile over 300 bytes ([test_view_exports.py:169](../../tests/test_view_exports.py#L169)).
 - **T5**: job names are strings and every `enqueue_*` is stubbed. `worker/cron.py`, the four failure callbacks and the sync's `rmtree` have no test, and the cron service has no health check. A renamed job would pass the gate and fail live.

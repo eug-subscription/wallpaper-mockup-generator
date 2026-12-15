@@ -10,6 +10,9 @@ A record is reused only for essentially the same image: each holds a 64 px greys
 counts only when the new input's fingerprint is within FINGERPRINT_TOLERANCE levels on average (arm64 versus x86_64
 differ by about 1; a different photo or a different plate by far more). A miss calls through to the wrapped
 provider, which still has its own content-hash cache, and records the answer.
+
+So preparing again never changes the plate. When the admin asks for a new one (new_plate), the record forgets the
+plates and everything made from them, and numbers the next plates past those already asked for.
 """
 
 import io
@@ -20,8 +23,10 @@ import cv2
 import numpy as np
 
 from engine.imaging import content_hash, decode, encode, gray
+from engine.prep.plate import PLATE_ASKS
 from engine.prep.segment import Mask
 
+FIRST_PLATE = "first_plate.txt"
 FINGERPRINT_SIDE = 64
 FINGERPRINT_TOLERANCE = 3.0  # mean absolute difference, 0-255 levels
 
@@ -53,6 +58,22 @@ class Record:
         self.directory.mkdir(parents=True, exist_ok=True)
         (self.directory / f"{key}{suffix}").write_bytes(data)
         cv2.imwrite(str(self.directory / f"{key}.fp.png"), fingerprint(image))
+
+    def first_plate(self) -> int:
+        """The number (edit_image's `variant`) of the first plate to ask for: 0 until the admin asks for a new one."""
+        f = self.directory / FIRST_PLATE
+        return int(f.read_text()) if f.is_file() else 0
+
+    def new_plate(self) -> None:
+        """Forget the plates, the keys painted on them and their SAM masks; the descriptions of the photo stay. The
+        next plates get numbers not asked for yet, so the shared cache can't answer with an old one either."""
+        first = self.first_plate() + PLATE_ASKS
+        self.directory.mkdir(parents=True, exist_ok=True)
+        (self.directory / FIRST_PLATE).write_text(str(first))
+        edits = [f for f in self.directory.glob("*.png") if not f.name.endswith(".fp.png")]
+        for f in [*edits, *self.directory.glob("*.npz")]:
+            f.unlink()
+            f.with_name(f"{f.stem}.fp.png").unlink(missing_ok=True)
 
 
 class RecordedAI:

@@ -31,8 +31,18 @@ from engine.prep.mask import (
     upsample,
     wall_alpha,
     wall_colour,
+    wall_gaps,
 )
-from engine.prep.plate import UPSCALE_PROMPT, clean_prompt, plate_size, restore_colours, same_shape, verify
+from engine.prep.plate import (
+    PLATE_ASKS,
+    UPSCALE_PROMPT,
+    Verification,
+    clean_prompt,
+    plate_size,
+    restore_colours,
+    same_shape,
+    verify,
+)
 from engine.prep.segment import Mask
 from engine.template import Plane, Template
 
@@ -59,7 +69,7 @@ DIVIDER_IN = 8.0  # in a framed area, plain strips narrower than this between th
 SLIVER_MAX = 0.15  # edge_sliver over this needs a fix (round 4: the one bad room 0.21, every good room 0.094 or less)
 RUN_MIN_COL = 0.02  # surface_runs: a column has paper when this share of its height is papered ...
 RUN_MIN_W = 0.01  # ... and a run of such columns is a surface when it's this share of the width
-PLATE_ASKS = 3  # the plate is asked for at most this often: a reply in another shape doesn't count as a try
+TALL_MAX = 1.25  # with an estimated scale, a wall this much taller than its ceiling means the scale is wrong
 
 # Confidence: start at 1 and subtract per issue (start values, calibrated on the test set). RENDER_ENGINE §3.7.
 PENALTY = {
@@ -75,6 +85,7 @@ PENALTY = {
     "small_wall": 0.2,
     "weak_wall_mask": 0.15,
     "scale_uncertain": 0.15,
+    "wall_too_tall": 0.15,
     "ceiling_not_visible": 0.1,
     "floor_not_visible": 0.1,
     "low_line_support": 0.1,
@@ -163,14 +174,15 @@ def _key(
     others: np.ndarray,
     lamps: np.ndarray,
     metrics: dict,
+    variant: int = 0,
 ) -> np.ndarray | None:
     """Key-colour alpha (plate size, unrefined) if it verifies, after one retry; else None. All masks at plate size:
-    SAM's walls, plants, ceiling and floor (`others`) and lamps."""
+    SAM's walls, plants, ceiling and floor (`others`) and lamps. Another `variant` is asked afresh, not replayed."""
     colour = key.pick_key(plate)
     metrics["key_colour"] = colour
     for retry in (False, True):
         try:
-            keyed = ai.edit_image(plate, key.prompt(surfaces, colour, retry), "4K")
+            keyed = ai.edit_image(plate, key.prompt(surfaces, colour, retry), "4K", variant=variant)
         except AIError as e:
             log.warning("key edit failed: %s", e)
             continue
@@ -195,10 +207,13 @@ def _key(
     return None
 
 
-def ask_plate(ai: AIProvider, original: np.ndarray, instruction: str, variant: int) -> tuple[np.ndarray | None, int]:
+def ask_plate(
+    ai: AIProvider, original: np.ndarray, instruction: str, variant: int, first: int = 0
+) -> tuple[np.ndarray | None, int]:
     """The image model's plate at plate size, asked from attempt `variant` on, and the next attempt's number.
-    A reply in another shape is thrown away and asked again, up to PLATE_ASKS attempts in all; None if none fits."""
-    while variant < PLATE_ASKS:
+    A reply in another shape is thrown away and asked again, up to PLATE_ASKS attempts in all (numbered from `first`);
+    None if none fits."""
+    while variant < first + PLATE_ASKS:
         out = ai.edit_image(original, instruction, "4K", variant=variant)
         variant += 1
         if same_shape(out, original):
@@ -206,6 +221,22 @@ def ask_plate(ai: AIProvider, original: np.ndarray, instruction: str, variant: i
             return cv2.resize(out, plate_size(H0, W0), interpolation=cv2.INTER_AREA), variant
         log.warning("plate reply %d came back %dx%d, another shape: asking again", variant - 1, *out.shape[1::-1])
     return None, variant
+
+
+def check_gaps(
+    original: np.ndarray, edited: np.ndarray, keep: np.ndarray, walls: np.ndarray, plants: np.ndarray
+) -> tuple[Verification, np.ndarray] | None:
+    """The plate check once more for a clean plate that failed it, with the wall seen round plants as cleaned.
+
+    SAM cuts a plant out of the wall as one blob, so the old wallpaper between its leaves counts as room: cleaned, as
+    asked, it fails plate.verify, and its colours would come back as a dark smudge. Here those gaps (mask.wall_gaps)
+    are the plate's; the leaves and the rest of the room must still match. If they do: the check, and the photo with
+    the gaps cleaned, whose colours the plate takes back outside the walls. Else None. All at the original's size."""
+    small = cv2.resize(edited, (original.shape[1], original.shape[0]), interpolation=cv2.INTER_AREA)
+    gaps = wall_gaps(small, walls, plants)  # also next to `keep`: the colours taken back are blended over its edge
+    photo = np.where(gaps[..., None], small, original)
+    v = verify(photo, edited, keep & ~gaps)
+    return (v, photo) if v.ok else None
 
 
 def split_planes(paper: np.ndarray, walls: list[Mask]) -> list[np.ndarray]:
@@ -307,9 +338,11 @@ def prepare_mockup(
     ai: AIProvider | None = None,
     upscale: bool = True,
     fix: Fix | None = None,
+    first_plate: int = 0,
 ) -> Prepared:
     """Prepare a BGR uint8 room photo. Without `ai` there's no description, no plate edit and no key (golden test).
-    `fix`: the admin's corners, ceiling height and brush strokes (RENDER_ENGINE §3.8)."""
+    `fix`: the admin's corners, ceiling height and brush strokes (RENDER_ENGINE §3.8). `first_plate`: the number of
+    the first plate to ask for, past those the admin has thrown away (record.Record.new_plate)."""
     issues: list[str] = []
     fix_issues: list[str] = []  # raised by the fix itself (implausible corners); never cleared by it
     metrics: dict = {}
@@ -335,11 +368,11 @@ def prepare_mockup(
     needs_clean = bool(set(descriptor.get("wall_has", [])) & describe.NEEDS_CLEAN)
     many = descriptor.get("paper_surfaces", 1) > 1
     edited = None
-    variant = 0
+    variant = first_plate
     instruction = clean_prompt(paper_on if many else target_wall) if needs_clean else UPSCALE_PROMPT
     if ai is not None and (needs_clean or upscale):
         try:
-            edited, variant = ask_plate(ai, original, instruction, variant)
+            edited, variant = ask_plate(ai, original, instruction, variant, first_plate)
             if edited is None:  # every reply reframed the room
                 issues.append("plate_changed_room")
         except AIError as e:
@@ -384,6 +417,7 @@ def prepare_mockup(
     # verify the edited plate, retrying once, then keep the original's colours outside the walls cleaned
     plate = original
     plate_kind = "original"
+    regapped = False  # the plate's wall between leaves was cleaned too (check_gaps)
     if edited is not None:
         if needs_clean:
             g = max(3, round(0.03 * max(sh, sw)))
@@ -393,22 +427,34 @@ def prepare_mockup(
             keep = ~_to(changed.astype(bool), (W0, H0))
         else:
             keep = np.ones((H0, W0), bool)
-        v = verify(original, edited, keep)
+        v, photo = verify(original, edited, keep), original
         if not v.ok and ai is not None:
+            asked = [edited]
             try:
-                retry, variant = ask_plate(ai, original, instruction, variant)
+                retry, variant = ask_plate(ai, original, instruction, variant, first_plate)
                 if retry is not None:
+                    asked.append(retry)
                     v2 = verify(original, retry, keep)
                     if v2.ok or v2.ssim > v.ssim:
                         edited, v = retry, v2
             except AIError as e:
                 log.warning("plate retry failed: %s", e)
+            # only once both have failed, so a mockup whose plate passes keeps that plate, whatever its plants
+            plants_o = _to(_union(seg[FOLIAGE], PROTECT_MIN_SCORE, shape), (W0, H0))
+            if not v.ok and needs_clean and plants_o.any():
+                walls_o = _to(all_walls, (W0, H0))
+                for e in asked:
+                    if passed := check_gaps(original, e, keep, walls_o, plants_o):
+                        edited, (v, photo) = e, passed
+                        break
         metrics["plate_ssim"], metrics["plate_worst_tile"], metrics["plate_shift"] = v.ssim, v.worst_tile, v.shift_px
         if not v.ok:
             issues.append("plate_changed_room")
         pw, ph = edited.shape[1], edited.shape[0]
         weight = cv2.GaussianBlur(cv2.resize(keep.astype(np.float32), (pw, ph)), (0, 0), 0.01 * max(pw, ph))
-        plate = restore_colours(edited, original, weight)
+        plate = restore_colours(edited, photo, weight)
+        regapped = photo is not original
+        metrics["plate_gaps"] = regapped
         plate_kind = "clean" if needs_clean else "upscaled"
     ph, pw = plate.shape[:2]
     k = pw / sw
@@ -420,7 +466,8 @@ def prepare_mockup(
         plants_p = upsample(_union(seg[FOLIAGE], PROTECT_MIN_SCORE, shape), (pw, ph))
         others_p = upsample(_union(seg["ceiling"] + seg["floor"], SURFACE_MIN_SCORE, shape), (pw, ph))
         lamps_p = upsample(_union(seg[LAMP], PROTECT_MIN_SCORE, shape), (pw, ph))
-        keyed = _key(ai, plate, paper_on, walls_p, plants_p, others_p, lamps_p, metrics)
+        # a key recorded on the plate with the old wall between the leaves would leave those gaps bare: ask again
+        keyed = _key(ai, plate, paper_on, walls_p, plants_p, others_p, lamps_p, metrics, variant=int(regapped))
         del walls_p, plants_p, others_p, lamps_p
         if keyed is None:
             issues.append("key_failed")
@@ -539,6 +586,11 @@ def prepare_mockup(
         planes[i].origin_in = (x, tops[i])
         x += planes[i].wall_w_in
     metrics["area_in"] = [round(a, 1) for a in planes[0].area_in]
+    # a wall can't be taller than its ceiling: the estimated scale is wrong, and designs would show too small
+    if g.scale_source == "estimate" and "scale_unknown" not in issues:
+        area_h = planes[0].area_in[3] - planes[0].area_in[1]
+        if area_h > TALL_MAX * g.metrics["ceiling_in"]:
+            issues.append("wall_too_tall")
     if len(planes) > 1:
         metrics["planes_in"] = [[round(p.wall_w_in), round(p.wall_h_in)] for p in planes]
 

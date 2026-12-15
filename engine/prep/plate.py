@@ -19,6 +19,7 @@ VERIFY_MIN_TILE = 0.45
 VERIFY_MAX_SHIFT = 2.0  # px at VERIFY_SIDE
 SHAPE_TOLERANCE = 0.01  # a reply whose aspect ratio differs more is another framing
 TILE = 24
+PLATE_ASKS = 3  # the plate is asked for at most this often: a reply in another shape doesn't count as a try
 
 UPSCALE_PROMPT = (
     "Reproduce this exact photograph at a higher resolution. Do not change, add, remove or move anything: keep the "

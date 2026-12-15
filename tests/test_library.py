@@ -239,10 +239,17 @@ def test_fix_validation(bad):
 @pytest.fixture
 def client(env, monkeypatch):
     queued = []
-    monkeypatch.setattr(queue, "enqueue_prepare", lambda ids: queued.extend(ids) or list(ids))
+    plates = []  # the ones asked for with a new plate
+
+    def enqueue(ids, new_plate=False):
+        queued.extend(ids)
+        plates.extend(ids if new_plate else [])
+        return list(ids)
+
+    monkeypatch.setattr(queue, "enqueue_prepare", enqueue)
     monkeypatch.setattr(queue, "job_status", lambda job_id: "queued")
     c = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": "Owner@Example.com"})
-    c.queued = queued
+    c.queued, c.plates = queued, plates
     return c
 
 
@@ -268,6 +275,37 @@ def test_api_exclude_then_prepare_clears_it(client):
     r = client.post(f"/mockups/{mid}/prepare")
     assert r.json()["state"] == "preparing" and not r.json()["excluded_by_admin"]
     assert client.queued == [mid]
+
+
+def test_api_new_plate_only_when_asked_and_drops_what_was_accepted_on_the_old_one(client):
+    mid = add(state="needs_fix", template_dir="mockups/1", fix_json={"accept": ["plate_changed_room"]}, fixed_by="me")
+    assert client.post(f"/mockups/{mid}/prepare").status_code == 200  # no body: from the record, as ever
+    assert (client.queued, client.plates) == ([mid], [])
+    assert client.post(f"/mockups/{mid}/prepare", json={"new_plate": True}).status_code == 409  # still preparing
+    with dbmod.session() as s:
+        m = s.get(Mockup, mid)
+        assert m.fix_json == {"accept": ["plate_changed_room"]}
+        m.state = "needs_fix"
+    assert client.post(f"/mockups/{mid}/prepare", json={"new_plate": True}).json()["state"] == "preparing"
+    assert client.plates == [mid]
+    with dbmod.session() as s:
+        m = s.get(Mockup, mid)
+        assert (m.fix_json, m.fixed_by) == (None, None)
+        m.state, m.fix_json = "needs_fix", {"ceiling_in": 100, "accept": ["edge_leak"]}
+    client.post(f"/mockups/{mid}/prepare", json={"new_plate": True})
+    with dbmod.session() as s:
+        assert s.get(Mockup, mid).fix_json == {"ceiling_in": 100}
+
+
+def test_queue_passes_new_plate_to_the_job(monkeypatch):
+    jobs = []
+    monkeypatch.setattr(queue, "redis", lambda: None)
+    monkeypatch.setattr(queue, "job_status", lambda job_id: None)
+    monkeypatch.setattr(queue, "Queue", lambda *a, **kw: SimpleNamespace(enqueue=lambda *a, **kw: jobs.append((a, kw))))
+    queue.enqueue_prepare([7])
+    queue.enqueue_prepare([8], new_plate=True)
+    assert [a for a, _ in jobs] == [("worker.jobs.prepare", 7), ("worker.jobs.prepare", 8)]  # the id stays args[0]
+    assert "new_plate" not in jobs[0][1] and jobs[1][1]["new_plate"] is True
 
 
 def test_api_fix_merges_and_queues(client):

@@ -41,9 +41,11 @@ def job_started_at(job_id: str) -> datetime | None:
         return None
 
 
-def enqueue_prepare(mockup_ids: list[int]) -> list[int]:
-    """Queue preparation; skips mockups that already have a job waiting or running. Returns the ids queued."""
+def enqueue_prepare(mockup_ids: list[int], new_plate: bool = False) -> list[int]:
+    """Queue preparation; skips mockups that already have a job waiting or running. Returns the ids queued.
+    `new_plate`: not from the recorded plate, but from a new one (worker.jobs.prepare)."""
     q = Queue("prepare", connection=redis())
+    options = {"new_plate": True} if new_plate else {}
     queued = []
     for mid in mockup_ids:
         if job_status(prepare_job_id(mid)) in LIVE:
@@ -51,6 +53,7 @@ def enqueue_prepare(mockup_ids: list[int]) -> list[int]:
         q.enqueue(
             "worker.jobs.prepare",
             mid,
+            **options,
             job_id=prepare_job_id(mid),
             job_timeout=PREPARE_TIMEOUT,
             result_ttl=24 * 3600,

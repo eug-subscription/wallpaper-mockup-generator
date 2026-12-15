@@ -267,8 +267,9 @@ def _describe_room(descriptor: dict, ai, sam, directory: Path) -> None:
             log.exception("finding people and pets failed for %s", directory.name)
 
 
-def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path) -> str:
-    """Prepare one mockup into its template (RENDER_ENGINE §3), replaying the admin's fix. Returns the new state."""
+def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path, new_plate: bool = False) -> str:
+    """Prepare one mockup into its template (RENDER_ENGINE §3), replaying the admin's fix. Returns the new state.
+    `new_plate`: forget the recorded plate and have the image model clean the photo again (a paid call)."""
     t0 = time.perf_counter()
     with session() as db:
         m = db.get(Mockup, mockup_id)
@@ -281,8 +282,17 @@ def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path) -> str:
         original = decode(fetch_original(drive, directory, file_id, md5, name).read_bytes())
         # replay this mockup's own AI and SAM answers, so a fix or a re-run changes only what it should
         record = Record(directory / "record")
+        if new_plate:
+            record.new_plate()
         recorded_ai = RecordedAI(ai, record) if ai is not None else None
-        p = prepare_mockup(original, RecordedSegmenter(sam, record), ai=recorded_ai, upscale=True, fix=fix)
+        p = prepare_mockup(
+            original,
+            RecordedSegmenter(sam, record),
+            ai=recorded_ai,
+            upscale=True,
+            fix=fix,
+            first_plate=record.first_plate(),
+        )
         review = _write_outputs(directory, original, p, review_designs(data_dir), mockup_id)
         if p.template is not None and ai is not None:
             _describe_room(p.descriptor, ai, sam, directory)
