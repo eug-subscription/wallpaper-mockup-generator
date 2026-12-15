@@ -3,7 +3,8 @@
 Assumes vertical lines stay vertical in the photo (no camera tilt or roll), as in architectural photography.
 The ceiling line is where the ceiling mask meets the wall; the floor line is where the floor mask meets it,
 across a gap of up to MAX_GAP for crown moulding or skirting. Points are fitted with RANSAC.
-When a line is out of frame, scale comes from the vision model's estimate of the visible wall width.
+When a line is out of frame, scale comes from the vision model's estimate of the visible wall width, raised when
+more wall shows than its ceiling is high.
 """
 
 from dataclasses import dataclass, field
@@ -13,6 +14,7 @@ import numpy as np
 DEFAULT_CEILING_IN = 96.0
 MAX_GAP = 0.06  # crown moulding or skirting between wall and ceiling/floor, as a share of image height
 CEILING_TOLERANCE = 0.15  # the vision model's ceiling estimate overrides 8 ft only beyond ±15%
+TALL_MAX = 1.25  # with an estimated scale, a wall this much taller than its ceiling means the scale is wrong
 FOCAL = 0.8  # assumed focal length as a share of the image's long side (about 28 mm full-frame)
 
 
@@ -98,6 +100,29 @@ def _through(point: tuple[float, float], other: Line, horizon: float) -> Line:
         return Line(0.0, py, 0.0)
     k = (horizon - py) / (xv - px)
     return Line(float(k), float(py - k * px), 0.0)
+
+
+def _seen(target: np.ndarray, side: str) -> tuple[np.ndarray, np.ndarray]:
+    """The wallpaper area's outermost pixel in each column that has any: the lowest ("bottom") or the highest."""
+    xs = np.flatnonzero(target.any(0))
+    cols = target[:, xs]
+    return xs, (len(target) - 1 - cols[::-1].argmax(0) if side == "bottom" else cols.argmax(0)).astype(float)
+
+
+def _holding(line: Line, xs: np.ndarray, ys: np.ndarray, side: str, horizon: float) -> Line | None:
+    """The wall's hidden floor line (side "bottom") or ceiling line, as close to the visible one (`line`) as the
+    paper at (xs, ys) allows: the two meet on the horizon, and all the paper lies between them. None if the lines
+    would meet within the wall, where that doesn't hold."""
+    sign = 1 if side == "bottom" else -1
+    if abs(line.k) < 1e-4:
+        return Line(0.0, float(np.percentile(sign * ys, 99) * sign), 0.0)
+    xv = (horizon - line.b) / line.k
+    if xs[0] - 1 <= xv <= xs[-1] + 1:
+        return None
+    away = np.abs(xs - xv)  # the gap between the lines grows with the distance from where they meet
+    rise = float(np.percentile(sign * (ys - horizon) / away, 99))  # 99: a few stray pixels don't count
+    k = sign * rise * (1 if xs[0] > xv else -1)
+    return Line(k, float(horizon - k * xv), 0.0)
 
 
 def _width_in(wall_h_in: float, xL: float, xR: float, hL: float, hR: float, H: int, W: int) -> float:
@@ -216,16 +241,26 @@ def wall_geometry(
         if est_ppi is None:
             issues.append("scale_unknown")
             est_ppi = target_w_px / 120.0  # placeholder so a preview can still be drawn
-        if top and not bottom:
-            bottom = Line(top.k, top.b + ceiling_in * est_ppi, 0.0)
-            wall_h_in = ceiling_in
-        elif bottom and not top:
-            top = Line(bottom.k, bottom.b - ceiling_in * est_ppi, 0.0)
+        if top or bottom:  # one line hidden: parallel to the other, the ceiling height away
+            seen, side = (top, "bottom") if top else (bottom, "top")
+            off = ceiling_in * est_ppi
+            hidden = Line(seen.k, seen.b + (off if top else -off), 0.0)
+            xs, ys = _seen(target, side)
+            tall = float(np.percentile(np.abs(ys - seen.y(xs)), 99)) / off
+            # more wall in the photo than the ceiling is high: the estimate is wrong, and the paper shows by how much
+            if tall > TALL_MAX and "scale_unknown" not in issues:
+                if held := _holding(seen, xs, ys, side, H / 2):
+                    hidden = held
+                    metrics["scale_raised"] = round(tall, 2)
+            top, bottom = (seen, hidden) if top else (hidden, seen)
             wall_h_in = ceiling_in
         else:
             y0, y1 = np.percentile(ys_t, [0.5, 99.5])
             top, bottom = Line(0.0, float(y0), 0.0), Line(0.0, float(y1), 0.0)
             wall_h_in = (y1 - y0) / est_ppi
+            if wall_h_in > TALL_MAX * ceiling_in and "scale_unknown" not in issues:
+                metrics["scale_raised"] = round(wall_h_in / ceiling_in, 2)
+                wall_h_in = ceiling_in
 
     hL, hR = bottom.y(xL) - top.y(xL), bottom.y(xR) - top.y(xR)
     if min(hL, hR) <= 0 or max(hL, hR) / min(hL, hR) > 4:

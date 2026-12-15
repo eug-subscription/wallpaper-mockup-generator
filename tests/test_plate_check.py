@@ -166,10 +166,13 @@ def test_a_new_plate_is_a_new_one_and_is_then_kept(room, tmp_path):
     assert (len(ai.plates), len(ai.keys), sam.asked) == asked
 
 
-def test_a_wall_taller_than_its_ceiling_is_flagged(room):
-    room.floor[:] = False  # out of frame, so the scale comes from the width estimate
-    tall = prepare_mockup(room.photo, Sam(room), ai=Model(lambda n: room.clean, visible_wall_width_in=220))
-    assert tall.template.area_in[3] - tall.template.area_in[1] > 1.25 * 96
-    assert "wall_too_tall" in tall.issues and tall.state == "needs_fix"
-    fits = prepare_mockup(room.photo, Sam(room), ai=Model(lambda n: room.clean, visible_wall_width_in=110))
-    assert "wall_too_tall" not in fits.issues
+def test_a_wall_taller_than_its_ceiling_is_put_right_or_flagged(room, monkeypatch):
+    room.floor[:] = False  # hidden, so the scale comes from the width estimate: here far too wide
+    ai = lambda: Model(lambda n: room.clean, visible_wall_width_in=220)  # noqa: E731
+    p = prepare_mockup(room.photo, Sam(room), ai=ai())
+    area = p.template.area_in
+    assert area[3] - area[1] == pytest.approx(96, abs=2) and p.metrics["scale_raised"] > 1.25
+    assert "wall_too_tall" not in p.issues and "floor_not_visible" in p.issues
+    monkeypatch.setattr("engine.prep.geometry._holding", lambda *a: None)  # where the lines can't tell: still flagged
+    p = prepare_mockup(room.photo, Sam(room), ai=ai())
+    assert "wall_too_tall" in p.issues and p.state != "ready"

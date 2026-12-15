@@ -17,7 +17,7 @@ import numpy as np
 from engine.ai.base import AIError, AIProvider
 from engine.prep import describe, key
 from engine.prep.fix import Fix
-from engine.prep.geometry import WallGeometry, from_corners, wall_geometry
+from engine.prep.geometry import TALL_MAX, WallGeometry, from_corners, wall_geometry
 from engine.prep.light import light_map
 from engine.prep.mask import (
     colour_brush,
@@ -69,7 +69,6 @@ DIVIDER_IN = 8.0  # in a framed area, plain strips narrower than this between th
 SLIVER_MAX = 0.15  # edge_sliver over this needs a fix (round 4: the one bad room 0.21, every good room 0.094 or less)
 RUN_MIN_COL = 0.02  # surface_runs: a column has paper when this share of its height is papered ...
 RUN_MIN_W = 0.01  # ... and a run of such columns is a surface when it's this share of the width
-TALL_MAX = 1.25  # with an estimated scale, a wall this much taller than its ceiling means the scale is wrong
 
 # Confidence: start at 1 and subtract per issue (start values, calibrated on the test set). RENDER_ENGINE §3.7.
 PENALTY = {
@@ -586,7 +585,7 @@ def prepare_mockup(
         planes[i].origin_in = (x, tops[i])
         x += planes[i].wall_w_in
     metrics["area_in"] = [round(a, 1) for a in planes[0].area_in]
-    # a wall can't be taller than its ceiling: the estimated scale is wrong, and designs would show too small
+    # still taller than its ceiling, where geometry couldn't put the scale right: designs would show too small
     if g.scale_source == "estimate" and "scale_unknown" not in issues:
         area_h = planes[0].area_in[3] - planes[0].area_in[1]
         if area_h > TALL_MAX * g.metrics["ceiling_in"]:

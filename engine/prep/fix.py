@@ -39,7 +39,10 @@ CLEARS = {
     },
     "ceiling_in": {"ceiling_estimated", "scale_uncertain"},
 }
-ACCEPTABLE = {"plate_changed_room", "key_failed", "surfaces_missing", "edge_leak", "edge_sliver"}
+# Notes that the wall's size is an estimate. Nobody knows a photo's ceiling height, but anyone can see whether the
+# wallpaper looks the right size next to the furniture ("Size looks right", owner, 15 Dec 2026).
+SIZE_NOTES = {"ceiling_estimated", "ceiling_not_visible", "floor_not_visible", "low_line_support", "scale_uncertain"}
+ACCEPTABLE = {"plate_changed_room", "key_failed", "surfaces_missing", "edge_leak", "edge_sliver"} | SIZE_NOTES
 MIN_CEILING_IN, MAX_CEILING_IN = 60.0, 300.0  # 5 ft to 25 ft
 
 

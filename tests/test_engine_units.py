@@ -166,6 +166,41 @@ def test_scale_falls_back_to_estimate_without_ceiling_or_floor():
     assert g.px_per_in == pytest.approx(800 / 100, rel=0.01)
 
 
+def _wall_seen(angle: float, height_px: int = 1000, width_px: int = 900):
+    """A 96 in wall turned by `angle` from a level camera 0.8 × the photo's height in focal length: (wall mask, ceiling
+    mask, true pixels per inch by column). The photo cuts the floor off; the wall runs to its bottom edge."""
+    f, cx, cy = 0.8 * height_px, width_px / 2, height_px / 2
+    yy, xx = np.mgrid[:height_px, :width_px]
+    s = (xx[0] - cx) / f  # the ray of each column meets the wall z = 100 + x·tan(angle)
+    ppi = f * (1 - s * np.tan(np.radians(angle))) / 100
+    top, bottom = cy - 45 * ppi, cy + 51 * ppi  # the ceiling 45 in above the camera, the floor 51 in below
+    return (yy > top) & (yy < bottom), yy <= top, ppi
+
+
+@pytest.mark.parametrize("angle", [-35, 0, 35])
+def test_a_hidden_floor_is_found_from_the_paper_when_the_estimate_is_far_too_wide(angle):
+    wall, ceiling, ppi = _wall_seen(angle)
+    g = wall_geometry(wall, wall, ceiling, None, visible_width_estimate_in=900 / (0.6 * ppi.mean()))  # 60% of the scale
+    assert g.metrics["scale_raised"] > 1.25
+    for x in (50, 450, 850):  # at both ends too: the lines converge as the real ones do
+        assert (g.bottom.y(x) - g.top.y(x)) / 96 == pytest.approx(ppi[x], rel=0.03)
+    upside_down = wall_geometry(wall[::-1], wall[::-1], None, ceiling[::-1], visible_width_estimate_in=900 / 3)
+    assert upside_down.px_per_in == pytest.approx(g.px_per_in, rel=0.02)  # a hidden ceiling, the same way
+
+
+def test_a_believable_estimate_is_left_alone():
+    wall, ceiling, ppi = _wall_seen(0)
+    g = wall_geometry(wall, wall, ceiling, None, visible_width_estimate_in=900 / (0.85 * ppi.mean()))
+    assert "scale_raised" not in g.metrics and g.px_per_in == pytest.approx(0.85 * ppi.mean(), rel=0.01)
+
+
+def test_neither_line_visible_still_fits_under_the_ceiling():
+    wall = np.ones((1000, 900), bool)
+    g = wall_geometry(wall, wall, None, None, visible_width_estimate_in=200)
+    assert g.wall_h_in == 96 and g.px_per_in == pytest.approx(1000 / 96, rel=0.02)
+    assert "wall_too_tall" not in g.issues
+
+
 def test_states_from_issues():
     assert score([]) == (1.0, "ready")
     assert score(["ceiling_not_visible", "floor_not_visible"])[1] == "ready"
