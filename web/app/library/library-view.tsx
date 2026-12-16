@@ -20,7 +20,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
-import { KIND_LABEL, PREP_COST, fileName, kindOf, title, type Kind } from "@/lib/display";
+import { KIND_LABEL, PREP_COST, fileName, kindOf, title, usedFor, type Kind } from "@/lib/display";
 import { Hover } from "@/lib/hover";
 import { BLOCKING, issueLabel } from "@/lib/issues";
 import { settle } from "@/lib/settle";
@@ -117,12 +117,13 @@ export function LibraryView({
   const [syncing, startSync] = useTransition();
   const { pending, error, setError, run } = useAction();
   const { mockups, counts } = library;
-  const inKind = mockups.filter((m) => kind === "all" || kindOf(m.name) === kind);
+  const inKind = mockups.filter((m) => kind === "all" || usedFor(m.name, kind));
   const current = TABS.find((t) => t.id === tab);
   const shown = current ? inKind.filter(current.match) : [];
   const tabs = TABS.filter((t) => t.always || t.id === tab || inKind.some(t.match));
   const usable = mockups.filter((m) => m.selectable);
-  const usableMurals = usable.filter((m) => kindOf(m.name) === "murals").length;
+  const usableFor = (k: Kind) => usable.filter((m) => usedFor(m.name, k)).length;
+  const universal = usable.filter((m) => kindOf(m.name) === "universal").length;
   const toPrepare = Math.min(next, shown.length);
 
   const choose = (key: string) => {
@@ -144,8 +145,8 @@ export function LibraryView({
         <div className="flex flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">Mockup library</h1>
           <p className="text-sm text-muted">
-            {plural(usable.length, "approved room")} to choose from: {usableMurals} for murals,{" "}
-            {usable.length - usableMurals} for patterns.{" "}
+            {plural(usable.length, "approved room")} to choose from: {usableFor("murals")} for murals,{" "}
+            {usableFor("patterns")} for patterns{universal > 0 && ` (${universal} for both)`}.{" "}
             {syncing ? "Checking Drive…" : (checked ?? "Drive is checked every 15 minutes.")}
           </p>
         </div>

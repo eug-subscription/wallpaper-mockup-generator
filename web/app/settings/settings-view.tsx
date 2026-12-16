@@ -124,9 +124,9 @@ export function SettingsView({ settings, about }: { settings: AppSettings; about
         title="Choosing the 10"
         description={
           <>
-            Rooms come from the design’s own Drive folder (“For murals” for a mural, “For patterns” for a pattern),
-            in this order. A room takes a slot only when the AI rates it at least {about.suits} for the design;
-            otherwise the slot gets the next best room. No room twice, and at most{" "}
+            Rooms come from the design’s own Drive folder (“For murals” for a mural, “For patterns” for a pattern)
+            and from “Universal”, and fill the slots in this order. A room takes a slot only when the AI rates it at
+            least {about.suits} for the design; otherwise the slot gets the next best room. No room twice, and at most{" "}
             {about.max_per_room_type} of one room type. What the library is short of:{" "}
             <Link href="/library?tab=gaps" className="text-foreground underline underline-offset-2">
               Library › Gaps

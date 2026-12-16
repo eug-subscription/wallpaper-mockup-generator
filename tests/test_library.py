@@ -16,7 +16,7 @@ from api import db as dbmod
 from api import queue
 from api.library import prepare_one, reap_stale, sync_listing
 from api.main import app
-from api.models import Base, Mockup
+from api.models import Base, Mockup, now
 from api.settings import get_settings
 from engine.prep.fix import Fix, validate
 from engine.prep.segment import StoredSegmenter
@@ -374,6 +374,28 @@ def test_api_card_shows_real_wallpaper(client, env):
     assert client.get(f"/mockups/{mural}").json()["thumb"] == "thumb_mural.jpg"
     img = client.get(f"/mockups/{mural}/files/thumb_mural.jpg")
     assert img.status_code == 200 and cv2.imdecode(np.frombuffer(img.content, np.uint8), 1).shape[1] == 640
+
+
+def test_sync_a_moved_photo_keeps_its_approval(env):
+    """Moved to another folder in Drive (For murals to Universal), a photo keeps its file ID."""
+    mid = add(drive_file_id="a", drive_md5="1", name="For murals/a.png", state="ready", approved_at=now())
+    with dbmod.session() as s:
+        r = sync_listing(s, listing(("a", "Universal/a.png", "1")), auto_prepare=False)
+        assert (r.renamed, r.new, r.changed, r.removed) == (1, 0, 0, 0)
+    with dbmod.session() as s:
+        m = s.get(Mockup, mid)
+        assert (m.name, m.state, m.selectable) == ("Universal/a.png", "ready", True)
+
+
+def test_api_universal_card_shows_the_pattern(client, env):
+    """A wrong wall size shows on a pattern, not on a mural, so that's what a universal mockup is approved on."""
+    mid = add(drive_file_id="u", name="Universal/a.png", state="ready")
+    folder = env / "data" / "mockups" / str(mid)
+    folder.mkdir(parents=True)
+    cv2.imwrite(str(folder / "preview_mural.jpg"), np.zeros((120, 160, 3), np.uint8))
+    assert client.get(f"/mockups/{mid}").json()["thumb"] == "thumb_mural.jpg"  # no pattern render
+    cv2.imwrite(str(folder / "preview_pattern.jpg"), np.zeros((120, 160, 3), np.uint8))
+    assert client.get(f"/mockups/{mid}").json()["thumb"] == "thumb_pattern.jpg"
 
 
 def test_api_preparing_card_and_reason(client):

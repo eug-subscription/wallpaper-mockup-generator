@@ -121,12 +121,13 @@ def summary(m: Mockup) -> dict[str, Any]:
 
 
 def card_thumb(m: Mockup) -> str | None:
-    """The library card's picture: the room with its folder's review design on it (a mural for "For murals"), so the
-    admin approves real wallpaper (owner, 10 Dec 2026); else the checkerboard, else the Drive photo."""
+    """The library card's picture: the room with its folder's review design on it (a mural for "For murals", a
+    pattern for "For patterns" and "Universal"), so the admin approves real wallpaper (owner, 10 Dec 2026); else the
+    checkerboard, else the Drive photo."""
     directory = mockup_dir(get_settings().data_dir, m.id)
-    kind = next((k for k, folder in choose.FOLDERS.items() if m.name.startswith(folder)), None)
-    if kind and (directory / f"preview_{kind}.jpg").is_file():
-        return f"thumb_{kind}.jpg"
+    for kind in choose.kinds_of(m.name):
+        if (directory / f"preview_{kind}.jpg").is_file():
+            return f"thumb_{kind}.jpg"
     return thumb_name(directory)
 
 

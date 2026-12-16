@@ -185,7 +185,8 @@ export type About = {
   clear_after_days: number; // a product's images and design file go this long after its last Save or change
 };
 
-// GET /library/gaps, per folder ("For murals", "For patterns"); `rows` is the Library's Gaps table (api/choose.py)
+// GET /library/gaps, per folder ("For murals", "For patterns"; "Universal" rooms count in both); `rows` is the
+// Library's Gaps table (api/choose.py)
 export type GapRow = {
   need: "rooms" | "wide" | "detail" | "person" | "pet" | "candid" | "themed" | "kids";
   slots: number[];

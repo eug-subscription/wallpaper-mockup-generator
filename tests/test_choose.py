@@ -311,6 +311,35 @@ def test_api_choose_from_the_designs_folder(client, env, monkeypatch):  # noqa: 
     assert client.post("/choose", json={"kind": "border", "image": b64(800)}).status_code == 422
 
 
+def test_universal_rooms_serve_murals_and_patterns(client, env, monkeypatch):  # noqa: F811
+    data_dir = env / "data"
+    approved = {"state": "ready", "approved_at": now(), "approved_by": "owner", "width": 400, "height": 300}
+    mural = add(drive_file_id="a", name="For murals/a.png", **approved)
+    pattern = add(drive_file_id="b", name="For patterns/b.png", **approved)
+    both = add(drive_file_id="c", name="Universal/c.png", **approved)
+    lower = add(drive_file_id="d", name="universal/sub/d.png", **approved)  # capitals and subfolders don't matter
+    add(drive_file_id="e", name="Universal/e.png", state="ready")  # not approved: never picked
+    add(drive_file_id="f", name="Universal/f.png", state="new")
+    add(drive_file_id="g", name="Universal lamps/g.png", **approved)  # another folder
+    add(drive_file_id="h", name="universal.png", **approved)  # a photo at the top level
+    for mid in (mural, pattern, both, lower):
+        d = data_dir / "mockups" / str(mid)
+        d.mkdir(parents=True)
+        cv2.imwrite(str(d / "preview_plate.jpg"), np.full((60, 80, 3), 10 * mid, np.uint8))
+    fake = FakeAI({i: room() for i in (mural, pattern, both, lower)})
+    monkeypatch.setattr(api_choose, "ai_provider", lambda meter=None: fake)
+
+    for kind, own in (("mural", mural), ("pattern", pattern)):
+        out = client.post("/choose", json={"kind": kind, "image": b64(800)}).json()
+        picked = [p["mockup_id"] for p in out["picks"] if p["mockup_id"]]
+        assert out["rooms"] == 3 and sorted(picked) == sorted([own, both, lower])  # each room once
+
+    gaps = client.get("/library/gaps").json()
+    assert set(gaps) == {"For murals", "For patterns"}
+    for g in gaps.values():
+        assert (g["counts"]["rooms"], g["to_review"], g["not_prepared"]) == (3, 1, 1)
+
+
 def test_close_up_keeps_some_furniture_at_its_lower_edge():
     alpha = np.zeros((300, 400), np.float32)
     alpha[:210] = 1.0  # wall down to the skirting, floor below

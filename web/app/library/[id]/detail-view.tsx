@@ -94,7 +94,9 @@ export function DetailView({ m }: { m: MockupDetail }) {
                 {busy && m.job === "queued" && " (queued)"}
               </Chip>
             )}
-            {kind && <Chip>For {KIND_LABEL[kind].toLowerCase()}s</Chip>}
+            {kind && (
+              <Chip>{kind === "universal" ? "For murals and patterns" : `For ${KIND_LABEL[kind].toLowerCase()}s`}</Chip>
+            )}
             {!m.in_drive && (
               <Chip variant="soft" color="danger">
                 No longer in Drive

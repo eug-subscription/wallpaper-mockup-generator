@@ -1,4 +1,5 @@
-"""Choosing the 10 for a design (HANDOVER §6) from the library's selectable mockups in the design's own folder.
+"""Choosing the 10 for a design (HANDOVER §6) from the library's selectable mockups in the design's own folder and
+"Universal".
 
 Each mockup's room descriptor (engine/choose.py) is described once from its plate and kept in its descriptor
 (`descriptor_json["room"]`) and in its record, so preparing it again replays the answer for free. A room with people
@@ -11,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
 from api.models import Mockup, Product, Render
@@ -25,8 +26,10 @@ from engine.prep.segment import SegmentError
 
 log = logging.getLogger(__name__)
 
-# Drive subfolders: a mural design uses only "For murals", a pattern only "For patterns" (owner, 8 Dec 2026)
+# Drive subfolders: a mural design uses "For murals", a pattern "For patterns" (owner, 8 Dec 2026), and both use
+# "Universal" (owner, 16 Dec 2026). Matched whatever the capitals, as web/lib/display.ts does.
 FOLDERS = {"mural": "For murals/", "pattern": "For patterns/"}
+UNIVERSAL = "Universal/"
 MAX_DESIGN_SIDE = 1024  # the chat model may see the design at most this size (CLAUDE.md non-negotiable 1)
 DESCRIBE_AT_ONCE = 4
 RECENT_PRODUCTS = 20  # the gaps report counts the next best in a folder's latest products
@@ -65,8 +68,23 @@ def find_subjects(sam, directory: Path, room: dict) -> list[dict]:
     return ch.subject_boxes(masks)
 
 
+def used_for(kind: str) -> ColumnElement[bool]:
+    """The mockups this kind of design uses: its own folder's and the universal ones."""
+    name = func.lower(Mockup.name)
+    return or_(name.startswith(FOLDERS[kind].lower()), name.startswith(UNIVERSAL.lower()))
+
+
+def kinds_of(name: str) -> tuple[str, ...]:
+    """The kinds of design a mockup is used for, by its Drive folder. A universal one's pattern comes first, for the
+    library card: a wrong wall size shows on a pattern's repeat, but not on a mural, which is scaled to the wall."""
+    name = name.lower()
+    if name.startswith(UNIVERSAL.lower()):
+        return ("pattern", "mural")
+    return tuple(kind for kind, folder in FOLDERS.items() if name.startswith(folder.lower()))
+
+
 def selectable(db: Session, kind: str) -> list[Mockup]:
-    rows = db.scalars(select(Mockup).where(Mockup.name.startswith(FOLDERS[kind])).order_by(Mockup.id))
+    rows = db.scalars(select(Mockup).where(used_for(kind)).order_by(Mockup.id))
     return [m for m in rows if m.selectable]
 
 
@@ -130,6 +148,7 @@ def gaps(db: Session) -> dict:
     """The library-gaps report per folder, from the rooms described so far (no model calls). `rows` is the Library's
     Gaps table: what a set of 10 needs against the approved rooms that have it, and in how many of the folder's
     latest products those slots got the next best room or none. Also the folder's photos still to review or prepare.
+    Universal mockups count in both folders.
     """
     out = {}
     for kind, folder in FOLDERS.items():
@@ -137,7 +156,7 @@ def gaps(db: Session) -> dict:
         rooms = rooms_of(db, mockups, None, Path())
         report = ch.library_gaps(rooms)
         recent = recent_gaps(db, kind)
-        in_folder = list(db.scalars(select(Mockup).where(Mockup.name.startswith(folder), Mockup.in_drive)))
+        in_folder = list(db.scalars(select(Mockup).where(used_for(kind), Mockup.in_drive)))
         out[folder.rstrip("/")] = report | {
             "not_described": len(mockups) - len(rooms),
             "to_review": sum(m.state == "needs_fix" or (m.state == "ready" and not m.approved_at) for m in in_folder),

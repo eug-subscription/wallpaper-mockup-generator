@@ -347,7 +347,7 @@ def choose(
     aspects: dict[int, float],
     areas: dict[int, float] | None = None,
 ) -> list[dict]:
-    """Fill the 10 slots in listing order (HANDOVER §6.3, §6.4) from the rooms of the design's own folder.
+    """Fill the 10 slots in listing order (HANDOVER §6.3, §6.4) from the rooms this kind of design uses.
 
     rooms: {mockup_id: room descriptor}, only selectable mockups; ratings: parse_ratings(); aspects: photo width /
     height; areas: wallpaper area width / height (area_aspect).

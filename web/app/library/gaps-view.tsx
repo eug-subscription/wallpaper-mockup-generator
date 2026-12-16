@@ -48,7 +48,7 @@ export function GapsView({
     <div className="flex flex-col gap-10">
       <p className="max-w-2xl text-sm text-muted">
         What each folder’s approved rooms can’t supply for a set of 10. Where no room suits a slot, the product gets the
-        next best room there, marked “Next best”.
+        next best room there, marked “Next best”. Universal rooms count in both folders.
       </p>
       {folders.map(([folder, g]) => (
         <FolderTable key={folder} folder={folder} g={g} show={(tab) => show(tab, FOLDER_KIND[folder])} />
