@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from engine.ai.base import AIError, AIProvider
+from engine.ai.base import AIError, AIProvider, AIUnavailable
 from engine.prep import describe, key
 from engine.prep.fix import Fix
 from engine.prep.geometry import TALL_MAX, WallGeometry, from_corners, wall_geometry
@@ -148,6 +148,8 @@ def _surfaces(ai: AIProvider, original: np.ndarray, descriptor: dict) -> dict:
     """Where the wallpaper goes: every wallpapered surface, else the target wall (describe.SURFACES_PROMPT)."""
     try:
         s = ai.describe(original, describe.SURFACES_PROMPT, describe.SURFACES_SCHEMA)
+    except AIUnavailable:  # tried again later (worker.jobs.prepare), rather than paying for a plate on a guess
+        raise
     except AIError as e:
         log.warning("surfaces call failed: %s", e)
         s = {}

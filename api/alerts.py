@@ -16,6 +16,7 @@ from typing import Any
 from redis import Redis
 from rq.job import Job
 from rq.registry import FailedJobRegistry
+from rq.results import Result
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
@@ -137,6 +138,9 @@ def failed_jobs(db: Session, connection: Redis) -> tuple[int, list[tuple[str, tu
             if job is None or (job.ended_at is not None and _utc(job.ended_at) < since):
                 continue
             result = job.latest_result()
+            # RQ leaves a job's entry here when the same job id later succeeds or waits for a retry (rq 3.0.1)
+            if result is not None and result.type in (Result.Type.SUCCESSFUL, Result.Type.RETRIED):
+                continue
             ended = job.ended_at or (result.created_at if result is not None else None) or job.created_at
             if _utc(ended) < since:
                 continue
@@ -154,7 +158,8 @@ def failed_jobs(db: Session, connection: Redis) -> tuple[int, list[tuple[str, tu
         if any(k in told and ended <= told[k] for k in (key, f"job:{jid}")):
             continue
         title, link = describe_job(db, func_name, args)
-        record(db, "job", key, title, last_line(exc) or "Stopped", exc, link, at=ended)
+        message = last_line(exc).removeprefix("engine.ai.base.AIUnavailable: ") or "Stopped"  # already plain words
+        record(db, "job", key, title, message, exc, link, at=ended)
         added += 1
         if exc.startswith(NO_CALLBACK):
             uncalled.append((func_name, args))

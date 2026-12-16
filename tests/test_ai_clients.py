@@ -7,7 +7,7 @@ import httpx
 import numpy as np
 import pytest
 
-from engine.ai import AIError, KieProvider
+from engine.ai import AIError, AIUnavailable, KieProvider
 from engine.imaging import data_uri, encode
 from engine.prep.segment import FalSam3
 
@@ -63,9 +63,33 @@ def test_describe_falls_back_when_first_model_is_paused():
     assert kie(handler).describe(IMG, "q", SCHEMA) == {"room": "kids"}
 
 
-def test_describe_raises_when_every_model_fails():
-    with pytest.raises(AIError, match="every model"):
-        kie(lambda req: httpx.Response(200, json={"code": 503, "msg": "paused"})).describe(IMG, "q", SCHEMA)
+def test_describe_says_so_plainly_when_every_model_is_down():
+    def handler(req):
+        if "gemini-a" in str(req.url):
+            return httpx.Response(200, json={"code": 500, "msg": "internal error, please try again later."})
+        raise httpx.ConnectError("no route")
+
+    with pytest.raises(AIUnavailable) as e:
+        kie(handler).describe(IMG, "q", SCHEMA)
+    assert str(e.value) == "The AI service is temporarily unavailable"
+    cause = str(e.value.__cause__)  # what each model answered stays in the traceback, for the alert's detail
+    assert "every model" in cause and "gemini-a: kie" in cause and "gemini-b: kie" in cause
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        httpx.Response(200, json={"code": 401, "msg": "Unauthorized"}),  # our key: waiting won't help
+        httpx.Response(200, json={"id": "c", "choices": [{"message": {"content": "not json"}}]}),  # it did answer
+    ],
+)
+def test_describe_is_not_temporary_unless_every_model_is_down(second):
+    def handler(req):
+        return second if "gemini-b" in str(req.url) else httpx.Response(200, json={"code": 503, "msg": "paused"})
+
+    with pytest.raises(AIError, match="every model") as e:
+        kie(handler).describe(IMG, "q", SCHEMA)
+    assert not isinstance(e.value, AIUnavailable)
 
 
 def test_describe_caches_by_content(tmp_path):

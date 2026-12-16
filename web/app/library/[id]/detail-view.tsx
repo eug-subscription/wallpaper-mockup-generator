@@ -3,7 +3,7 @@ import { Breadcrumbs, Button, Card, Chip, Input, Spinner, Tabs } from "@heroui/r
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
-import { KIND_LABEL, PREP_COST, TIME_ZONE, fileName, kindOf, title } from "@/lib/display";
+import { KIND_LABEL, PREP_COST, TIME_ZONE, fileName, kindOf, timeUntil, title } from "@/lib/display";
 import { BLOCKING, ISSUES, STATE_COLOR, STATE_LABEL, inchesText, issueLabel } from "@/lib/issues";
 import { settle } from "@/lib/settle";
 import { fileUrl, type ActionResult, type MockupDetail } from "@/lib/types";
@@ -107,6 +107,11 @@ export function DetailView({ m }: { m: MockupDetail }) {
             )}
           </div>
           <p className="text-xs break-all text-muted">{fileName(m.name)}</p>
+          {busy && m.job === "scheduled" && (
+            <p className="text-sm text-muted" suppressHydrationWarning>
+              The AI service is temporarily unavailable. Trying again {timeUntil(m.retry_at)}.
+            </p>
+          )}
         </div>
       </header>
 

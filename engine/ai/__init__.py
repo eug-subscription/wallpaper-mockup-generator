@@ -3,10 +3,10 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from engine.ai.base import AIError, AIProvider
+from engine.ai.base import AIError, AIProvider, AIUnavailable
 from engine.ai.kie import KieProvider
 
-__all__ = ["AIError", "AIProvider", "KieProvider", "make_provider"]
+__all__ = ["AIError", "AIProvider", "AIUnavailable", "KieProvider", "make_provider"]
 
 
 def make_provider(

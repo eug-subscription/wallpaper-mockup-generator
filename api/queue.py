@@ -10,6 +10,7 @@ from redis import Redis
 from rq import Callback, Queue
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
+from rq.registry import ScheduledJobRegistry
 from rq.results import Result
 
 from api.settings import get_settings
@@ -41,6 +42,14 @@ def job_started_at(job_id: str) -> datetime | None:
         return None
 
 
+def prepare_retry_at(mockup_id: int) -> datetime | None:
+    """When a preparation waiting for the AI service to come back is tried again (worker.jobs.prepare)."""
+    try:
+        return ScheduledJobRegistry("prepare", connection=redis()).get_scheduled_time(prepare_job_id(mockup_id))
+    except NoSuchJobError:
+        return None
+
+
 def enqueue_prepare(mockup_ids: list[int], new_plate: bool = False) -> list[int]:
     """Queue preparation; skips mockups that already have a job waiting or running. Returns the ids queued.
     `new_plate`: not from the recorded plate, but from a new one (worker.jobs.prepare)."""
@@ -50,6 +59,8 @@ def enqueue_prepare(mockup_ids: list[int], new_plate: bool = False) -> list[int]
     for mid in mockup_ids:
         if job_status(prepare_job_id(mid)) in LIVE:
             continue
+        # RQ keeps the last run's retry count under a reused job id (rq 3.0.1), which would use up this one's retries
+        redis().hdel(Job.key_for(prepare_job_id(mid)), "number_of_retries")
         q.enqueue(
             "worker.jobs.prepare",
             mid,

@@ -10,9 +10,15 @@ from typing import Protocol
 
 import numpy as np
 
+UNAVAILABLE = "The AI service is temporarily unavailable"  # shown to ops as it is
+
 
 class AIError(RuntimeError):
     """A provider call failed after its retries."""
+
+
+class AIUnavailable(AIError):
+    """It failed on the provider's side (overloaded, paused, down): the same call may work in a few minutes."""
 
 
 class AIProvider(Protocol):

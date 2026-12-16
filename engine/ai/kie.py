@@ -24,7 +24,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from engine.ai.base import AIError
+from engine.ai.base import UNAVAILABLE, AIError, AIUnavailable
 from engine.imaging import content_hash, data_uri, decode, encode, resize_long_side
 
 API = "https://api.kie.ai"
@@ -92,7 +92,8 @@ class KieProvider:
 
     # ---------- HTTP with retries ----------
     def _call(self, method: str, url: str, **kwargs) -> dict:
-        """One JSON call. Retries network errors, HTTP 5xx and retryable body codes; raises AIError otherwise."""
+        """One JSON call. Retries network errors, HTTP 5xx and retryable body codes, then raises AIUnavailable; any
+        other error raises AIError at once."""
         path = httpx.URL(url).path
         last = ""
         for attempt in range(1, self._attempts + 1):
@@ -121,7 +122,7 @@ class KieProvider:
                     raise AIError(f"kie {path}: {last}")
             if attempt < self._attempts:
                 self._sleep(2 ** (attempt - 1))
-        raise AIError(f"kie {path}: {last} (after {self._attempts} attempts)")
+        raise AIUnavailable(f"kie {path}: {last} (after {self._attempts} attempts)")
 
     def _cache_get(self, key: str, suffix: str) -> bytes | None:
         if self.cache_dir and (p := self.cache_dir / f"{key}{suffix}").is_file():
@@ -145,7 +146,9 @@ class KieProvider:
         return self._chat(key, [{"type": "text", "text": prompt}], schema)
 
     def _chat(self, key: str, content: list[dict], schema: dict) -> dict:
-        """One chat completion answering as JSON, cached under `key`; the vision models are tried in order."""
+        """One chat completion answering as JSON, cached under `key`; the vision models are tried in order. When
+        every one fails with a temporary error, AIUnavailable says so in plain words, with what each answered as its
+        cause."""
         if cached := self._cache_get(key, ".json"):
             return json.loads(cached)
         body = {
@@ -157,12 +160,14 @@ class KieProvider:
             },
         }
         errors = []
+        temporary = bool(self.vision_models)
         for model in self.vision_models:
             try:
                 self._count("chat")
                 out = self._call("POST", f"{API}/{model}-openai/v1/chat/completions", json=body)
             except AIError as e:
                 errors.append(f"{model}: {e}")
+                temporary = temporary and isinstance(e, AIUnavailable)
                 continue
             self._charge("chat", model, out.get("credits_consumed"), out.get("id"))  # paid, even if unreadable
             try:
@@ -170,10 +175,15 @@ class KieProvider:
                 result = json.loads(_strip_fences(text))
             except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
                 errors.append(f"{model}: {e}")
+                temporary = False
                 continue
             self._cache_put(key, ".json", json.dumps(result).encode())
             return result
-        raise AIError("chat failed on every model: " + "; ".join(errors))
+        failed = AIError("chat failed on every model: " + "; ".join(errors))
+        if temporary:
+            log.warning("%s", failed)
+            raise AIUnavailable(UNAVAILABLE) from failed
+        raise failed
 
     # ---------- edit_image ----------
     def edit_image(self, image: np.ndarray, instruction: str, size: str = "4K", variant: int = 0) -> np.ndarray:

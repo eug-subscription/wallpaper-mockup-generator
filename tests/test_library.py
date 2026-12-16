@@ -2,6 +2,7 @@
 the admin's fixes, and the API's gate. Runs on SQLite; production is Postgres (same SQLAlchemy model)."""
 
 import hashlib
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from rq import Retry
 
 from api import db as dbmod
 from api import queue
@@ -18,9 +20,11 @@ from api.library import prepare_one, reap_stale, sync_listing
 from api.main import app
 from api.models import Base, Mockup, now
 from api.settings import get_settings
+from engine.ai import AIError, AIUnavailable
 from engine.prep.fix import Fix, validate
 from engine.prep.segment import StoredSegmenter
 from engine.template import TEMPLATE_VERSION, Template
+from worker import jobs as worker_jobs
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = (ROOT / "reference" / "demo_mockup.png").read_bytes()
@@ -328,14 +332,75 @@ def test_api_new_plate_only_when_asked_and_drops_what_was_accepted_on_the_old_on
 
 
 def test_queue_passes_new_plate_to_the_job(monkeypatch):
-    jobs = []
-    monkeypatch.setattr(queue, "redis", lambda: None)
+    jobs, cleared = [], []
+    monkeypatch.setattr(queue, "redis", lambda: SimpleNamespace(hdel=lambda *a: cleared.append(a)))
     monkeypatch.setattr(queue, "job_status", lambda job_id: None)
     monkeypatch.setattr(queue, "Queue", lambda *a, **kw: SimpleNamespace(enqueue=lambda *a, **kw: jobs.append((a, kw))))
     queue.enqueue_prepare([7])
     queue.enqueue_prepare([8], new_plate=True)
     assert [a for a, _ in jobs] == [("worker.jobs.prepare", 7), ("worker.jobs.prepare", 8)]  # the id stays args[0]
     assert "new_plate" not in jobs[0][1] and jobs[1][1]["new_plate"] is True
+    # RQ would count an earlier run's retries against this one's
+    assert cleared == [("rq:job:prepare-7", "number_of_retries"), ("rq:job:prepare-8", "number_of_retries")]
+
+
+@pytest.fixture
+def ai_down(env, monkeypatch):
+    """worker.jobs.prepare on a new mockup with the AI service down: call it with the retries the job has had."""
+
+    class Down:
+        def describe(self, image, prompt, schema):
+            raise AIUnavailable("The AI service is temporarily unavailable")
+
+    monkeypatch.setattr(worker_jobs, "load_service_account", lambda s: None)
+    monkeypatch.setattr(worker_jobs, "DriveReader", lambda account: FakeDrive())
+    monkeypatch.setattr(worker_jobs, "FalSam3", lambda *a, **kw: None)
+    monkeypatch.setattr(worker_jobs, "make_provider", lambda *a, **kw: Down())
+    mid = add(state="preparing", drive_md5=DEMO_MD5)
+
+    def run(retries):
+        monkeypatch.setattr(worker_jobs, "get_current_job", lambda: SimpleNamespace(number_of_retries=retries))
+        return worker_jobs.prepare(mid)
+
+    return mid, run
+
+
+def test_prepare_waits_and_tries_again_while_the_ai_is_down(ai_down):
+    mid, run = ai_down
+    for retries in (None, 1, 2):  # RQ has no count before the first retry
+        again = run(retries)
+        assert isinstance(again, Retry) and (again.max, again.intervals) == (3, [60, 300, 900])
+        with dbmod.session() as s:
+            assert (s.get(Mockup, mid).state, s.get(Mockup, mid).error) == ("preparing", None)
+    with pytest.raises(AIUnavailable):  # the last try raises: RQ wouldn't run the failure callback for a Retry
+        run(3)
+    with dbmod.session() as s:
+        m = s.get(Mockup, mid)
+        assert m.state == "failed"
+        assert m.error == "The AI service is temporarily unavailable. Prepare again later."
+
+
+def test_prepare_fails_at_once_on_any_other_error(ai_down, monkeypatch):
+    mid, run = ai_down
+
+    class Broke:
+        def describe(self, image, prompt, schema):
+            raise AIError("kie: HTTP 200 code 402: no credits")
+
+    monkeypatch.setattr(worker_jobs, "make_provider", lambda *a, **kw: Broke())
+    with pytest.raises(AIError):
+        run(None)
+    with dbmod.session() as s:
+        assert s.get(Mockup, mid).error == "AIError: kie: HTTP 200 code 402: no credits"
+
+
+def test_api_says_when_a_waiting_preparation_is_tried_again(client, monkeypatch):
+    mid = add(state="preparing")
+    at = datetime(2026, 12, 16, 12, 5, tzinfo=UTC)
+    monkeypatch.setattr(queue, "job_status", lambda job_id: "scheduled")
+    monkeypatch.setattr(queue, "prepare_retry_at", lambda mockup_id: at)
+    card = client.get(f"/mockups/{mid}").json()
+    assert (card["job"], card["retry_at"], card["started_at"]) == ("scheduled", at.isoformat(), None)
 
 
 def test_api_fix_merges_and_queues(client):

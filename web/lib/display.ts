@@ -32,6 +32,12 @@ export function fileName(name: string): string {
   return name.split("/").pop() ?? name;
 }
 
+// "in 5 min", or "shortly" for under a minute away: when a preparation waiting for the AI service is tried again.
+export function timeUntil(iso: string | null): string {
+  const min = iso ? Math.round((Date.parse(iso) - Date.now()) / 60000) : 0;
+  return min > 0 ? `in ${min} min` : "shortly";
+}
+
 export function title(m: { name: string; room: string | null }): string {
   if (!m.room || m.room.toLowerCase() === "none") return fileName(m.name); // "none": not a room
   const words = m.room.replaceAll("_", " ");

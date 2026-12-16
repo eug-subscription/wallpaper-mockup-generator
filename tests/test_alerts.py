@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from rq.results import Result
 from sqlalchemy import select
 
 from api import about, alerts
@@ -87,8 +88,8 @@ def fake_rq(monkeypatch, jobs_by_queue: dict[str, list]):
     monkeypatch.setattr(alerts.Job, "fetch_many", lambda ids, connection: [every.get(i) for i in ids])
 
 
-def job(id_, func, args, exc, ended_ago=timedelta(minutes=1)):
-    result = SimpleNamespace(exc_string=exc) if exc is not None else None
+def job(id_, func, args, exc, ended_ago=timedelta(minutes=1), type_=Result.Type.FAILED):
+    result = SimpleNamespace(exc_string=exc, type=type_) if exc is not None else None
     return SimpleNamespace(
         id=id_,
         func_name=func,
@@ -135,6 +136,24 @@ def test_a_job_that_fails_again_is_told_again(monkeypatch):
     with dbmod.session() as db:
         assert alerts.failed_jobs(db, None) == (1, [("prepare", (7,))])
         assert alerts.failed_jobs(db, None) == (0, [])  # told once
+
+
+@pytest.mark.parametrize("since", [Result.Type.SUCCESSFUL, Result.Type.RETRIED])
+def test_a_job_that_failed_before_but_not_this_time_is_not_told(monkeypatch, since):
+    # RQ keeps prepare-7 among the failed after a later run succeeds or waits for a retry: that isn't a new failure
+    fake_rq(monkeypatch, {"prepare": [job("prepare-7", "worker.jobs.prepare", (7,), "", type_=since)]})
+    with dbmod.session() as db:
+        assert alerts.failed_jobs(db, None) == (0, [])
+
+
+def test_the_ai_service_being_down_is_told_in_plain_words(monkeypatch):
+    trace = "AIError: chat failed on every model: gemini-a: kie: code 500\n\nengine.ai.base.AIUnavailable: "
+    trace += "The AI service is temporarily unavailable\n"
+    fake_rq(monkeypatch, {"prepare": [job("prepare-7", "worker.jobs.prepare", (7,), trace)]})
+    with dbmod.session() as db:
+        assert alerts.failed_jobs(db, None) == (1, [])
+        a = db.scalars(select(Alert)).one()
+        assert a.message == "The AI service is temporarily unavailable" and "code 500" in a.detail
 
 
 def test_a_recurring_failure_counts_up_on_one_row(monkeypatch):

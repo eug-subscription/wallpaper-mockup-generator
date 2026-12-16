@@ -22,8 +22,9 @@ export type MockupSummary = {
   thumb: "thumb_mural.jpg" | "thumb_pattern.jpg" | "thumb.jpg" | "thumb_original.jpg" | null;
   room: string | null; // the vision model's room type ("kids_room"), once prepared
   exclude_reason: string | null;
-  job: string | null; // while preparing: its job's status (queued, started)
-  started_at: string | null; // and when it started
+  job: string | null; // while preparing: its job's status (queued, started, scheduled: the AI service is down)
+  started_at: string | null; // when it started
+  retry_at: string | null; // and when a scheduled one is tried again
 };
 
 export type Stroke = { mode: "add" | "remove" | "wall"; r: number; points: [number, number][] };

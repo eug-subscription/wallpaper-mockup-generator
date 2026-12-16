@@ -20,7 +20,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
-import { KIND_LABEL, PREP_COST, fileName, kindOf, title, usedFor, type Kind } from "@/lib/display";
+import { KIND_LABEL, PREP_COST, fileName, kindOf, timeUntil, title, usedFor, type Kind } from "@/lib/display";
 import { Hover } from "@/lib/hover";
 import { BLOCKING, issueLabel } from "@/lib/issues";
 import { settle } from "@/lib/settle";
@@ -329,8 +329,12 @@ function Picture({ m }: { m: MockupSummary }) {
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45 text-white">
           <Spinner size="sm" color="current" />
           {/* the time is counted on each refresh, so the server's and the browser's may differ by a minute */}
-          <span className="text-sm" suppressHydrationWarning>
-            {m.job === "started" ? `Preparing${minutesSince(m.started_at)}` : "Waiting for a free worker"}
+          <span className="px-4 text-center text-sm" suppressHydrationWarning>
+            {m.job === "started"
+              ? `Preparing${minutesSince(m.started_at)}`
+              : m.job === "scheduled"
+                ? `AI service unavailable, trying again ${timeUntil(m.retry_at)}`
+                : "Waiting for a free worker"}
           </span>
         </div>
       )}

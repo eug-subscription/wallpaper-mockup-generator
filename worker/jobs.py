@@ -7,6 +7,7 @@ import logging
 import shutil
 from types import SimpleNamespace
 
+from rq import Retry, get_current_job
 from sqlalchemy import select, update
 
 from api import alerts, cleanup, products
@@ -19,8 +20,11 @@ from api.models import Mockup, Product, Render
 from api.queue import enqueue_prepare, enqueue_render, enqueue_thumbnails, job_status, prepare_job_id, redis
 from api.settings import get_settings
 from api.storage import cache_dir, mockup_dir, thumb_name
-from engine.ai import make_provider
+from engine.ai import AIUnavailable, make_provider
 from engine.prep.segment import FalSam3
+
+# while the AI service is down, a preparation is tried again after these waits (seconds), and only then fails
+PREPARE_WAITS = [60, 5 * 60, 15 * 60]
 
 log = logging.getLogger(__name__)
 # our modules' INFO lines (paid requests, timings) into the container log; RQ keeps its own handler
@@ -99,7 +103,11 @@ def thumbnails() -> int:
     return made
 
 
-def prepare(mockup_id: int, new_plate: bool = False) -> str:
+def prepare(mockup_id: int, new_plate: bool = False) -> str | Retry:
+    """Prepare a mockup. With the AI service down, the job goes back to wait (PREPARE_WAITS) and the mockup stays
+    "preparing"; the last try raises, because RQ runs no failure callback for a Retry past its maximum."""
+    job = get_current_job()
+    will_retry = job is not None and (job.number_of_retries or 0) < len(PREPARE_WAITS)
     s = get_settings()
     drive = DriveReader(load_service_account(s))
     paid = meter("prepare", mockup_id=mockup_id)
@@ -112,7 +120,22 @@ def prepare(mockup_id: int, new_plate: bool = False) -> str:
         cache_dir=cache_dir(s.data_dir, "ai"),
         meter=paid,
     )
-    return prepare_one(mockup_id, drive=drive, sam=sam, ai=ai, data_dir=s.data_dir, new_plate=new_plate)
+    try:
+        return prepare_one(
+            mockup_id, drive=drive, sam=sam, ai=ai, data_dir=s.data_dir, new_plate=new_plate, will_retry=will_retry
+        )
+    except AIUnavailable:
+        if not will_retry:
+            raise
+        log.warning("mockup %s: the AI service is down, trying again later", mockup_id)
+        return Retry(max=len(PREPARE_WAITS), interval=PREPARE_WAITS)
+
+
+def _why(exc_type, exc_value) -> str:
+    """A failed job's error for the page: plain words when the AI service is down, else the error and its type."""
+    if exc_type is not None and issubclass(exc_type, AIUnavailable):
+        return f"{exc_value}. Try again later."
+    return f"{exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"
 
 
 def on_prepare_failure(job, connection, exc_type, exc_value, tb) -> None:
@@ -122,7 +145,7 @@ def on_prepare_failure(job, connection, exc_type, exc_value, tb) -> None:
         m = db.get(Mockup, mockup_id)
         if m is not None and m.state == "preparing":
             m.state = "failed"
-            m.error = f"{exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"[:2000]
+            m.error = _why(exc_type, exc_value)[:2000]
 
 
 def select_product(product_id: int) -> int:
@@ -143,7 +166,7 @@ def on_select_failure(job, connection, exc_type, exc_value, tb) -> None:
         p = db.get(Product, job.args[0])
         if p is not None and p.status == "selecting":
             p.status = "failed"
-            p.error = f"Picking the rooms failed: {exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"[:2000]
+            p.error = f"Picking the rooms failed: {_why(exc_type, exc_value)}"[:2000]
 
 
 def render_slot(render_id: int, version: int, full: bool = False) -> str:

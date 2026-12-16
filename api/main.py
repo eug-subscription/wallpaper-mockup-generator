@@ -132,13 +132,19 @@ def card_thumb(m: Mockup) -> str | None:
 
 
 def preparing(m: Mockup) -> dict[str, Any]:
-    """A preparation's job: queued or started, and since when, for the library card."""
+    """A preparation's job, for the library card: queued, started (and since when), or scheduled, waiting for the AI
+    service to come back (and when it's tried again)."""
     if m.state != "preparing":
-        return {"job": None, "started_at": None}
+        return {"job": None, "started_at": None, "retry_at": None}
     job_id = queue.prepare_job_id(m.id)
     status = queue.job_status(job_id)
     started = queue.job_started_at(job_id) if status == "started" else None
-    return {"job": status, "started_at": started.isoformat() if started else None}
+    retry = queue.prepare_retry_at(m.id) if status == "scheduled" else None
+    return {
+        "job": status,
+        "started_at": started.isoformat() if started else None,
+        "retry_at": retry.isoformat() if retry else None,
+    }
 
 
 def _plate_corners(m: Mockup) -> tuple[list[int] | None, list[list[float]] | None]:

@@ -23,7 +23,7 @@ from api.db import session
 from api.models import DEFAULT_SETTINGS, Mockup, Setting, now
 from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir, review_designs
 from engine import qa
-from engine.ai import AIError
+from engine.ai import AIError, AIUnavailable
 from engine.imaging import decode, resize_long_side
 from engine.prep.fix import SIZE_NOTES, Fix, validate
 from engine.prep.pipeline import prepare_mockup, score
@@ -286,9 +286,12 @@ def _describe_room(descriptor: dict, ai, sam, directory: Path) -> None:
             log.exception("finding people and pets failed for %s", directory.name)
 
 
-def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path, new_plate: bool = False) -> str:
+def prepare_one(
+    mockup_id: int, *, drive, sam, ai, data_dir: Path, new_plate: bool = False, will_retry: bool = False
+) -> str:
     """Prepare one mockup into its template (RENDER_ENGINE §3), replaying the admin's fix. Returns the new state.
-    `new_plate`: forget the recorded plate and have the image model clean the photo again (a paid call)."""
+    `new_plate`: forget the recorded plate and have the image model clean the photo again (a paid call).
+    `will_retry`: the caller tries again later if the AI service is down, so the mockup stays "preparing" then."""
     t0 = time.perf_counter()
     with session() as db:
         m = db.get(Mockup, mockup_id)
@@ -316,10 +319,14 @@ def prepare_one(mockup_id: int, *, drive, sam, ai, data_dir: Path, new_plate: bo
         if p.template is not None and ai is not None:
             _describe_room(p.descriptor, ai, sam, directory)
     except Exception as e:
+        down = isinstance(e, AIUnavailable)
+        if down and will_retry:
+            raise
         log.exception("prepare failed for mockup %s", mockup_id)
         with session() as db:
             m = db.get(Mockup, mockup_id)
-            m.state, m.error = "failed", f"{type(e).__name__}: {e}"[:2000]
+            m.state = "failed"
+            m.error = f"{e}. Prepare again later." if down else f"{type(e).__name__}: {e}"[:2000]
         raise
     with session() as db:
         m = db.get(Mockup, mockup_id)
