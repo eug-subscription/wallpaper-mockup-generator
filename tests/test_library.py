@@ -225,6 +225,12 @@ def test_fix_brush_raster_order():
     )
     b = fix.brush((100, 100))
     assert b[50, 50] == -1 and b[50, 42] == 1 and b[0, 0] == 0
+    assert fix.wall_zone((100, 100)) is None
+    wall = {"mode": "wall", "r": 0.02, "points": [[0.5, 0.5]]}
+    last = Fix(strokes=[*fix.strokes, wall])  # by colour again, inside what was removed
+    assert last.wall_zone((100, 100))[50, 50] and last.brush((100, 100))[50, 50] == 0
+    first = Fix(strokes=[wall, *fix.strokes])  # removed afterwards: no longer by colour
+    assert not first.wall_zone((100, 100)).any() and first.brush((100, 100))[50, 50] == -1
 
 
 @pytest.mark.parametrize(

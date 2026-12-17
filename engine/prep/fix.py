@@ -6,8 +6,9 @@ A fix is stored as JSON on the mockup and replayed every time it's prepared, so 
 - `ceiling_in`: the ceiling height, replacing the 8 ft default and the vision model's estimate (§3.5).
 - `strokes`: brush strokes, painted in order: `{"mode": "add" | "remove" | "wall", "r": radius as a share of the
   plate's long side, "points": [[x, y], ...] as shares}`. `add` and `remove` change the wall mask before it's refined
-  (§3.6); `wall` ("wall colour only") decides the finished mask by colour inside the stroke, after it's refined, so
-  the wall between a fine object's parts gets paper and the object doesn't (mask.colour_brush).
+  (§3.6), and again after the steps that go by colour, so what's painted is final (key.obey). `wall` ("wall colour
+  only") decides the finished mask by colour inside the stroke, after it's refined, so the wall between a fine
+  object's parts gets paper and the object doesn't (mask.colour_brush). Where strokes overlap, the later one counts.
 - `surfaces`: where the paper goes, in the owner's words, replacing the vision model's answer (§3.1):
   `{"paper_on": "...", "surfaces": n, "walls": n}` (mockups 141, 194, 53). Only the key-colour call is asked again,
   and the clean plate too when it covers several surfaces.
@@ -43,6 +44,7 @@ CLEARS = {
 # wallpaper looks the right size next to the furniture ("Size looks right", owner, 15 Dec 2026).
 SIZE_NOTES = {"ceiling_estimated", "ceiling_not_visible", "floor_not_visible", "low_line_support", "scale_uncertain"}
 ACCEPTABLE = {"plate_changed_room", "key_failed", "surfaces_missing", "edge_leak", "edge_sliver"} | SIZE_NOTES
+VALUES = {"add": 1, "remove": -1}  # strokes that say paper or no paper
 MIN_CEILING_IN, MAX_CEILING_IN = 60.0, 300.0  # 5 ft to 25 ft
 
 
@@ -101,14 +103,16 @@ class Fix:
 
     def brush(self, size: tuple[int, int]) -> np.ndarray | None:
         """Add and remove strokes rasterised at size (w, h): int8, 1 = add, -1 = remove, 0 = untouched; later strokes
-        win."""
-        strokes = [s for s in self.strokes if s["mode"] in ("add", "remove")]
-        return self._raster(strokes, size, lambda s: 1 if s["mode"] == "add" else -1) if strokes else None
+        win, also "wall colour only" ones."""
+        if not any(s["mode"] in VALUES for s in self.strokes):
+            return None
+        return self._raster(self.strokes, size, lambda s: VALUES.get(s["mode"], 0))
 
     def wall_zone(self, size: tuple[int, int]) -> np.ndarray | None:
-        """Where the "wall colour only" strokes went, at size (w, h): bool."""
-        strokes = [s for s in self.strokes if s["mode"] == "wall"]
-        return self._raster(strokes, size, lambda s: 1) > 0 if strokes else None
+        """Where the "wall colour only" strokes went and no later stroke did, at size (w, h): bool."""
+        if not any(s["mode"] == "wall" for s in self.strokes):
+            return None
+        return self._raster(self.strokes, size, lambda s: int(s["mode"] == "wall")) > 0
 
     @staticmethod
     def _raster(strokes: list[dict], size: tuple[int, int], value_of) -> np.ndarray:

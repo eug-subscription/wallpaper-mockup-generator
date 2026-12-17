@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from engine.prep import key
+from engine.prep.mask import edge_unmix, wall_colour
 from engine.prep.pipeline import split_planes
 from engine.prep.segment import Mask
 from engine.render import render
@@ -125,6 +126,33 @@ def test_crisp_edges_round_firm_things_only():
     assert left[dark < 0.95].min() > 0
     assert np.abs(out - blurred)[190:560, 1540:2260].max() < 0.02  # twigs as they were
     assert out[300:500, 3100:3500] == pytest.approx(0.6, abs=0.02)  # a sheer curtain still lets the paper through
+
+
+def test_the_admins_strokes_are_the_last_word():
+    """Mockup 383: a white skirting's end, brushed out beside a pale wall and a brown dog, came back tinted."""
+    h, w = 900, 4096
+    rng = np.random.default_rng(0)
+    room = np.full((h, w, 3), (187, 225, 195), np.float32)
+    room[450:] = (60, 95, 140)
+    end = np.s_[425:470, 1500:1620]
+    room[end] = (232, 236, 238)
+    plate = np.clip(cv2.GaussianBlur(room, (0, 0), 1) + rng.normal(0, 1.5, (h, w, 1)), 0, 255).astype(np.uint8)
+    keyed = np.zeros((h, w), np.float32)
+    keyed[:450] = 1
+    keyed[end] = 1  # the model had papered it
+    brush = np.zeros((h, w), np.int8)
+    brush[422:474, 1496:1624] = -1
+    keyed[brush < 0] = 0
+    snapped = key.refine(plate, keyed)
+    _, B = wall_colour(plate, snapped)
+    by_colour, _ = edge_unmix(plate, snapped, B)
+    inside = np.s_[430:466, 1506:1614]
+    assert by_colour[inside].max() > 0.5  # what went wrong
+    out = key.crisp(key.obey(by_colour, snapped, brush), keyed, plate, B)
+    assert out[inside].max() < 0.02
+    assert (out[:400] > 0.98).all()  # the wall itself keeps its paper
+    back = key.obey(1 - by_colour, 1 - snapped, -brush)  # and painted in, it stays in
+    assert back[inside].min() > 0.98
 
 
 def test_surface_runs_counts_panels_side_by_side():
@@ -294,8 +322,6 @@ def test_ask_plate_skips_a_reply_in_another_shape():
 
 
 def test_edge_unmix_fixes_a_halo_on_high_contrast_edges_only():
-    from engine.prep.mask import edge_unmix, wall_colour
-
     h = w = 1200  # the band scales with the image: 6 px either side of the paper's edge here
     yy, xx = np.mgrid[:h, :w]
     dist = np.hypot(yy - 600, xx - 600)

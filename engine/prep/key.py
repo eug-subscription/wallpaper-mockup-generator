@@ -231,6 +231,19 @@ def crisp(a: np.ndarray, keyed: np.ndarray, plate: np.ndarray, B: np.ndarray) ->
     return keep * a + (1 - keep) * edge
 
 
+def obey(a: np.ndarray, snapped: np.ndarray, brush: np.ndarray) -> np.ndarray:
+    """The alpha with the admin's strokes (`brush`: Fix.brush) as the last word. Refine moves a stroke's rim onto the
+    plate's own edges, as it should, but the steps after it go by colour, and put paper back on a white skirting brushed
+    out beside a pale wall (mockup 383). So under the strokes the alpha is `snapped`, as refine left it, and further in
+    than refine's radius it's exactly what was painted."""
+    r = max(2, round(GUIDE_R * max(a.shape)))
+    out = np.where(brush != 0, snapped, a)
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
+    for value in (1, -1):
+        out[cv2.erode((brush == value).astype(np.uint8), disk) > 0] = max(value, 0)
+    return out
+
+
 @dataclass
 class KeyCheck:
     ok: bool

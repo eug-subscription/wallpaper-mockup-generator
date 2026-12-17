@@ -590,15 +590,17 @@ def prepare_mockup(
     if keyed is not None:
         sharp = not (fix and fix.soft_edges)
         metrics["sharp_edges"] = sharp
-        alpha = key.refine(plate, keyed, sharp=sharp)
+        alpha = snapped = key.refine(plate, keyed, sharp=sharp)
         alpha, hazed = fill_haze(plate, alpha, sure_p)
         metrics["haze_filled"] = round(hazed, 5)
         _, B = wall_colour(plate, alpha)
         alpha, unmixed = edge_unmix(plate, alpha, B)
         metrics["edge_unmixed"] = round(unmixed, 5)
+        if brush is not None:  # what the admin painted stands, whatever the steps since made of it
+            alpha = key.obey(alpha, snapped, brush)
         if sharp:
             alpha = key.crisp(alpha, keyed, plate, B)
-        del keyed
+        del keyed, snapped
         if wall_zone is not None:
             alpha = colour_brush(plate, alpha, wall_zone)
         inner, B = wall_colour(plate, alpha)
@@ -653,6 +655,9 @@ def prepare_mockup(
             plants = upsample(_union(seg[FOLIAGE], PROTECT_MIN_SCORE, shape), (pw, ph))
             foliage = foliage_zone(plants, core, inside.astype(bool) & ~protect_p)
         alpha, inner, B = wall_alpha(plate, core, override, foliage, edge, curtains)
+        if brush is not None:
+            alpha = key.obey(alpha, alpha, brush)
+            inner, B = wall_colour(plate, alpha)
         if wall_zone is not None:
             alpha = colour_brush(plate, alpha, wall_zone)
             inner, B = wall_colour(plate, alpha)
