@@ -36,6 +36,7 @@ from api.storage import PREVIEW_SIDE, design_dir, export_dir, mockup_dir, render
 from engine import qa
 from engine.exports import (
     ETSY_SHAPES,
+    ETSY_SQUARE,
     FORMATS,
     SHOPIFY,
     ExportSpec,
@@ -47,6 +48,7 @@ from engine.exports import (
     fit_box,
     shape_of,
 )
+from engine.guide import measure_guide
 from engine.imaging import decode, resize_long_side
 from engine.render import render
 from engine.render.view import WHOLE, load_view, view_size
@@ -84,6 +86,10 @@ DESIGN_PREVIEW = "preview.jpg"  # in designs/<id>/, beside the design as uploade
 DESIGN_THUMB = "thumb.jpg"  # the same, smaller, for the Products list and grid
 THUMB_SIDE = 640  # a grid card is about 290 px wide, so this is sharp at 2x
 FOLDER_DASH = " – "  # `SKU – Design name` (decision 2)
+# The "How to measure your wall" image, one per shop, numbered after the 10 slots (owner, 17 Dec 2026)
+GUIDE_NAME = "11-how-to-measure"
+GUIDE_SPECS = {"etsy": ETSY_SQUARE, "shopify": SHOPIFY}
+GUIDE_PREVIEW_SIDE = 1200
 # why a slot's room can't be used as it was reviewed (room_change), worded to follow "the room" or "slot 3's room"
 ROOM_GONE = "was removed from the library"
 ROOM_UNAPPROVED = "isn't approved in the library now"
@@ -275,6 +281,28 @@ def design_thumb(db: Session, data_dir: Path, product_id: int) -> Path:
     if not path.is_file():
         preview = cv2.imread(str(design_preview(db, data_dir, product_id)))
         _write_preview(path, resize_long_side(preview, THUMB_SIDE), quality=82)
+    return path
+
+
+def has_guides(p: Product) -> bool:
+    """New products only (owner, 17 Dec 2026): one whose Drive folder was made before the guides existed never gets
+    them. Save exports the guides before it makes the folder, so from then on guides_json tells the two apart."""
+    return bool(p.guides_json) or not (p.drive_json or {}).get("folder_id")
+
+
+def _guide(db: Session, p: Product, platform: str, design: np.ndarray, side: int) -> np.ndarray:
+    return measure_guide(platform, design, p.kind, p.repeat_in or float(setting(db, "pattern_repeat_in")), side)
+
+
+def guide_preview(db: Session, data_dir: Path, product_id: int, platform: str) -> Path:
+    """A shop's measuring guide for the product page, made on first request from the design's preview."""
+    p = _product(db, product_id)
+    _not_cleared(p)
+    path = render_dir(data_dir, product_id) / f"guide-{platform}.jpg"
+    if not path.is_file():
+        design = cv2.imread(str(design_preview(db, data_dir, product_id)))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_preview(path, _guide(db, p, platform, design, GUIDE_PREVIEW_SIDE), quality=85)
     return path
 
 
@@ -931,6 +959,10 @@ def product_view(db: Session, product_id: int) -> dict:
             p.kind, p.design_w, p.design_h, p.repeat_in or float(setting(db, "pattern_repeat_in"))
         ),
         "gaps": p.gaps_json,
+        # per shop, whether its measuring guide is in Drive; None when the product has none to show
+        "guides": {k: bool(p.guides_json.get(k, {}).get("drive_file_id")) for k in GUIDE_SPECS}
+        if has_guides(p) and p.cleared_at is None
+        else None,
         "renders": [render_view(db, p, r, renders, lead, rooms.get(r.mockup_id)) for r in renders],
     }
 
@@ -1028,8 +1060,10 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
     {Etsy,Shopify}/`. A slot's number never changes, so a later Save adds files beside the earlier ones and nothing in
     Drive is renamed or replaced; a retry after a failure skips what's already uploaded, and finishes an image with
     one file uploaded. The product goes back to review with the error if anything fails, or if a room changed in the
-    library since Save was pressed (start_save checks it again then). An image half in Drive whose room can't be used
-    is left out, and the saved product's error says which; if nothing else was to save, Save fails with that."""
+    library since Save was pressed (start_save checks it again then). The first Save also adds each shop's measuring
+    guide, uploaded before the images so that a Save that fails on one can be pressed again. An image half in Drive
+    whose room can't be used is left out, and the saved product's error says which; if nothing else was to save, Save
+    fails with that."""
     with session() as db:
         p = _product(db, product_id)
         if p.status != "saving":
@@ -1061,8 +1095,19 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
             p.status, p.error = "review", f"Save failed: {_cant_finish(left)}."
             audit(db, p.saved_by or "admin", "product.save_failed", "product", product_id, error=p.error)
             return "failed"
+        guides = [k for k in GUIDE_SPECS if has_guides(p) and not p.guides_json.get(k, {}).get("drive_file_id")]
     out = export_dir(data_dir, product_id)
     try:
+        for platform in guides:
+            spec, name = GUIDE_SPECS[platform], f"{GUIDE_NAME}.{fmt}"
+            with session() as db:
+                p = db.get(Product, product_id)
+                data = encode_for(spec, _guide(db, p, platform, design, spec.width), fmt)
+                path = out / platform.capitalize() / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                record = {"name": name, "width": spec.width, "height": spec.height, "bytes": len(data)}
+                p.guides_json = p.guides_json | {platform: record | {"drive_file_id": None}}
         for rid, version, mockup_id, params, name, shape, crops in work:
             directory = mockup_dir(data_dir, mockup_id)
             plate = None
@@ -1100,6 +1145,15 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
                 drive[sub] = writer.create_folder("Etsy" if sub == "etsy" else "Shopify", drive["folder_id"])
                 with session() as db:
                     db.get(Product, product_id).drive_json = dict(drive)
+        for platform in guides:
+            with session() as db:
+                record = dict(db.get(Product, product_id).guides_json[platform])
+            data = (out / platform.capitalize() / record["name"]).read_bytes()
+            mime = FORMATS[Path(record["name"]).suffix[1:]]
+            record["drive_file_id"] = writer.upload(record["name"], drive[platform], data, mime)
+            with session() as db:
+                p = db.get(Product, product_id)
+                p.guides_json = p.guides_json | {platform: record}
         for rid, *_ in work:
             for platform in ("etsy", "shopify"):
                 with session() as db:
@@ -1124,7 +1178,7 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
         p = db.get(Product, product_id)
         p.status, p.saved_at = "saved", now()
         p.error = f"Saved the others, but {_cant_finish(left)}." if left else None  # those stay "Partly saved"
-        files = 2 * len(work)
+        files = 2 * len(work) + len(guides)
         audit(
             db, p.saved_by or "admin", "product.saved", "product", product_id, folder=drive["folder_name"], files=files
         )

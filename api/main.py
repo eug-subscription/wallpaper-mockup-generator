@@ -524,6 +524,13 @@ def product_thumb(product_id: int, db: Db) -> FileResponse:
     return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
+@router.get("/products/{product_id}/guide/{platform}")
+def product_guide(product_id: int, platform: Literal["etsy", "shopify"], db: Db) -> FileResponse:
+    """The shop's "How to measure your wall" image with this design, at 1200 px, for the product page."""
+    path = _call(products.guide_preview, db, get_settings().data_dir, product_id, platform)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
 @router.post("/products/{product_id}/approve-all")
 def approve_all(product_id: int, db: Db, user: User) -> dict:
     _call(products.approve_all, db, product_id, user)

@@ -152,6 +152,8 @@ export type ProductDetail = ProductSummary & {
   design_size: [number, number];
   resolution: { ppi: number; warning: string | null; level: "soft" | "close_ups" | null };
   gaps: { slot: number; label: string; empty: boolean }[];
+  // the "How to measure your wall" images: whether each is in Drive; null for a product saved before they existed
+  guides: { etsy: boolean; shopify: boolean } | null;
   renders: RenderView[];
 };
 

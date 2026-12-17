@@ -26,6 +26,10 @@ import { BUSY, DecisionChip, SlotChips, Tool, ToolDialog, type ToolName, useActi
 import { type Frame, Viewer } from "./viewer";
 
 const SLOTS = 10;
+const GUIDES = [
+  { platform: "etsy", shop: "Etsy · Lotus Wallpapers" },
+  { platform: "shopify", shop: "Shopify · Funky Designs" },
+] as const;
 const RESOLUTION_LABEL = { soft: "Low resolution", close_ups: "Soft close-ups" };
 
 export function ReviewView({ product: p, drive }: { product: ProductDetail; drive: DriveStatus }) {
@@ -170,6 +174,11 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                     onTool={(name) => setTool({ id: r.id, name })}
                   />
                 ))}
+            {p.guides &&
+              p.renders.length > 0 &&
+              GUIDES.map((g) => (
+                <GuideCard key={g.platform} productId={p.id} {...g} saved={p.guides?.[g.platform] ?? false} />
+              ))}
           </div>
         </section>
       )}
@@ -389,6 +398,65 @@ function DesignThumb({ productId, name, subject }: { productId: number; name: st
         </Modal.Container>
       </Modal.Backdrop>
     </>
+  );
+}
+
+// A shop's "How to measure your wall" image: made from a template with this design, so there's nothing to review.
+function GuideCard({
+  productId,
+  platform,
+  shop,
+  saved,
+}: {
+  productId: number;
+  platform: "etsy" | "shopify";
+  shop: string;
+  saved: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const src = previewUrl(productId, `guide-${platform}.jpg`);
+  const alt = `How to measure your wall, ${shop}`;
+  return (
+    <Card className="gap-0 overflow-hidden p-0">
+      <button
+        type="button"
+        aria-label={`View: ${alt}`}
+        className="relative aspect-[4/3] cursor-[var(--cursor-interactive)] -outline-offset-2"
+        onClick={() => setOpen(true)}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element -- made at 1200 px, through our proxy */}
+        <img src={src} alt="" className="absolute inset-0 size-full object-contain" />
+      </button>
+      <div className="flex flex-1 flex-col gap-3 p-4">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="truncate text-sm font-medium">11 · How to measure your wall</span>
+          <span className="truncate text-xs text-muted">{shop}</span>
+        </div>
+        <div className="mt-auto flex min-h-8 items-center pt-1">
+          {saved ? (
+            <Chip size="sm" variant="soft" color="success">
+              Saved
+            </Chip>
+          ) : (
+            <span className="text-xs text-muted">Added when you save</span>
+          )}
+        </div>
+      </div>
+      <Modal.Backdrop isOpen={open} onOpenChange={setOpen}>
+        <Modal.Container size="lg">
+          <Modal.Dialog className="sm:max-w-3xl">
+            <Modal.CloseTrigger />
+            <Modal.Header>
+              <Modal.Heading>{shop}</Modal.Heading>
+            </Modal.Header>
+            <Modal.Body>
+              {/* eslint-disable-next-line @next/next/no-img-element -- made at 1200 px, through our proxy */}
+              <img src={src} alt={alt} className="max-h-[75vh] w-full rounded-xl object-contain" />
+            </Modal.Body>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Card>
   );
 }
 

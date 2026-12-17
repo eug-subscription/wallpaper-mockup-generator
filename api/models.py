@@ -112,6 +112,8 @@ class Product(Base):
     error: Mapped[str | None] = mapped_column(String(2000))
     # the product's Drive folders once Save has made them: folder_id, folder_name, etsy, shopify (subfolder ids)
     drive_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # the two "How to measure your wall" images Save exported, per platform, as a render's exports_json
+    guides_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
     created_by: Mapped[str] = mapped_column(String(320), default="")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=now)
