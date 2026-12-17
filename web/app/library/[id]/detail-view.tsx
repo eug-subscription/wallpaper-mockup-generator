@@ -203,6 +203,22 @@ export function DetailView({ m }: { m: MockupDetail }) {
                   wallpaper again: use it if the Blank wall picture looks wrong.
                 </p>
               )}
+              {m.files.includes("preview_plate.jpg") && !m.fix?.sharp_edges && !m.approved && !busy && (
+                <>
+                  <Button
+                    fullWidth
+                    variant="outline"
+                    isPending={pending}
+                    onPress={() => run(() => saveFix(m.id, { sharp_edges: true }))}
+                  >
+                    Sharpen edges · free
+                  </Button>
+                  <p className="text-xs text-muted">
+                    Use it if the wallpaper looks blurred round a lamp, curtain or sofa of almost the same colour as the
+                    wall.
+                  </p>
+                </>
+              )}
               {m.fix && !busy && (
                 <Button
                   fullWidth

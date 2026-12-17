@@ -166,6 +166,28 @@ def test_a_new_plate_is_a_new_one_and_is_then_kept(room, tmp_path):
     assert (len(ai.plates), len(ai.keys), sam.asked) == asked
 
 
+def test_a_ghosted_mockup_is_put_right_for_free(room, tmp_path, monkeypatch):
+    """365 and 369: prepared again, the recorded plate, masks and key are replayed, and the colours line up."""
+    shifted = cv2.warpAffine(room.clean, np.float32([[1, 0, 0], [0, 1, 2]]), (W, H), borderMode=cv2.BORDER_REPLICATE)
+    ai, sam = Model(lambda n: shifted), Sam(room)
+
+    def prepare():
+        record = Record(tmp_path / "record")
+        return prepare_mockup(room.photo, RecordedSegmenter(sam, record), ai=RecordedAI(ai, record))
+
+    with monkeypatch.context() as before:
+        before.setattr(pipeline, "align", lambda photo, edited, keep: (photo, 0.0))
+        ghosted = prepare()
+    asked = ai.described, len(ai.plates), len(ai.keys), sam.asked
+    p = prepare()
+    assert (ai.described, len(ai.plates), len(ai.keys), sam.asked) == asked
+    assert p.metrics["plate_drift"] == pytest.approx(4, abs=1)  # plate px, twice the photo's
+    want = cv2.resize(shifted, (W * 2, H * 2), interpolation=cv2.INTER_CUBIC)
+    bar = np.s_[520:580, 1500:1580]  # the window's bar, well away from the wall
+    off = lambda q: np.abs(q.plate[bar].astype(int) - want[bar]).mean()  # noqa: E731
+    assert off(p) < off(ghosted) / 2
+
+
 def test_a_wall_taller_than_its_ceiling_is_put_right_or_flagged(room, monkeypatch):
     room.floor[:] = False  # hidden, so the scale comes from the width estimate: here far too wide
     ai = lambda: Model(lambda n: room.clean, visible_wall_width_in=220)  # noqa: E731

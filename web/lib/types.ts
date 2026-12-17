@@ -33,6 +33,7 @@ export type FixInput = {
   corners?: [number, number][];
   ceiling_in?: number;
   strokes?: Stroke[];
+  sharp_edges?: boolean; // the wallpaper's edge kept crisp where wall and object are almost the same colour
   reset?: boolean;
 };
 

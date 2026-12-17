@@ -37,6 +37,7 @@ from engine.prep.plate import (
     PLATE_ASKS,
     UPSCALE_PROMPT,
     Verification,
+    align,
     clean_prompt,
     plate_size,
     restore_colours,
@@ -453,7 +454,8 @@ def prepare_mockup(
             issues.append("plate_changed_room")
         pw, ph = edited.shape[1], edited.shape[0]
         weight = cv2.GaussianBlur(cv2.resize(keep.astype(np.float32), (pw, ph)), (0, 0), 0.01 * max(pw, ph))
-        plate = restore_colours(edited, photo, weight)
+        photo_at, metrics["plate_drift"] = align(photo, edited, keep)
+        plate = restore_colours(edited, photo_at, weight)
         regapped = photo is not original
         metrics["plate_gaps"] = regapped
         plate_kind = "clean" if needs_clean else "upscaled"

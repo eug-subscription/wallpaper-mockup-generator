@@ -2,7 +2,8 @@
 
 The image model returns the room at 4K. Before use, it's compared with the original at low resolution, where
 invented fine texture disappears but an added, moved or removed object does not. Then the original's colours and
-shapes are restored outside the target wall, keeping only the model's fine detail there.
+shapes are restored outside the target wall, keeping only the model's fine detail there. The model may have moved
+things by a few pixels, which the check lets through, so the original is first lined up with the plate (align).
 """
 
 from dataclasses import dataclass
@@ -19,6 +20,9 @@ VERIFY_MIN_TILE = 0.45
 VERIFY_MAX_SHIFT = 2.0  # px at VERIFY_SIDE
 SHAPE_TOLERANCE = 0.01  # a reply whose aspect ratio differs more is another framing
 TILE = 24
+ALIGN_SIDE = 1024  # the drift is measured at this size, to a fraction of a pixel
+ALIGN_FROM, ALIGN_FULL = 1.0, 2.0  # plate px: less drift than this is left alone, from this on it's all followed
+ALIGN_MAX = 0.01  # of the long side: what seems to have moved further is something else, and isn't followed
 PLATE_ASKS = 3  # the plate is asked for at most this often: a reply in another shape doesn't count as a try
 
 UPSCALE_PROMPT = (
@@ -77,6 +81,45 @@ def verify(original: np.ndarray, edited: np.ndarray, keep: np.ndarray) -> Verifi
     shift = float(np.hypot(dx, dy))
     ok = mean >= VERIFY_MIN_SSIM and worst >= VERIFY_MIN_TILE and shift <= VERIFY_MAX_SHIFT
     return Verification(ok, round(mean, 3), round(worst, 3), round(shift, 2))
+
+
+def align(original: np.ndarray, edited: np.ndarray, keep: np.ndarray) -> tuple[np.ndarray, float]:
+    """The original with each thing moved to where the edited plate has it, and the drift there was (plate px, the
+    99th percentile along edges). The image model can shift furniture by some pixels, differently across the room;
+    the original's colours put back in their old place then give everything a second, blurred outline (mockups 365,
+    369). `keep` (original size, bool) as in verify: where the wall was repainted, there's nothing to follow."""
+    h, w = original.shape[:2]
+    k, to_plate = ALIGN_SIDE / max(h, w), max(edited.shape[:2]) / ALIGN_SIDE
+    size = (round(w * k), round(h * k))
+    a = gray(cv2.resize(edited, size, interpolation=cv2.INTER_AREA))
+    b = gray(cv2.resize(original, size, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC))
+    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    dis.setFinestScale(0)
+    flow = dis.calc(a, b, None)
+    # movement shows only at edges, and only across them (along a straight one, the flow slides freely): around each
+    # pixel, the shift that best explains the movement across the edges near it, and none in a direction no edge shows
+    gx, gy = cv2.Sobel(a, cv2.CV_32F, 1, 0), cv2.Sobel(a, cv2.CV_32F, 0, 1)
+    edge = np.hypot(gx, gy)
+    nx, ny = gx / (edge + 1e-6), gy / (edge + 1e-6)
+    across = flow[..., 0] * nx + flow[..., 1] * ny
+    trust = np.minimum(edge / 60, 1) * cv2.resize(keep.astype(np.float32), size)
+    trust[np.abs(across) > ALIGN_MAX * ALIGN_SIDE] = 0
+    blur = lambda x: cv2.GaussianBlur(x * trust, (0, 0), 6)  # noqa: E731
+    xx, xy, yy, bx, by = blur(nx * nx), blur(nx * ny), blur(ny * ny), blur(nx * across), blur(ny * across)
+    damp = 0.02 * (xx + yy) + 1e-3
+    xx, yy = xx + damp, yy + damp
+    flow = np.dstack([yy * bx - xy * by, xx * by - xy * bx]) / (xx * yy - xy * xy)[..., None]
+    drift = np.hypot(flow[..., 0], flow[..., 1]) * to_plate
+    edges = trust > 0.5
+    measured = float(np.percentile(drift[edges], 99)) if edges.any() else 0.0
+    flow *= np.clip((drift - ALIGN_FROM) / (ALIGN_FULL - ALIGN_FROM), 0, 1)[..., None]
+    if not flow.any():
+        return original, round(measured, 1)
+    at = cv2.resize(flow, (w, h), interpolation=cv2.INTER_LINEAR) / k
+    at[..., 0] += np.arange(w, dtype=np.float32)
+    at[..., 1] += np.arange(h, dtype=np.float32)[:, None]
+    moved = cv2.remap(original, at, None, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return moved, round(measured, 1)
 
 
 def restore_colours(edited: np.ndarray, original: np.ndarray, weight: np.ndarray) -> np.ndarray:

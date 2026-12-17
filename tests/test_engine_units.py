@@ -7,7 +7,7 @@ from engine.color import to_lin, to_srgb
 from engine.prep.geometry import fit_line, wall_geometry
 from engine.prep.light import light_map
 from engine.prep.pipeline import score
-from engine.prep.plate import restore_colours, verify
+from engine.prep.plate import align, restore_colours, verify
 from engine.render import render
 from engine.render.composite import composite
 from engine.template import Template
@@ -221,6 +221,48 @@ def test_plate_verification_and_colour_restore():
     tinted = np.clip(upscaled.astype(int) + 12, 0, 255).astype(np.uint8)
     fixed = restore_colours(tinted, room, np.ones((600, 800), np.float32))
     assert np.abs(fixed.astype(int) - upscaled.astype(int)).mean() < 3
+
+
+def furnished(dx: int = 0, dy: int = 0) -> np.ndarray:
+    """A plain room, 3200 × 2400 like a plate, with a sideboard and a jug on the right, moved by dx, dy."""
+    img = np.full((2400, 3200, 3), (215, 222, 228), np.uint8)
+    img[1800:] = (110, 150, 180)
+    img[400:1200, 160:800] = (60, 50, 45)  # a window on the left, which never moves
+    cv2.rectangle(img, (1800 + dx, 1320 + dy), (2800 + dx, 1920 + dy), (70, 110, 160), -1)
+    cv2.circle(img, (2400 + dx, 1200 + dy), 120, (235, 240, 245), -1)
+    return cv2.GaussianBlur(img, (0, 0), 4)
+
+
+def photo_of(plate: np.ndarray) -> np.ndarray:
+    return cv2.resize(plate, (800, 600), interpolation=cv2.INTER_AREA)
+
+
+def test_colours_go_back_where_the_plate_has_each_thing():
+    # 365 and 369: the model moved the furniture a few pixels, the check let it through, and the original's colours
+    # in their old place gave it a second outline
+    photo, plate, keep = photo_of(furnished()), furnished(6, 3), np.ones((600, 800), bool)
+    assert verify(photo, plate, keep).ok
+    moved, drift = align(photo, plate, keep)
+    assert drift == pytest.approx(np.hypot(6, 3), abs=1)
+    everywhere = np.ones((2400, 3200), np.float32)
+    off = lambda p: np.percentile(np.abs(p.astype(int) - plate).max(-1)[1000:2000, 1700:2900], 99)  # noqa: E731
+    assert off(restore_colours(plate, photo, everywhere)) > 20  # the second outline
+    assert off(restore_colours(plate, moved, everywhere)) < 5
+    assert (moved[:, :300] == photo[:, :300]).all()  # the window didn't move, so nothing there does
+
+
+def test_a_plate_in_place_is_left_alone():
+    photo = photo_of(furnished())
+    moved, drift = align(photo, furnished(), np.ones((600, 800), bool))
+    assert (moved == photo).all() and drift < 1
+
+
+def test_a_repainted_wall_moves_nothing():
+    photo, keep = photo_of(furnished()), np.ones((600, 800), bool)
+    photo[60:440:20, 250:] = 20  # old striped wallpaper, gone from the plate
+    keep[40:460, 230:] = False
+    moved, _ = align(photo, furnished(), keep)
+    assert (moved[:, :200] == photo[:, :200]).all() and (moved[480:] == photo[480:]).all()
 
 
 def test_mural_narrower_than_wall_is_scaled_to_cover_it():
