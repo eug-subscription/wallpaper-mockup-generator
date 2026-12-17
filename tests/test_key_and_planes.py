@@ -1,6 +1,8 @@
 """Key-colour matte and multi-wall planes (RENDER_ENGINE §3.6, §4)."""
 
+import cv2
 import numpy as np
+import pytest
 
 from engine.prep import key
 from engine.prep.pipeline import split_planes
@@ -92,12 +94,37 @@ def test_refine_snaps_onto_a_visible_edge_and_with_sharp_keeps_the_keys_edge_on_
     dark = np.full((h, w, 3), 230, np.uint8)
     dark[disc] = 60
     ring = key_disc & ~disc
-    assert key.refine(dark, a)[ring].mean() > 0.25  # 0 in the key: moved towards the plate's own edge
+    assert key.refine(dark, a, sharp=False)[ring].mean() > 0.25  # 0 in the key: moved towards the plate's own edge
     white = np.full((h, w, 3), 230, np.uint8)
     white[disc] = 226  # white on white: no edge to follow
     soft = lambda out: ((out > 0.05) & (out < 0.95)).sum()  # noqa: E731
-    assert soft(key.refine(white, a)) > 0.2 * key_disc.sum()  # by default the filter blurs it, as before
+    assert soft(key.refine(white, a, sharp=False)) > 0.2 * key_disc.sum()  # the filter alone blurs it
     assert soft(key.refine(white, a, sharp=True)) < 0.05 * key_disc.sum()  # the key's edge, not a blur
+
+
+def test_crisp_edges_round_firm_things_only():
+    h, w = 600, 4096  # the filter's radius goes by the long side: 6 px
+    shade, twigs, sheer = (np.zeros((h, w), np.float32) for _ in range(3))
+    cv2.rectangle(shade, (300, 200), (900, 599), 1.0, -1)
+    for x in range(1500, 2300, 40):
+        cv2.line(twigs, (x, 599), (x + 30, 150), 1.0, 5)
+    sheer[100:, 3000:3600] = 1
+    keyed = 1 - cv2.GaussianBlur(shade + twigs + 0.4 * sheer, (0, 0), 1)
+    blurred = 1 - cv2.GaussianBlur(shade + twigs + 0.4 * sheer, (0, 0), 4)  # as refine leaves a pale lampshade
+    plate, wall = np.full((h, w, 3), 190, np.uint8), np.full((h, w, 3), 220.0, np.float32)
+    plate[shade + twigs + sheer == 0] = 220
+    out = key.crisp(blurred, keyed, plate, wall)
+    side = np.s_[400, 880:920]
+    half = lambda a: ((a[side] > 0.1) & (a[side] < 0.9)).sum()  # noqa: E731
+    assert half(blurred) >= 9 and half(out) <= 3
+    assert abs(int((out[side] < 0.5).sum()) - int((blurred[side] < 0.5).sum())) <= 1  # in the same place
+    rim = plate.copy()
+    rim[200:600, 898:901] = 60  # a dark rim, where the line runs: paper takes no more light from it than it has
+    dark = key.crisp(blurred, keyed, rim, wall)[400, 895:904]
+    left = rim[400, 895:904, 0] - dark * 220
+    assert left[dark < 0.95].min() > 0
+    assert np.abs(out - blurred)[190:560, 1540:2260].max() < 0.02  # twigs as they were
+    assert out[300:500, 3100:3500] == pytest.approx(0.6, abs=0.02)  # a sheer curtain still lets the paper through
 
 
 def test_surface_runs_counts_panels_side_by_side():

@@ -588,13 +588,17 @@ def prepare_mockup(
     curtains = upsample(_union(seg["curtain"], PROTECT_MIN_SCORE, shape), (pw, ph))
     wall_zone = fix.wall_zone((pw, ph)) if fix else None  # the admin's "wall colour only" strokes
     if keyed is not None:
-        alpha = key.refine(plate, keyed, sharp=bool(fix and fix.sharp_edges))
-        del keyed
+        sharp = not (fix and fix.soft_edges)
+        metrics["sharp_edges"] = sharp
+        alpha = key.refine(plate, keyed, sharp=sharp)
         alpha, hazed = fill_haze(plate, alpha, sure_p)
         metrics["haze_filled"] = round(hazed, 5)
         _, B = wall_colour(plate, alpha)
         alpha, unmixed = edge_unmix(plate, alpha, B)
         metrics["edge_unmixed"] = round(unmixed, 5)
+        if sharp:
+            alpha = key.crisp(alpha, keyed, plate, B)
+        del keyed
         if wall_zone is not None:
             alpha = colour_brush(plate, alpha, wall_zone)
         inner, B = wall_colour(plate, alpha)

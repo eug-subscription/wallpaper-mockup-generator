@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from engine.color import lab_of, wall_dist
+from engine.imaging import gray
 from engine.prep.mask import fill
 from engine.prep.plate import Verification, verify
 
@@ -32,6 +33,15 @@ MIN_AREA = 0.03  # and the keyed area must be at least this share of the image
 GUIDE_R = 0.0015  # guided-filter radius, share of the long side (6 px at 4K)
 GUIDE_EPS = 1e-3
 FLAT = 0.016  # colour variance (0-1, summed over channels) in the filter's window below which the plate has no edge
+CRISP = 0.9  # blur before the edge's half-way line is taken, px
+EDGE = 2.6  # px: width of a crisp edge, as a photo's own edges are at 4K
+RIM = 0.7  # how dark an object's rim may be under a pixel on the line, share of the darkest pixel beside it
+FINE = (
+    0.05,
+    0.1,
+)  # share of the filter's surroundings taken up by fine outline: from the first on, left as it is in part
+SOFT_KEY = (6.0, 8.0)  # px: a key whose own edge is wider is of something soft
+SOFT_R = 9  # px at 4K: half paper over more than twice this is something see-through, not an edge
 
 
 def prompt(surfaces: str, key: str, retry: bool = False) -> str:
@@ -153,11 +163,11 @@ def _guided(img: np.ndarray, p: np.ndarray, r: int, eps: float) -> np.ndarray:
     return (box(a) * img).sum(-1) + box(b)
 
 
-def refine(plate: np.ndarray, a: np.ndarray, sharp: bool = False, tile: int = 512) -> np.ndarray:
+def refine(plate: np.ndarray, a: np.ndarray, sharp: bool = True, tile: int = 512) -> np.ndarray:
     """Guided filter of the alpha by the plate, only along its edge, so it sits on the plate's own edges. Where the
     plate has no edge to follow (white flowers and a white curtain on a white wall: mockup 141), the filter only blurs
-    the key's edge; with `sharp` (the admin's fix) the key's own edge is kept there, in proportion as the plate is flat
-    (below FLAT). Off by default, so mockups the owner has already marked good stay exactly as he saw them."""
+    the key's edge; with `sharp` the key's own edge is kept there, in proportion as the plate is flat (below FLAT). On
+    by default since 17 Dec 2026 (owner); the admin can turn it off for a mockup (Fix.soft_edges)."""
     H, W = a.shape
     r = max(2, round(GUIDE_R * max(H, W)))
     box = lambda x: cv2.boxFilter(x, -1, (2 * r + 1, 2 * r + 1))  # noqa: E731
@@ -182,6 +192,43 @@ def refine(plate: np.ndarray, a: np.ndarray, sharp: bool = False, tile: int = 51
             q = np.clip(q[y - y0 : y - y0 + (ys.stop - y), x - x0 : x - x0 + (xs.stop - x)], 0, 1)
             out[ys, xs] = np.where(band[ys, xs], q, a[ys, xs])
     return out
+
+
+def crisp(a: np.ndarray, keyed: np.ndarray, plate: np.ndarray, B: np.ndarray) -> np.ndarray:
+    """The finished alpha with its edge drawn crisp round firm objects. Refine finds the edge well but leaves it 8 to 13
+    px wide wherever the object isn't much darker than the wall, such as a beige lampshade with a thin dark rim (Sofa in
+    Livingroom Coastal). So the half-way line is taken, with a photo's own softness. The alpha stands as it is round
+    fine things (fur, twigs, cords, the gaps between leaves), and where it's half paper over more than an edge's width
+    or the key itself (`keyed`: key_alpha) is soft (sheer curtains, glass). `B`: the wall's colour everywhere."""
+    r = max(2, round(GUIDE_R * max(a.shape)))
+    box = lambda x: cv2.boxFilter(x.astype(np.float32), -1, (4 * r + 1,) * 2)  # noqa: E731
+    disk = lambda n: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * n + 1,) * 2)  # noqa: E731
+    fine = np.zeros(a.shape, np.float32)
+    for x in (a, keyed):  # how much of the outline a brush of radius r couldn't follow: a corner's tip is about 1%
+        b = (x > 0.5).astype(np.uint8)
+        lost = (cv2.morphologyEx(b, cv2.MORPH_OPEN, disk(r)) != b) | (
+            cv2.morphologyEx(b, cv2.MORPH_CLOSE, disk(r)) != b
+        )
+        fine = np.maximum(fine, box(lost))
+    half = ((a > 0.1) & (a < 0.9)).astype(np.uint8)
+    wide = cv2.morphologyEx(half, cv2.MORPH_OPEN, disk(SOFT_R * r // 6))
+    line = box(cv2.morphologyEx((keyed > 0.5).astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((2, 2), np.uint8)))
+    width = box((keyed > 0.1) & (keyed < 0.9)) / np.maximum(line, 1e-4)
+    ramp = lambda x, lo, hi: np.clip((x - lo) / (hi - lo), 0, 1)  # noqa: E731
+    keep = np.maximum(np.maximum(ramp(fine, *FINE), ramp(width, *SOFT_KEY)), np.minimum(box(wide) * 4, 1))
+    keep = cv2.GaussianBlur(cv2.dilate(keep, np.ones((2 * r + 1,) * 2, np.uint8)), (0, 0), r / 2)
+    # distance to the half-way line in px, from the slope there, so the edge falls between pixels and has no steps
+    x = cv2.GaussianBlur(a, (0, 0), CRISP)
+    slope = np.hypot(cv2.Sobel(x, cv2.CV_32F, 1, 0), cv2.Sobel(x, cv2.CV_32F, 0, 1)) / 8
+    edge = np.clip(0.5 + (x - 0.5) / np.maximum(slope, 1e-4) / EDGE, 0, 1)
+    # on the line, a pixel can't hold more wall than leaves the object there a little darker than the darkest beside it:
+    # taking more wall light from a dark rim than it has would leave a black dash
+    on = (edge > 0) & (edge < 1) & (keep < 1)
+    g, wall = gray(plate).astype(np.float32), gray(B.astype(np.uint8)).astype(np.float32)
+    dark = RIM * cv2.erode(g, np.ones((5, 5), np.uint8))
+    most = np.clip((g - dark) / np.maximum(wall - dark, 1), 0, 1)
+    edge[on] = np.minimum(edge, most)[on]
+    return keep * a + (1 - keep) * edge
 
 
 @dataclass

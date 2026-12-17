@@ -8,6 +8,7 @@ import pytest
 
 from engine.ai import AIError
 from engine.prep import describe, pipeline
+from engine.prep.fix import Fix
 from engine.prep.pipeline import PLATE_ASKS, check_gaps, prepare_mockup
 from engine.prep.plate import verify
 from engine.prep.record import Record, RecordedAI, RecordedSegmenter
@@ -235,7 +236,11 @@ def test_both_of_the_models_stretches_are_taken_out(room, tmp_path):
     assert np.percentile(np.abs(p.plate - want), 99.5) < 12
     paper = p.template.alpha[500] > p.template.alpha.max() / 2  # beside the window, whose left side is at x = 681
     assert np.flatnonzero(~paper[1000:])[0] + 1000 == pytest.approx(681 * 2, abs=2)
-    prepare()
+    assert p.metrics["sharp_edges"] is True
+    soft = prepare_mockup(
+        room.photo, RecordedSegmenter(StretchedSam(room), record), ai=RecordedAI(ai, record), fix=Fix(soft_edges=True)
+    )
+    assert soft.metrics["sharp_edges"] is False
     assert ai.keys == [4] and len(ai.plates) == 1  # prepared again: free
 
 

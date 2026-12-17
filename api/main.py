@@ -281,7 +281,7 @@ class Fix(BaseModel):
     strokes: list[dict[str, Any]] = []
     accept: list[str] = []  # issues the owner has judged fine on the renders (engine/prep/fix.py)
     surfaces: dict[str, Any] | None = None  # where the paper goes, in the owner's words
-    sharp_edges: bool = False  # the key's own edge where the photo has none to snap to (engine/prep/fix.py)
+    soft_edges: bool | None = None  # the paper's edge soft, not crisp (engine/prep/fix.py); None leaves it as it is
     reset: bool = False  # drop every earlier fix first
 
 
@@ -301,7 +301,7 @@ def fix(mockup_id: int, body: Fix, db: Db, user: User) -> dict:
         "strokes": list(old.get("strokes") or []) + body.strokes,
         "accept": sorted(set(old.get("accept") or []) | set(body.accept)),
         "surfaces": body.surfaces or old.get("surfaces"),
-        "sharp_edges": body.sharp_edges or old.get("sharp_edges", False),
+        "soft_edges": old.get("soft_edges", False) if body.soft_edges is None else body.soft_edges,
     }
     try:
         m.fix_json = validate(merged) or None

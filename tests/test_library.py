@@ -209,10 +209,11 @@ def test_fix_accepts_only_what_the_owner_judged():
         validate({"accept": ["not_a_room"]})  # what the photo is can't be accepted away
 
 
-def test_fix_sharp_edges_round_trips():
-    assert Fix.from_json({"sharp_edges": True}).kinds() == ["sharp_edges"]
-    assert validate({"sharp_edges": True}) == {"sharp_edges": True}
-    assert validate({"sharp_edges": False}) == {}
+def test_fix_soft_edges_round_trips():
+    assert Fix.from_json({"soft_edges": True}).kinds() == ["soft_edges"]
+    assert validate({"soft_edges": True}) == {"soft_edges": True}
+    assert validate({"soft_edges": False}) == {}
+    assert Fix.from_json({"sharp_edges": True}) is None and validate({"sharp_edges": True}) == {}  # now the default
 
 
 def test_fix_brush_raster_order():
@@ -418,6 +419,21 @@ def test_api_fix_merges_and_queues(client):
     with dbmod.session() as s:
         s.get(Mockup, mid).state = "needs_fix"
     assert client.post(f"/mockups/{mid}/fix", json={"ceiling_in": 5}).status_code == 422
+
+
+def test_api_soft_edges_switch_on_and_off(client):
+    mid = add(state="ready", template_dir="mockups/1", fix_json={"sharp_edges": True, "ceiling_in": 100})
+
+    def send(body):
+        assert client.post(f"/mockups/{mid}/fix", json=body).status_code == 200
+        with dbmod.session() as s:
+            m = s.get(Mockup, mid)
+            m.state = "ready"
+            return m.fix_json
+
+    assert send({"soft_edges": True}) == {"ceiling_in": 100, "soft_edges": True}
+    assert send({"ceiling_in": 108}) == {"ceiling_in": 108, "soft_edges": True}  # another fix leaves it on
+    assert send({"soft_edges": False}) == {"ceiling_in": 108}
 
 
 def test_api_prepare_next_new(client):

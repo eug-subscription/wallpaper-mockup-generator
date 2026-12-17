@@ -63,6 +63,10 @@ export function DetailView({ m }: { m: MockupDetail }) {
   const review = (metrics.review as Review[] | undefined) ?? [];
   const full = VIEWS.find((v) => v.id === view)?.full;
   const busy = m.state === "preparing";
+  const sharp = metrics.sharp_edges === true; // not on rooms prepared before crisp edges were the default
+  const masked = metrics.matte !== "colour"; // the fallback mask has one kind of edge only
+  // a room prepared before the AI copy's stretch was measured may need a new wall mask, once
+  const upToDate = "plate_stretch" in metrics;
   const kind = kindOf(m.name);
   const room = typeof m.descriptor.room_type === "string" ? m.descriptor.room_type : null;
   const name = title({ name: m.name, room });
@@ -203,19 +207,21 @@ export function DetailView({ m }: { m: MockupDetail }) {
                   wallpaper again: use it if the Blank wall picture looks wrong.
                 </p>
               )}
-              {m.files.includes("preview_plate.jpg") && !m.fix?.sharp_edges && !m.approved && !busy && (
+              {m.files.includes("preview_plate.jpg") && masked && !m.approved && !busy && (
                 <>
                   <Button
                     fullWidth
                     variant="outline"
                     isPending={pending}
-                    onPress={() => run(() => saveFix(m.id, { sharp_edges: true }))}
+                    onPress={() => run(() => saveFix(m.id, { soft_edges: sharp }))}
                   >
-                    Sharpen edges · free
+                    {sharp ? "Soften edges" : "Sharpen edges"}
+                    {upToDate && " · free"}
                   </Button>
                   <p className="text-xs text-muted">
-                    Use it if the wallpaper looks blurred round a lamp, curtain or sofa of almost the same colour as the
-                    wall.
+                    {sharp
+                      ? "Use it if a straight edge, such as the ceiling line, looks wavy."
+                      : "Use it if the wallpaper looks blurred round furniture or along the wall’s edges."}
                   </p>
                 </>
               )}
