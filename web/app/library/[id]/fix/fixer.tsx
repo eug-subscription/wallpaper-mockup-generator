@@ -33,7 +33,7 @@ const DEFAULT_CORNERS: Pt[] = [
   [0.1, 0.9],
 ];
 const HINT: Record<Tool, string> = {
-  corners: "Drag each corner to where the wall meets the ceiling (top) and the floor (bottom), even outside the photo.",
+  corners: "Drag each corner to where the wall meets the ceiling (top) and the floor (bottom), even outside the photo: zoom out for more room.",
   add: "Paint over wall that should get wallpaper.",
   remove: "Paint over anything that shouldn't get wallpaper.",
   wall: "Paint over a lamp, plant or other fine object, with some wall round it: when saved, the wall between its parts (and its shadow) gets paper and the object doesn't.",
@@ -42,7 +42,8 @@ const HINT: Record<Tool, string> = {
 const FIT: View = { s: 1, x: 0, y: 0 };
 const MAX_ZOOM = 8;
 const STEP = 1.5;
-const MARGIN = 24; // room round the fitted photo, for corners outside it
+const MARGIN = 24; // room round the fitted photo
+const OUTSIDE = 0.5; // a corner can be this far outside the photo, as a share of it (engine/prep/fix.py validate)
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const typing = (e: KeyboardEvent) => (e.target as HTMLElement).closest("input, textarea, [contenteditable]") !== null;
@@ -85,7 +86,8 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
   const [showMask, setShowMask] = useState(true);
   const [line, setLine] = useState(false); // straight strokes: press at one end, release at the other
   const [cursor, setCursor] = useState<Pt | null>(null);
-  const [view, setView] = useState<View>(FIT);
+  const [moved, setMoved] = useState<View | null>(null); // zoomed or moved by hand; null: fitted to the stage
+  const [framed, setFramed] = useState(corners); // the corners the fitted view shows: not live, or it'd move mid-drag
   const [stage, setStage] = useState<{ w: number; h: number } | null>(null);
   const [aspect, setAspect] = useState(m.plate_size ? m.plate_size[0] / m.plate_size[1] : 4 / 3);
   const [space, setSpace] = useState(false); // held: drag to move around
@@ -177,6 +179,38 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
     w: Math.min(stage.w - 2 * MARGIN, (stage.h - 2 * MARGIN) * aspect),
     h: Math.min(stage.h - 2 * MARGIN, (stage.w - 2 * MARGIN) / aspect),
   };
+  // What the view can reach, as shares of the photo: the photo itself, and in Corners the room round it, where the
+  // corners of a wall that goes out of the frame are.
+  const span = (i: 0 | 1, of: Pt[], room: number): Pt => {
+    const at = tool === "corners" ? of.map((c) => c[i]) : [];
+    return [Math.min(-room, ...at), Math.max(1 + room, ...at)];
+  };
+  // the photo with every corner in sight
+  const fitted = (): View => {
+    if (!stage || !fit || tool !== "corners") return FIT;
+    const [x0, x1] = span(0, framed, 0);
+    const [y0, y1] = span(1, framed, 0);
+    const s = Math.min(1, (stage.w - 2 * MARGIN) / (fit.w * (x1 - x0)), (stage.h - 2 * MARGIN) / (fit.h * (y1 - y0)));
+    return { s, x: ((1 - x0 - x1) / 2) * fit.w * s, y: ((1 - y0 - y1) / 2) * fit.h * s };
+  };
+  const minZoom = tool === "corners" ? Math.min(1 / (1 + 2 * OUTSIDE), fitted().s) : 1;
+  const clampView = ({ s, x, y }: View): View => {
+    if (!stage || !fit) return FIT;
+    const t = clamp(s, minZoom, MAX_ZOOM);
+    // larger than the stage, it moves only as far as its edges (and the margin); smaller, it stays centred
+    const lim = (v: number, img: number, room: number, [from, to]: Pt) => {
+      const lo = room / 2 - MARGIN - (to - 0.5) * img;
+      const hi = MARGIN - room / 2 + (0.5 - from) * img;
+      return lo < hi ? clamp(v, lo, hi) : (lo + hi) / 2;
+    };
+    const room = tool === "corners" ? OUTSIDE : 0;
+    return {
+      s: t,
+      x: lim(x, fit.w * t, stage.w, span(0, corners, room)),
+      y: lim(y, fit.h * t, stage.h, span(1, corners, room)),
+    };
+  };
+  const view = clampView(moved ?? fitted());
   const box: Box | null =
     stage && fit
       ? {
@@ -186,21 +220,16 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
           height: fit.h * view.s,
         }
       : null;
-  const clampView = (s: number, x: number, y: number): View => {
-    if (!stage || !fit) return FIT;
-    const t = clamp(s, 1, MAX_ZOOM);
-    // a photo larger than the stage moves only as far as its edges (and the margin); a smaller one stays centred
-    const lim = (v: number, img: number, room: number) => {
-      const slack = (img + 2 * MARGIN - room) / 2;
-      return slack > 0 ? clamp(v, -slack, slack) : 0;
-    };
-    return { s: t, x: lim(x, fit.w * t, stage.w), y: lim(y, fit.h * t, stage.h) };
+  const move = (f: (v: View) => View) => setMoved((c) => clampView(f(clampView(c ?? fitted()))));
+  const refit = () => {
+    setMoved(null);
+    setFramed(corners);
   };
   // zoom to f(zoom), keeping the point (px, py) from the stage's centre where it is
   const zoom = (f: (s: number) => number, px = 0, py = 0) =>
-    setView((c) => {
-      const t = clamp(f(c.s), 1, MAX_ZOOM);
-      return clampView(t, px - (px - c.x) * (t / c.s), py - (py - c.y) * (t / c.s));
+    move((c) => {
+      const t = clamp(f(c.s), minZoom, MAX_ZOOM);
+      return { s: t, x: px - (px - c.x) * (t / c.s), y: py - (py - c.y) * (t / c.s) };
     });
   const fromCentre = (clientX: number, clientY: number): [number, number] => {
     const b = stageRef.current!.getBoundingClientRect();
@@ -229,7 +258,7 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
         setSpace(true);
       } else if (e.key === "+" || e.key === "=") zoom((s) => s * STEP);
       else if (e.key === "-") zoom((s) => s / STEP);
-      else if (e.key === "0") setView(FIT);
+      else if (e.key === "0") refit();
     };
     const up = (e: KeyboardEvent) => e.key === " " && setSpace(false);
     window.addEventListener("keydown", down);
@@ -272,7 +301,7 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
     setCursor(p);
     if (dragging.current !== null) {
       const i = dragging.current;
-      setCorners((cs) => cs.map((c, j) => (j === i ? [clamp(p[0], -0.4, 1.4), clamp(p[1], -0.4, 1.4)] : c)));
+      setCorners((cs) => cs.map((c, j) => (j === i ? [clamp(p[0], -OUTSIDE, 1 + OUTSIDE), clamp(p[1], -OUTSIDE, 1 + OUTSIDE)] : c)));
       setCornersMoved(true);
       return;
     }
@@ -280,7 +309,7 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
     const last = ps.get(e.pointerId);
     if (last) ps.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (panning.current && last) {
-      if (ps.size === 1) setView((c) => clampView(c.s, c.x + e.clientX - last.x, c.y + e.clientY - last.y));
+      if (ps.size === 1) move((c) => ({ ...c, x: c.x + e.clientX - last.x, y: c.y + e.clientY - last.y }));
       else {
         // pinch: the change in distance between the two fingers, about their midpoint
         const other = [...ps.entries()].find(([pid]) => pid !== e.pointerId)![1];
@@ -348,7 +377,10 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
           selectionMode="single"
           disallowEmptySelection
           selectedKeys={[tool]}
-          onSelectionChange={(keys) => setTool([...keys][0] as Tool)}
+          onSelectionChange={(keys) => {
+            setTool([...keys][0] as Tool);
+            setFramed(corners);
+          }}
         >
           <ToggleButton id="add">Brush wall in</ToggleButton>
           <ToggleButton id="remove">
@@ -500,7 +532,7 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
           <ToggleButton isSelected={showMask} onChange={setShowMask} size="sm" className="me-1">
             {showMask ? "Hide mask" : "Show mask"}
           </ToggleButton>
-          <ZoomTool label="Zoom out" k="−" isDisabled={view.s <= 1} onPress={() => zoom((s) => s / STEP)}>
+          <ZoomTool label="Zoom out" k="−" isDisabled={view.s <= minZoom} onPress={() => zoom((s) => s / STEP)}>
             <Minus />
           </ZoomTool>
           <span className="w-10 text-center text-sm tabular-nums">{view.s.toFixed(1)}×</span>
@@ -508,7 +540,7 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
             <Plus />
           </ZoomTool>
           <Tooltip>
-            <Button size="sm" variant="ghost" isDisabled={view.s === 1} onPress={() => setView(FIT)}>
+            <Button size="sm" variant="ghost" isDisabled={!moved && framed === corners} onPress={refit}>
               Fit
             </Button>
             <Tooltip.Content className="flex items-center gap-2">
@@ -536,6 +568,7 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
           isDisabled={!cornersMoved}
           onPress={() => {
             setCorners(m.corners ?? DEFAULT_CORNERS);
+            setFramed(m.corners ?? DEFAULT_CORNERS);
             setCornersMoved(false);
           }}
         >
