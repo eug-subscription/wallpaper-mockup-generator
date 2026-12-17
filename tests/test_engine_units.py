@@ -7,7 +7,7 @@ from engine.color import to_lin, to_srgb
 from engine.prep.geometry import fit_line, wall_geometry
 from engine.prep.light import light_map
 from engine.prep.pipeline import score
-from engine.prep.plate import align, restore_colours, verify
+from engine.prep.plate import align, find_stretch, restore_colours, straighten, verify
 from engine.render import render
 from engine.render.composite import composite
 from engine.template import Template
@@ -235,6 +235,30 @@ def furnished(dx: int = 0, dy: int = 0) -> np.ndarray:
 
 def photo_of(plate: np.ndarray) -> np.ndarray:
     return cv2.resize(plate, (800, 600), interpolation=cv2.INTER_AREA)
+
+
+def stretched(img: np.ndarray, by: float = 4800 / 3584 / (4 / 3)) -> np.ndarray:
+    """The image model's copy of a 4:3 picture, in its own 4800 × 3584 (Kitchen in California): 0.45% wider."""
+    M = np.float64([[by, 0, (by - 1) / 2], [0, 1, 0]])
+    return cv2.warpAffine(img, M, img.shape[1::-1], flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def test_the_models_stretch_is_taken_out():
+    plate, keep = furnished(), np.ones((600, 800), bool)
+    photo, copy = photo_of(plate), stretched(plate)
+    stretch = find_stretch(photo, copy, keep)
+    assert stretch[0, 0] == pytest.approx(1.00446, abs=3e-4) and stretch[1, 1] == pytest.approx(1, abs=3e-4)
+    off = lambda p: np.percentile(np.abs(p.astype(int) - plate).max(-1), 99.9)  # noqa: E731
+    back = straighten(copy, photo, keep, stretch)
+    assert off(copy) > 40 and off(back) < 8
+    assert np.abs(back[:, -14:].astype(int) - plate[:, -14:]).max() < 12  # the strip the copy had cut off
+    assert align(photo, back, keep)[1] < 1
+
+
+def test_what_moved_by_itself_is_no_stretch():
+    photo, keep = photo_of(furnished()), np.ones((600, 800), bool)
+    assert find_stretch(photo, furnished(), keep) is None
+    assert find_stretch(photo, furnished(0, 9), keep) is None  # the sideboard; the window and the floor stayed
 
 
 def test_colours_go_back_where_the_plate_has_each_thing():

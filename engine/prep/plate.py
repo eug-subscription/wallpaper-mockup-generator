@@ -3,7 +3,8 @@
 The image model returns the room at 4K. Before use, it's compared with the original at low resolution, where
 invented fine texture disappears but an added, moved or removed object does not. Then the original's colours and
 shapes are restored outside the target wall, keeping only the model's fine detail there. The model may have moved
-things by a few pixels, which the check lets through, so the original is first lined up with the plate (align).
+things by a few pixels, which the check lets through: a stretch of the whole picture is taken out first
+(find_stretch), then the original is lined up with what still differs (align).
 """
 
 from dataclasses import dataclass
@@ -23,6 +24,11 @@ TILE = 24
 ALIGN_SIDE = 1024  # the drift is measured at this size, to a fraction of a pixel
 ALIGN_FROM, ALIGN_FULL = 1.0, 2.0  # plate px: less drift than this is left alone, from this on it's all followed
 ALIGN_MAX = 0.01  # of the long side: what seems to have moved further is something else, and isn't followed
+STRETCH_EDGES = 0.002  # at least this share of the picture must be clear edges to fit the model's stretch on
+STRETCH_CELLS = 12  # the picture in 12 x 12 parts, each counting the same from this many edge pixels on
+STRETCH_FEW = 100
+STRETCH_AGREE = 0.7  # this share of the parts must agree with the stretch, to half a pixel at ALIGN_SIDE
+STRETCH_ROUNDS = 30
 PLATE_ASKS = 3  # the plate is asked for at most this often: a reply in another shape doesn't count as a try
 
 UPSCALE_PROMPT = (
@@ -83,27 +89,100 @@ def verify(original: np.ndarray, edited: np.ndarray, keep: np.ndarray) -> Verifi
     return Verification(ok, round(mean, 3), round(worst, 3), round(shift, 2))
 
 
-def align(original: np.ndarray, edited: np.ndarray, keep: np.ndarray) -> tuple[np.ndarray, float]:
-    """The original with each thing moved to where the edited plate has it, and the drift there was (plate px, the
-    99th percentile along edges). The image model can shift furniture by some pixels, differently across the room;
-    the original's colours put back in their old place then give everything a second, blurred outline (mockups 365,
-    369). `keep` (original size, bool) as in verify: where the wall was repainted, there's nothing to follow."""
+def _movement(original: np.ndarray, edited: np.ndarray, keep: np.ndarray) -> tuple[np.ndarray, ...]:
+    """How things moved from the edited plate to the original, at ALIGN_SIDE: movement shows only at edges, and only
+    across them (along a straight one, the flow slides freely). Returns each pixel's direction across the edge (x, y),
+    the movement in that direction, and how far it can be trusted (0-1; 0 away from edges and outside `keep`)."""
     h, w = original.shape[:2]
-    k, to_plate = ALIGN_SIDE / max(h, w), max(edited.shape[:2]) / ALIGN_SIDE
+    k = ALIGN_SIDE / max(h, w)
     size = (round(w * k), round(h * k))
     a = gray(cv2.resize(edited, size, interpolation=cv2.INTER_AREA))
     b = gray(cv2.resize(original, size, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC))
     dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
     dis.setFinestScale(0)
     flow = dis.calc(a, b, None)
-    # movement shows only at edges, and only across them (along a straight one, the flow slides freely): around each
-    # pixel, the shift that best explains the movement across the edges near it, and none in a direction no edge shows
     gx, gy = cv2.Sobel(a, cv2.CV_32F, 1, 0), cv2.Sobel(a, cv2.CV_32F, 0, 1)
     edge = np.hypot(gx, gy)
     nx, ny = gx / (edge + 1e-6), gy / (edge + 1e-6)
     across = flow[..., 0] * nx + flow[..., 1] * ny
     trust = np.minimum(edge / 60, 1) * cv2.resize(keep.astype(np.float32), size)
     trust[np.abs(across) > ALIGN_MAX * ALIGN_SIDE] = 0
+    return nx, ny, across, trust
+
+
+def find_stretch(original: np.ndarray, edited: np.ndarray, keep: np.ndarray) -> np.ndarray | None:
+    """The stretch of the whole picture the image model gave its copy, or None if there's none worth undoing: a 2 x 3
+    matrix from a place in the original to the same thing's place in the plate, both as shares of width and height.
+
+    The model answers in its own sizes: for photos of exactly 4:3 (2336 x 1752), its copy came back 0.45% wider, the
+    difference to its 4800 x 3584, so things sat up to 18 px too far right at 4096 (Kitchen in California, Bedroom in
+    Miami). One scale and shift per axis, fitted on all edges at once, so things the model moved by themselves don't
+    count; `keep` as in align."""
+    nx, ny, across, trust = _movement(original, edited, keep)
+    h, w = trust.shape
+    on = trust > 0.5
+    if on.sum() < STRETCH_EDGES * trust.size:
+        return None
+    yy, xx = np.nonzero(on)
+    x, y, nx, ny, d = (xx + 0.5) / w, (yy + 0.5) / h, nx[on], ny[on], across[on]
+    A = np.stack([nx * x, nx, ny * y, ny], 1).astype(np.float64)
+    # each part of the picture counts the same, so one busy thing (a rug) that moved by itself can't pass for the whole
+    cell = (yy * STRETCH_CELLS // h) * STRETCH_CELLS + xx * STRETCH_CELLS // w
+    each = np.bincount(cell, trust[on], minlength=STRETCH_CELLS**2)
+    base = trust[on] / np.maximum(each, STRETCH_FEW)[cell]
+    # the stretch starts at the left and top edges, as in every copy measured so far, unless the edges say otherwise: in
+    # one part of the picture alone, a stretch and a shift look the same
+    prior = np.diag([1e-4, 0.05, 1e-4, 0.05])
+    weight = base
+    for _ in range(STRETCH_ROUNDS):  # robust: what doesn't follow the one stretch counts less and less
+        Aw = A * weight[:, None]
+        p = np.linalg.solve(Aw.T @ A + prior, Aw.T @ d)
+        off = np.abs(A @ p - d)
+        weight = base / (1 + (off / 0.3) ** 2)
+    ends = np.abs([p[1], p[0] + p[1], p[3], p[2] + p[3]]).max()  # the most anything moved, px at ALIGN_SIDE
+    if ends * max(edited.shape[:2]) / ALIGN_SIDE < ALIGN_FULL or ends > ALIGN_MAX * ALIGN_SIDE:
+        return None
+    if np.average(off < 0.5, weights=base) < STRETCH_AGREE:
+        return None
+    # the fit goes from the plate to the original, x + p0 x/w + p1: turned round, and as shares
+    sx, sy = 1 + p[0] / w, 1 + p[2] / h
+    return np.float64([[1 / sx, 0, -p[1] / w / sx], [0, 1 / sy, -p[3] / h / sy]])
+
+
+def unstretch(image: np.ndarray, stretch: np.ndarray, flags: int = cv2.INTER_CUBIC) -> np.ndarray:
+    """An image or mask of the plate (any size) with the stretch taken out, so things are where the original has them.
+    What falls outside the plate repeats its last row or column."""
+    h, w = image.shape[:2]
+    (a, _, c), (_, e, f) = stretch
+    M = np.float64([[a, 0, c * w + (a - 1) / 2], [0, e, f * h + (e - 1) / 2]])  # pixel centres at half a pixel
+    return cv2.warpAffine(image, M, (w, h), flags=flags | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+
+
+def straighten(edited: np.ndarray, original: np.ndarray, keep: np.ndarray, stretch: np.ndarray) -> np.ndarray:
+    """The plate with the model's stretch taken out. The strip its copy had cut off at an edge (up to 18 px) comes
+    from the original, except on the wall, where the original may show the old wallpaper."""
+    h, w = edited.shape[:2]
+    out = unstretch(edited, stretch)
+    (a, _, c), (_, e, f) = stretch
+    x, y = a * (np.arange(w) + 0.5) / w + c, e * (np.arange(h) + 0.5) / h + f
+    cut = ((x < 0) | (x > 1))[None, :] | ((y < 0) | (y > 1))[:, None]
+    cut = cut & cv2.resize(keep.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
+    if cut.any():
+        out[cut] = cv2.resize(original, (w, h), interpolation=cv2.INTER_CUBIC)[cut]
+    return out
+
+
+def align(original: np.ndarray, edited: np.ndarray, keep: np.ndarray) -> tuple[np.ndarray, float]:
+    """The original with each thing moved to where the edited plate has it, and the drift there was (plate px, the
+    95th percentile along edges: past it, foliage and fine texture read up to 4 px with nothing moved). The image
+    model can shift furniture by some pixels, differently across the room; the original's colours put back in their old
+    place then give everything a second, blurred outline. `keep` (original size, bool) as in verify: where the wall was
+    repainted, there's nothing to follow."""
+    h, w = original.shape[:2]
+    k, to_plate = ALIGN_SIDE / max(h, w), max(edited.shape[:2]) / ALIGN_SIDE
+    nx, ny, across, trust = _movement(original, edited, keep)
+    # around each pixel, the shift that best explains the movement across the edges near it, and none in a direction
+    # no edge shows
     blur = lambda x: cv2.GaussianBlur(x * trust, (0, 0), 6)  # noqa: E731
     xx, xy, yy, bx, by = blur(nx * nx), blur(nx * ny), blur(ny * ny), blur(nx * across), blur(ny * across)
     damp = 0.02 * (xx + yy) + 1e-3
@@ -111,7 +190,7 @@ def align(original: np.ndarray, edited: np.ndarray, keep: np.ndarray) -> tuple[n
     flow = np.dstack([yy * bx - xy * by, xx * by - xy * bx]) / (xx * yy - xy * xy)[..., None]
     drift = np.hypot(flow[..., 0], flow[..., 1]) * to_plate
     edges = trust > 0.5
-    measured = float(np.percentile(drift[edges], 99)) if edges.any() else 0.0
+    measured = float(np.percentile(drift[edges], 95)) if edges.any() else 0.0
     flow *= np.clip((drift - ALIGN_FROM) / (ALIGN_FULL - ALIGN_FROM), 0, 1)[..., None]
     if not flow.any():
         return original, round(measured, 1)

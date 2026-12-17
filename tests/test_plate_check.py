@@ -193,6 +193,52 @@ def test_a_ghosted_mockup_is_put_right_with_one_new_key(room, tmp_path, monkeypa
     assert off(p) < off(ghosted) / 2
 
 
+def test_both_of_the_models_stretches_are_taken_out(room, tmp_path):
+    """Kitchen in California: the model's copies of a 4:3 photo are 0.45% wider, the plate and the key alike."""
+    room.plant = room.leaves = cabinet = np.zeros((H, W), bool)  # a plain wall and no plant, but a cabinet
+    cabinet = cabinet.copy()
+    cabinet[300:520, 60:200] = True
+    room.wall = ~room.ceiling & ~room.floor & ~room.window & ~cabinet
+    room.photo = room._room(PAINT)
+    room.photo[cabinet] = (40, 60, 80)
+    room.photo[320:500, 125:135] = (120, 150, 180)  # the gap between its doors, and a bar down the window: the key's
+    room.photo[150:400, 735:745] = (40, 70, 100)  # stretch shows only away from its paint
+
+    def stretch(img, k=1.00446):
+        M = np.float64([[k, 0, (k - 1) / 2], [0, 1, 0]])
+        return cv2.warpAffine(img, M, img.shape[1::-1], flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+    class Stretching(Model):
+        def edit_image(self, image, instruction, size="4K", variant=0):
+            if "chroma-key" not in instruction:
+                image = cv2.resize(image, (W * 2, H * 2), interpolation=cv2.INTER_CUBIC)
+                self.plates.append(variant)
+                return stretch(image)
+            return stretch(super().edit_image(image, instruction, size, variant))
+
+    class StretchedSam(Sam):  # it's shown the stretched plate
+        def segment_many(self, image, prompts):
+            out = super().segment_many(image, prompts)
+            return {
+                p: [Mask(m.score, stretch(m.mask.astype(np.uint8) * 255) > 127) for m in ms] for p, ms in out.items()
+            }
+
+    ai = Stretching(None, wall_has=[])
+    record = Record(tmp_path / "record")
+    prepare = lambda: prepare_mockup(  # noqa: E731
+        room.photo, RecordedSegmenter(StretchedSam(room), record), ai=RecordedAI(ai, record)
+    )
+    p = prepare()
+    assert p.metrics["plate_stretch"][0] == pytest.approx(0.45, abs=0.05) == p.metrics["key_stretch"][0]
+    assert ai.keys == [4]  # a key painted on a stretched plate (0) isn't used
+    want = cv2.resize(room.photo, (W * 2, H * 2), interpolation=cv2.INTER_CUBIC).astype(int)
+    assert np.percentile(np.abs(p.plate - want), 99.5) < 12
+    paper = p.template.alpha[500] > p.template.alpha.max() / 2  # beside the window, whose left side is at x = 681
+    assert np.flatnonzero(~paper[1000:])[0] + 1000 == pytest.approx(681 * 2, abs=2)
+    prepare()
+    assert ai.keys == [4] and len(ai.plates) == 1  # prepared again: free
+
+
 def test_the_old_key_is_kept_when_a_new_one_fails(room, tmp_path, monkeypatch):
     shifted = cv2.warpAffine(room.clean, np.float32([[1, 0, 0], [0, 1, 2]]), (W, H), borderMode=cv2.BORDER_REPLICATE)
 

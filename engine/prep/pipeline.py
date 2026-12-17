@@ -40,9 +40,12 @@ from engine.prep.plate import (
     Verification,
     align,
     clean_prompt,
+    find_stretch,
     plate_size,
     restore_colours,
     same_shape,
+    straighten,
+    unstretch,
     verify,
 )
 from engine.prep.segment import Mask
@@ -142,8 +145,19 @@ def _union(masks: list[Mask], min_score: float, shape) -> np.ndarray:
     return out
 
 
+def _percent(stretch: np.ndarray | None) -> list[float]:
+    """A stretch (plate.find_stretch) for the metrics: % wider and % taller than the picture it's a copy of."""
+    return [0.0, 0.0] if stretch is None else [round(100 * (float(s) - 1), 2) for s in (stretch[0, 0], stretch[1, 1])]
+
+
 def _to(mask: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return cv2.resize(mask.astype(np.uint8) * 255, size, interpolation=cv2.INTER_LINEAR) > 127
+
+
+def _grown(walls: np.ndarray) -> np.ndarray:
+    """The walls and 3% of the long side around them: where a clean plate may differ from the photo."""
+    g = max(3, round(0.03 * max(walls.shape)))
+    return cv2.dilate(walls.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1,) * 2)) > 0
 
 
 def _surfaces(ai: AIProvider, original: np.ndarray, descriptor: dict) -> dict:
@@ -193,6 +207,11 @@ def _key(
             log.warning("key reply came back %dx%d, another shape", *keyed.shape[1::-1])
             continue
         keyed = cv2.resize(keyed, (plate.shape[1], plate.shape[0]), interpolation=cv2.INTER_AREA)
+        # the reply can be stretched as the plate can: the paper's edge would be off by more than refine can follow
+        stretch = find_stretch(plate, keyed, key.unpainted(keyed, colour))
+        if stretch is not None:
+            keyed = unstretch(keyed, stretch)
+        metrics["key_stretch"] = _percent(stretch)
         a = key.key_alpha(keyed, colour, walls, plants, others)
         c = key.check(plate, keyed, a, walls | plants)
         metrics.update(
@@ -390,6 +409,14 @@ def prepare_mockup(
         c, s = score(["no_wall"])
         return Prepared(None, work, s, c, ["no_wall"], descriptor, metrics)
     sh, sw = shape
+    outside = np.ones((H0, W0), bool)  # the room outside the walls cleaned, before the masks are sorted out
+    if needs_clean:
+        outside = ~_to(_grown(_union(seg["wall"], WALL_MIN_SCORE, shape)), (W0, H0))
+    stretch = find_stretch(original, edited, outside) if edited is not None else None
+    if stretch is not None:  # back to the original's shape, and the masks made on the stretched plate with it
+        edited = work = straighten(edited, original, outside, stretch)
+        for p, found in seg.items():
+            seg[p] = [Mask(m.score, unstretch(m.mask.astype(np.uint8), stretch, cv2.INTER_NEAREST) > 0) for m in found]
     protect = _union([m for p in PROTECT for m in seg[p]], PROTECT_MIN_SCORE, shape)
     walls = [m for m in seg["wall"] if m.score >= WALL_MIN_SCORE]
     if not walls:
@@ -424,33 +451,33 @@ def prepare_mockup(
     drifted = False  # the plate had things in another place, so the original was lined up with it (align)
     if edited is not None:
         if needs_clean:
-            g = max(3, round(0.03 * max(sh, sw)))
-            changed = cv2.dilate(
-                all_walls.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1,) * 2)
-            )
-            keep = ~_to(changed.astype(bool), (W0, H0))
+            keep = ~_to(_grown(all_walls), (W0, H0))
         else:
             keep = np.ones((H0, W0), bool)
         v, photo = verify(original, edited, keep), original
         if not v.ok and ai is not None:
-            asked = [edited]
+            asked = [(edited, stretch)]
             try:
                 retry, variant = ask_plate(ai, original, instruction, variant, first_plate)
                 if retry is not None:
-                    asked.append(retry)
+                    again = find_stretch(original, retry, keep)
+                    if again is not None:
+                        retry = straighten(retry, original, keep, again)
+                    asked.append((retry, again))
                     v2 = verify(original, retry, keep)
                     if v2.ok or v2.ssim > v.ssim:
-                        edited, v = retry, v2
+                        edited, v, stretch = retry, v2, again
             except AIError as e:
                 log.warning("plate retry failed: %s", e)
             # only once both have failed, so a mockup whose plate passes keeps that plate, whatever its plants
             plants_o = _to(_union(seg[FOLIAGE], PROTECT_MIN_SCORE, shape), (W0, H0))
             if not v.ok and needs_clean and plants_o.any():
                 walls_o = _to(all_walls, (W0, H0))
-                for e in asked:
+                for e, its_stretch in asked:
                     if passed := check_gaps(original, e, keep, walls_o, plants_o):
-                        edited, (v, photo) = e, passed
+                        edited, stretch, (v, photo) = e, its_stretch, passed
                         break
+        metrics["plate_stretch"] = _percent(stretch)
         metrics["plate_ssim"], metrics["plate_worst_tile"], metrics["plate_shift"] = v.ssim, v.worst_tile, v.shift_px
         if not v.ok:
             issues.append("plate_changed_room")
@@ -473,9 +500,10 @@ def prepare_mockup(
         others_p = upsample(_union(seg["ceiling"] + seg["floor"], SURFACE_MIN_SCORE, shape), (pw, ph))
         lamps_p = upsample(_union(seg[LAMP], PROTECT_MIN_SCORE, shape), (pw, ph))
         # a key recorded on the plate with the old wall between the leaves would leave those gaps bare, and one on a
-        # plate with doubled outlines has the paper's edge in the old place: ask again. Should the new key fail after
-        # a drift, the one there was is still better than none
-        variants = [int(regapped) + 2, int(regapped)] if drifted else [int(regapped)]
+        # plate with doubled outlines, or a stretched one, has the paper's edge in another place: ask again. Should
+        # that new key fail, the one there was is still better than none
+        moved = 4 if stretch is not None else 2 if drifted else 0
+        variants = [int(regapped) + moved, int(regapped)] if moved else [int(regapped)]
         for v_key in variants:
             keyed = _key(ai, plate, paper_on, walls_p, plants_p, others_p, lamps_p, metrics, variant=v_key)
             if keyed is not None:

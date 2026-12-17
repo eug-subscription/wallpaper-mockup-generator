@@ -63,6 +63,13 @@ def keyness(img: np.ndarray, key: str) -> np.ndarray:
     return g - np.maximum(r, b) if key == "green" else np.minimum(r, b) - g
 
 
+def unpainted(keyed: np.ndarray, key: str) -> np.ndarray:
+    """The room away from the key colour (bool): what the reply should show just as the plate does."""
+    r = max(1, round(0.005 * max(keyed.shape[:2])))
+    painted = (keyness(keyed, key) > SURE[0] / 2).astype(np.uint8)
+    return cv2.dilate(painted, np.ones((2 * r + 1,) * 2, np.uint8)) == 0
+
+
 def key_alpha(
     keyed: np.ndarray,
     key: str,
