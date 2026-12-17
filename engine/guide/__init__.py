@@ -1,0 +1,62 @@
+"""The "How to measure your wall" image: a product's design inside the four walls of a ready-made template.
+
+One template per shop (`etsy.png`, Lotus Wallpapers; `shopify.png`, Funky Designs), drawn once by
+`scripts/guide_template.py`. Each is complete except for the wallpaper, which is transparent, so the design is laid
+under it. No AI: the design is only resized, tiled and cropped.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from engine.prep.geometry import DEFAULT_CEILING_IN
+from engine.render.pattern import DEFAULT_REPEAT_IN, warp_tiled
+
+PLATFORMS = ("etsy", "shopify")
+# Each wall's wallpaper in the template, as x0, y0, x1, y1 px: standard, multiple, door and window, sloped
+WALLS = ((177, 652, 1052, 1185), (1380, 654, 2214, 1253), (175, 1620, 1051, 2153), (1430, 1620, 2307, 2154))
+# The standard wall is drawn 8 ft high (the app's default ceiling), so about 13 ft wide; patterns use its scale
+PX_PER_IN = (WALLS[0][3] - WALLS[0][1]) / DEFAULT_CEILING_IN
+
+
+@lru_cache
+def template(platform: str) -> np.ndarray:
+    """The shop's template, BGRA."""
+    img = cv2.imread(str(Path(__file__).parent / f"{platform}.png"), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise FileNotFoundError(f"no measuring guide template for {platform}")
+    return img
+
+
+def cover(design: np.ndarray, w: int, h: int) -> np.ndarray:
+    """A mural on a w × h wall: scaled to cover it, centred, never stretched."""
+    dh, dw = design.shape[:2]
+    k = max(w / dw, h / dh)
+    sw, sh = max(w, round(dw * k)), max(h, round(dh * k))
+    img = cv2.resize(design, (sw, sh), interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC)
+    x, y = (sw - w) // 2, (sh - h) // 2
+    return img[y : y + h, x : x + w]
+
+
+def tiled(design: np.ndarray, w: int, h: int, repeat_in: float) -> np.ndarray:
+    """A pattern on a w × h wall at its true repeat, from the wall's top-left corner."""
+    dh, dw = design.shape[:2]
+    rep = repeat_in * PX_PER_IN
+    tw = max(8, min(dw, round(rep)))
+    tile = cv2.resize(design, (tw, max(1, round(tw * dh / dw))), interpolation=cv2.INTER_AREA)
+    return warp_tiled(tile, np.diag([rep / tw, rep / tw, 1.0]), (w, h))
+
+
+def measure_guide(platform: str, design: np.ndarray, kind: str, repeat_in: float | None, side: int) -> np.ndarray:
+    """The shop's guide with this design on its walls, side × side px, BGR."""
+    tpl = template(platform)
+    under = np.zeros((*tpl.shape[:2], 3), np.uint8)
+    for x0, y0, x1, y1 in WALLS:
+        w, h = x1 - x0, y1 - y0
+        wall = cover(design, w, h) if kind == "mural" else tiled(design, w, h, repeat_in or DEFAULT_REPEAT_IN)
+        under[y0:y1, x0:x1] = wall
+    a = tpl[..., 3:].astype(np.float32) / 255
+    out = tpl[..., :3] * a + under * (1 - a)
+    return cv2.resize(np.round(out).astype(np.uint8), (side, side), interpolation=cv2.INTER_AREA)

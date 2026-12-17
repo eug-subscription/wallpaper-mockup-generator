@@ -151,6 +151,11 @@ See HANDOVER §8. The Etsy shape follows the slot's frame (landscape 4:3, portra
 - **Close-up** (a detail slot cropped from a wide room): `close_up_box` frames mostly wallpaper with some furniture or floor at its lower edge; it's rendered as a view of that box, so at export size the design is resampled from its file rather than enlarged.
 - **Export:** each crop box is rendered as a view at the export's exact size from `plate.png` and the design file, checked for design fidelity (§5), and written as an sRGB JPG with the ICC profile and no other metadata. Etsy files take the highest quality of 88, 85, 82, 80 that fits 1 MB; Shopify files are quality 88. About 1 s per export.
 
+**Measuring guide** (`engine/guide/`; owner, 17 Dec 2026, HANDOVER §2.2): the "How to measure your wall" image, one template per shop (`etsy.png`, `shopify.png`, 2500 × 2500). Each is finished except for the wallpaper, which is transparent; `measure_guide` lays the design under it and shrinks the result to the export size.
+- **Mural:** scaled to cover each wall's box, centred, never stretched. The "multiple walls" drawing isn't unfolded: the design runs flat across its corners.
+- **Pattern:** tiled from each wall's top-left at the product's repeat. The standard wall counts as 8 ft high (5.55 px per inch), and the other walls use the same scale.
+- **Templates** are drawn by `scripts/guide_template.py`, on a Mac, only when the wording or layout changes: it needs the owner's two Figma exports (background and grain) and the Kumbh Sans font. It draws the page on black paper and on white; what differs gives the exact transparency. If a wall moves, update `WALLS` (a test checks that every opening lies inside them).
+
 ## 7. Lessons from the demo
 What went wrong on the first real mockup, and the fix that worked. SAM 3 should remove most of these, but the checks are worth keeping as tests.
 
