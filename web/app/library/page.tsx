@@ -4,6 +4,7 @@ import { Spinner } from "@heroui/react";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { api } from "@/lib/api";
+import { kindParam } from "@/lib/library-tabs";
 import type { Library, LibraryGaps } from "@/lib/types";
 import { LibraryView } from "./library-view";
 
@@ -17,7 +18,7 @@ export default function LibraryPage({ searchParams }: PageProps<"/library">) {
 
 async function LibraryData({ searchParams }: Pick<PageProps<"/library">, "searchParams">) {
   await connection();
-  const [{ tab }, library, settings, gaps] = await Promise.all([
+  const [params, library, settings, gaps] = await Promise.all([
     searchParams,
     api<Library>("/mockups"),
     api<{ auto_prepare: boolean }>("/settings"),
@@ -28,7 +29,8 @@ async function LibraryData({ searchParams }: Pick<PageProps<"/library">, "search
       library={library}
       gaps={gaps}
       autoPrepare={settings.auto_prepare}
-      initialTab={typeof tab === "string" ? tab : "review"}
+      initialTab={typeof params.tab === "string" ? params.tab : "review"}
+      initialKind={kindParam(params)}
     />
   );
 }

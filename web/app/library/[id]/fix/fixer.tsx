@@ -70,7 +70,8 @@ function ZoomTool({ label, k, onPress, isDisabled, children }: {
   );
 }
 
-export function Fixer({ m }: { m: MockupDetail }) {
+// `back`: the mockup's page, with the library list it was opened from.
+export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -325,7 +326,7 @@ export function Fixer({ m }: { m: MockupDetail }) {
   const save = () =>
     start(async () => {
       const r = await settle(saveFix(m.id, fix));
-      if (r.ok) router.push(`/library/${m.id}`);
+      if (r.ok) router.push(back);
       else setError(r.error);
     });
 
@@ -335,7 +336,7 @@ export function Fixer({ m }: { m: MockupDetail }) {
   return (
     <main className="mx-auto flex max-w-7xl flex-col gap-4 p-6">
       <div className="flex flex-col gap-1">
-        <Link href={`/library/${m.id}`} className="text-sm text-accent">
+        <Link href={back} className="text-sm text-accent">
           ← Back without saving
         </Link>
         <h1 className="text-xl font-semibold break-all">Fix: {m.name}</h1>

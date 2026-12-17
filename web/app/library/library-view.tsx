@@ -23,6 +23,7 @@ import { AutoRefresh } from "@/lib/auto-refresh";
 import { KIND_LABEL, PREP_COST, fileName, kindOf, timeUntil, title, usedFor, type Kind } from "@/lib/display";
 import { Hover } from "@/lib/hover";
 import { BLOCKING, issueLabel } from "@/lib/issues";
+import { TABS, listSearch, type KindFilter } from "@/lib/library-tabs";
 import { settle } from "@/lib/settle";
 import {
   fileUrl,
@@ -36,22 +37,7 @@ import { numberOr } from "@/lib/units";
 import { approve, exclude, prepare, prepareMany, setAutoPrepare, syncDrive } from "./actions";
 import { GapsView, shortCount } from "./gaps-view";
 
-// The first four always show; the last two only while they hold something (or are open), so the others never move.
-const TABS: { id: string; label: string; always?: boolean; match: (m: MockupSummary) => boolean }[] = [
-  {
-    id: "review",
-    label: "To review",
-    always: true,
-    match: (m) => (m.state === "ready" && !m.approved) || m.state === "needs_fix",
-  },
-  { id: "approved", label: "Approved", always: true, match: (m) => m.state === "ready" && m.approved },
-  { id: "excluded", label: "Excluded", always: true, match: (m) => m.state === "excluded" },
-  { id: "new", label: "Not prepared", always: true, match: (m) => m.state === "new" },
-  { id: "preparing", label: "Preparing", match: (m) => m.state === "preparing" },
-  { id: "failed", label: "Failed", match: (m) => m.state === "failed" },
-];
-
-const KINDS: { id: "all" | Kind; label: string }[] = [
+const KINDS: { id: KindFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "murals", label: "Murals" },
   { id: "patterns", label: "Patterns" },
@@ -101,17 +87,19 @@ export function LibraryView({
   gaps,
   autoPrepare,
   initialTab,
+  initialKind,
 }: {
   library: Library;
   gaps: LibraryGaps;
   autoPrepare: boolean;
   initialTab: string;
+  initialKind: KindFilter;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState(
     initialTab === "gaps" || TABS.some((t) => t.id === initialTab) ? initialTab : "review",
   );
-  const [kind, setKind] = useState<"all" | Kind>("all");
+  const [kind, setKind] = useState(initialKind);
   const [next, setNext] = useState(20);
   const [checked, setChecked] = useState<string | null>(null);
   const [syncing, startSync] = useTransition();
@@ -125,10 +113,12 @@ export function LibraryView({
   const usableFor = (k: Kind) => usable.filter((m) => usedFor(m.name, k)).length;
   const universal = usable.filter((m) => kindOf(m.name) === "universal").length;
   const toPrepare = Math.min(next, shown.length);
+  const href = (m: MockupSummary) => `/library/${m.id}${listSearch(tab, kind)}`;
 
-  const choose = (key: string) => {
-    setTab(key);
-    router.replace(`/library?tab=${key}`, { scroll: false });
+  const show = (t: string, k: KindFilter) => {
+    setTab(t);
+    setKind(k);
+    router.replace(`/library${listSearch(t, k)}`, { scroll: false });
   };
   const sync = () =>
     startSync(async () => {
@@ -175,7 +165,7 @@ export function LibraryView({
 
       <div className="flex min-w-0 flex-col gap-6">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
-          <Tabs selectedKey={tab} onSelectionChange={(k) => choose(String(k))} className="min-w-0 max-w-full">
+          <Tabs selectedKey={tab} onSelectionChange={(t) => show(String(t), kind)} className="min-w-0 max-w-full">
             <Tabs.ListContainer className="w-fit max-w-full overflow-x-auto">
               <Tabs.List aria-label="View">
                 {tabs.map((t) => (
@@ -199,7 +189,7 @@ export function LibraryView({
             selectionMode="single"
             disallowEmptySelection
             selectedKeys={[kind]}
-            onSelectionChange={(keys) => setKind([...keys][0] as "all" | Kind)}
+            onSelectionChange={(keys) => show(tab, [...keys][0] as KindFilter)}
           >
             {KINDS.map((k, i) => (
               <ToggleButton key={k.id} id={k.id}>
@@ -237,14 +227,7 @@ export function LibraryView({
         )}
 
         {tab === "gaps" ? (
-          <GapsView
-            gaps={gaps}
-            kind={kind}
-            show={(t, k) => {
-              setKind(k);
-              choose(t);
-            }}
-          />
+          <GapsView gaps={gaps} kind={kind} show={show} />
         ) : shown.length === 0 ? (
           <div className="flex flex-col items-center gap-1 rounded-3xl bg-surface-secondary px-6 py-16 text-center">
             <p className="font-medium">Nothing here</p>
@@ -254,9 +237,9 @@ export function LibraryView({
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {shown.map((m) =>
               tab === "new" ? (
-                <PhotoCard key={m.id} m={m} pending={pending} onPrepare={() => run(() => prepare(m.id))} />
+                <PhotoCard key={m.id} m={m} href={href(m)} pending={pending} onPrepare={() => run(() => prepare(m.id))} />
               ) : (
-                <MockupCard key={m.id} m={m} pending={pending} run={run} review={tab === "review"} />
+                <MockupCard key={m.id} m={m} href={href(m)} pending={pending} run={run} review={tab === "review"} />
               ),
             )}
           </div>
@@ -315,10 +298,10 @@ function minutesSince(iso: string | null): string {
   return min > 0 ? ` · ${min} min` : "";
 }
 
-function Picture({ m }: { m: MockupSummary }) {
+function Picture({ m, href }: { m: MockupSummary; href: string }) {
   const kind = kindOf(m.name);
   return (
-    <Link href={`/library/${m.id}`} className="relative block aspect-[4/3] overflow-hidden bg-surface-secondary">
+    <Link href={href} className="relative block aspect-[4/3] overflow-hidden bg-surface-secondary">
       {m.thumb ? (
         // eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized
         <img src={fileUrl(m, m.thumb)} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
@@ -360,15 +343,27 @@ function cardNote(m: MockupSummary): { text: string; danger?: boolean } | null {
   return null;
 }
 
-function MockupCard({ m, pending, run, review }: { m: MockupSummary; pending: boolean; run: Run; review: boolean }) {
+function MockupCard({
+  m,
+  href,
+  pending,
+  run,
+  review,
+}: {
+  m: MockupSummary;
+  href: string;
+  pending: boolean;
+  run: Run;
+  review: boolean;
+}) {
   const note = cardNote(m);
   const chips = m.state === "needs_fix" || m.fixed || m.excluded_by_admin;
   return (
     <Card className="gap-0 overflow-hidden p-0">
-      <Picture m={m} />
+      <Picture m={m} href={href} />
       <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-baseline justify-between gap-3">
-          <Link href={`/library/${m.id}`} className="truncate font-medium" title={fileName(m.name)}>
+          <Link href={href} className="truncate font-medium" title={fileName(m.name)}>
             {title(m)}
           </Link>
           <span className="shrink-0 text-xs tabular-nums text-muted">#{m.id}</span>
@@ -445,10 +440,20 @@ function ExcludeButton({ id, pending, run }: { id: number; pending: boolean; run
   );
 }
 
-function PhotoCard({ m, pending, onPrepare }: { m: MockupSummary; pending: boolean; onPrepare: () => void }) {
+function PhotoCard({
+  m,
+  href,
+  pending,
+  onPrepare,
+}: {
+  m: MockupSummary;
+  href: string;
+  pending: boolean;
+  onPrepare: () => void;
+}) {
   return (
     <Card className="gap-0 overflow-hidden p-0">
-      <Picture m={m} />
+      <Picture m={m} href={href} />
       <div className="flex items-center justify-between gap-3 p-4">
         <span className="truncate text-sm text-muted" title={m.name}>
           {fileName(m.name)}

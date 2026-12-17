@@ -1,10 +1,12 @@
 "use client";
-import { Breadcrumbs, Button, Card, Chip, Input, Spinner, Tabs } from "@heroui/react";
+import { ChevronLeft, ChevronRight } from "@gravity-ui/icons";
+import { Breadcrumbs, Button, Card, Chip, Input, Kbd, Spinner, Tabs, Tooltip } from "@heroui/react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition, type ReactNode } from "react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
 import { KIND_LABEL, PREP_COST, TIME_ZONE, fileName, kindOf, timeUntil, title } from "@/lib/display";
 import { BLOCKING, ISSUES, STATE_COLOR, STATE_LABEL, inchesText, issueLabel } from "@/lib/issues";
+import type { Place } from "@/lib/library-tabs";
 import { settle } from "@/lib/settle";
 import { fileUrl, type ActionResult, type MockupDetail } from "@/lib/types";
 import { approve, exclude, newPlate, prepare, saveFix, sizeLooksRight } from "../actions";
@@ -16,6 +18,10 @@ const VIEWS = [
   { id: "preview_plate.jpg", label: "Blank wall" },
   { id: "preview_original.jpg", label: "Original photo" },
 ];
+
+// Pattern or Mural, whichever was looked at last: the next mockup opens on it too. The other pictures are for checking
+// one room, so they aren't carried over. Only ever set in the browser.
+let lastDesign: string | null = null;
 
 const SIZE_FROM: Record<string, string> = {
   ceiling: "ceiling height",
@@ -43,19 +49,66 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function DetailView({ m }: { m: MockupDetail }) {
+function Step({ label, k, to, children }: { label: string; k: string; to: (() => void) | null; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <Button isIconOnly size="sm" variant="tertiary" aria-label={label} isDisabled={!to} onPress={() => to?.()}>
+        {children}
+      </Button>
+      <Tooltip.Content className="flex items-center gap-2">
+        {label}
+        <Kbd>
+          <Kbd.Content>{k}</Kbd.Content>
+        </Kbd>
+      </Tooltip.Content>
+    </Tooltip>
+  );
+}
+
+// "To review: 3 of 12"; once this one has left the list, how many are in it.
+function placeText({ tab, label, position, total }: Place): string {
+  if (position !== null) return `${label}: ${position} of ${total}`;
+  return `${label}: ${tab === "review" ? `${total || "none"} left` : total}`;
+}
+
+// `place`: where it stands in the library list it was opened from, for Previous and Next (also ← and →).
+export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const views = VIEWS.filter((v) => m.files.includes(v.id));
-  const [view, setView] = useState(views[0]?.id ?? "preview_original.jpg");
-  const run = (fn: () => Promise<ActionResult>) =>
+  const [view, setView] = useState(
+    () => (views.find((v) => v.id === lastDesign) ?? views[0])?.id ?? "preview_original.jpg",
+  );
+  const look = (id: string) => {
+    setView(id);
+    if (VIEWS.some((v) => v.id === id && v.full)) lastDesign = id;
+  };
+  const run = (fn: () => Promise<ActionResult>, then?: (() => void) | null) =>
     start(async () => {
       const r = await settle(fn());
       setError(r.ok ? null : r.error);
-      router.refresh();
+      if (r.ok && then) then();
+      else router.refresh();
     });
+  const step = (id: number | null) => (id === null ? null : () => router.push(`/library/${id}${place.search}`));
+  const prev = step(place.prev);
+  const next = step(place.next);
+  // Approve and Exclude move on to the next one to review; after the last one the page stays, saying none are left.
+  const decided = place.tab === "review" ? next : null;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      // a focused tab moves by arrows too, and so does the cursor in a text field
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || t.closest("input, textarea, [role=tablist]")) return;
+      if (e.key === "ArrowLeft") prev?.();
+      else if (e.key === "ArrowRight") next?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const metrics = m.metrics;
   const cleared = (metrics.issues_cleared as string[] | undefined) ?? [];
@@ -75,12 +128,25 @@ export function DetailView({ m }: { m: MockupDetail }) {
     <main className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-6 pt-8 pb-16">
       <AutoRefresh active={busy} />
       <header className="flex flex-col gap-4">
-        <Breadcrumbs>
-          <Breadcrumbs.Item href="/library">Library</Breadcrumbs.Item>
-          <Breadcrumbs.Item>
-            {name} #{m.id}
-          </Breadcrumbs.Item>
-        </Breadcrumbs>
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <Breadcrumbs>
+            <Breadcrumbs.Item href={`/library${place.search}`}>Library</Breadcrumbs.Item>
+            <Breadcrumbs.Item>
+              {name} #{m.id}
+            </Breadcrumbs.Item>
+          </Breadcrumbs>
+          <nav aria-label="Mockups in this list" className="flex items-center gap-3">
+            <span className="text-sm tabular-nums text-muted">{placeText(place)}</span>
+            <div className="flex gap-1">
+              <Step label="Previous" k="←" to={prev}>
+                <ChevronLeft />
+              </Step>
+              <Step label="Next" k="→" to={next}>
+                <ChevronRight />
+              </Step>
+            </div>
+          </nav>
+        </div>
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h1 className="text-2xl font-semibold tracking-tight">{name}</h1>
@@ -123,7 +189,7 @@ export function DetailView({ m }: { m: MockupDetail }) {
         <section className="flex min-w-0 flex-col gap-4">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
             {views.length > 1 ? (
-              <Tabs selectedKey={view} onSelectionChange={(k) => setView(String(k))} className="min-w-0 max-w-full">
+              <Tabs selectedKey={view} onSelectionChange={(k) => look(String(k))} className="min-w-0 max-w-full">
                 <Tabs.ListContainer className="w-fit max-w-full overflow-x-auto">
                   <Tabs.List aria-label="View">
                     {views.map((v) => (
@@ -178,12 +244,12 @@ export function DetailView({ m }: { m: MockupDetail }) {
           <Card>
             <Card.Content className="gap-2">
               {m.state === "ready" && !m.approved && (
-                <Button fullWidth isPending={pending} onPress={() => run(() => approve(m.id))}>
+                <Button fullWidth isPending={pending} onPress={() => run(() => approve(m.id), decided)}>
                   Approve
                 </Button>
               )}
               {m.files.includes("preview_plate.jpg") && !busy && (
-                <Button fullWidth variant="secondary" onPress={() => router.push(`/library/${m.id}/fix`)}>
+                <Button fullWidth variant="secondary" onPress={() => router.push(`/library/${m.id}/fix${place.search}`)}>
                   Open fixer
                 </Button>
               )}
@@ -245,7 +311,7 @@ export function DetailView({ m }: { m: MockupDetail }) {
                     onChange={(e) => setReason(e.target.value)}
                     className="min-w-0 flex-1"
                   />
-                  <Button variant="danger-soft" isPending={pending} onPress={() => run(() => exclude(m.id, reason))}>
+                  <Button variant="danger-soft" isPending={pending} onPress={() => run(() => exclude(m.id, reason), decided)}>
                     Exclude
                   </Button>
                 </div>

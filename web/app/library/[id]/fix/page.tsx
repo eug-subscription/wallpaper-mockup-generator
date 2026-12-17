@@ -3,23 +3,24 @@
 import { Spinner } from "@heroui/react";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { mockupHref } from "@/lib/library-tabs";
 import { loadMockup } from "@/lib/load-mockup";
 import { Fixer } from "./fixer";
 
-export default function FixPage({ params }: PageProps<"/library/[id]/fix">) {
+export default function FixPage({ params, searchParams }: PageProps<"/library/[id]/fix">) {
   return (
     <Suspense fallback={<Spinner className="m-12" />}>
-      <FixData params={params} />
+      <FixData params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function FixData({ params }: Pick<PageProps<"/library/[id]/fix">, "params">) {
+async function FixData({ params, searchParams }: PageProps<"/library/[id]/fix">) {
   await connection();
   const { id } = await params;
   const m = await loadMockup(id);
   if (!m.files.includes("preview_plate.jpg") || !m.files.includes("preview_mask.png")) {
     return <p className="m-12 text-muted">This mockup has no template to fix yet. Prepare it first.</p>;
   }
-  return <Fixer m={m} />;
+  return <Fixer m={m} back={mockupHref(m.id, await searchParams)} />;
 }
