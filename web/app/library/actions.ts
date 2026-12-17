@@ -23,6 +23,11 @@ export async function sizeLooksRight(id: number) {
   return run(`/mockups/${id}/size-ok`);
 }
 
+// The blank wall compared with the photo: the AI changed nothing that matters.
+export async function roomLooksRight(id: number) {
+  return run(`/mockups/${id}/room-ok`);
+}
+
 export async function exclude(id: number, reason: string) {
   return run(`/mockups/${id}/exclude`, { reason });
 }

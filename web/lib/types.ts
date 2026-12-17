@@ -8,6 +8,7 @@ export type MockupSummary = {
   state: MockupState;
   confidence: number | null;
   size_only: boolean; // only an estimated size keeps it from Ready: "Size looks right" settles it
+  room_check: boolean; // the AI may have changed the room: "Room looks right" settles it
   issues: string[];
   plate_kind: string | null;
   approved: boolean;

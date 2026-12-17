@@ -236,13 +236,21 @@ def size_only(m: Mockup) -> bool:
     return m.state == "needs_fix" and "wall_too_tall" not in rest and score(rest)[1] == "ready"
 
 
-def accept_size(m: Mockup) -> None:
-    """The admin has seen that the size looks right: those notes are accepted, for later preparations too, and the
+def room_check(m: Mockup) -> bool:
+    """Whether the plate check alone says the AI changed the room, which a look at both pictures settles. Not for a
+    room with no AI copy at all (every reply reframed): its wall may still have the old wallpaper. Nor for one the admin
+    excluded."""
+    changed = "plate_changed_room" in (m.issues_json or []) and m.plate_kind in ("clean", "upscaled")
+    return changed and m.state in ("needs_fix", "excluded") and m.excluded_by is None
+
+
+def accept(m: Mockup, issues: set[str]) -> None:
+    """The admin has judged these issues fine on the pictures: they're accepted, for later preparations too, and the
     mockup is scored without them. Nothing is prepared again, as nothing in the picture changes."""
-    notes = sorted(set(m.issues_json) & SIZE_NOTES)
+    notes = sorted(set(m.issues_json) & issues)
     fix = dict(m.fix_json or {})
     m.fix_json = validate(fix | {"accept": [*(fix.get("accept") or []), *notes]})
-    m.issues_json = [i for i in m.issues_json if i not in SIZE_NOTES]
+    m.issues_json = [i for i in m.issues_json if i not in issues]
     metrics = dict(m.metrics_json or {})
     m.metrics_json = metrics | {"issues_cleared": sorted({*(metrics.get("issues_cleared") or []), *notes})}
     m.confidence, m.state = score(m.issues_json)

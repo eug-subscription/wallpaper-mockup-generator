@@ -310,6 +310,50 @@ def test_api_size_looks_right_never_passes_a_real_fault(client, issue):
     assert client.post(f"/mockups/{mid}/size-ok").status_code == 409
 
 
+def changed_room(issues=("ceiling_estimated", "plate_changed_room"), **kw) -> int:
+    mid = add(**{"state": "needs_fix", "template_dir": "mockups/1", "plate_kind": "upscaled", "confidence": 0.6} | kw)
+    with dbmod.session() as s:
+        s.get(Mockup, mid).issues_json = list(issues)
+    return mid
+
+
+def test_api_room_looks_right_settles_a_false_alarm(client):
+    mid = changed_room(fix_json={"strokes": [{"mode": "add", "r": 0.01, "points": [[0.5, 0.5]]}]})
+    assert client.get(f"/mockups/{mid}").json()["room_check"]
+    assert client.post(f"/mockups/{mid}/approve").status_code == 409
+    card = client.post(f"/mockups/{mid}/room-ok").json()
+    assert (card["state"], card["issues"], card["approved"]) == ("ready", ["ceiling_estimated"], False)
+    assert not card["room_check"] and client.queued == []  # the picture stays, so nothing is prepared again
+    assert client.post(f"/mockups/{mid}/room-ok").status_code == 409
+    assert client.post(f"/mockups/{mid}/approve").json()["selectable"]
+    with dbmod.session() as s:
+        m = s.get(Mockup, mid)
+        assert "plate_changed_room" in Fix.from_json(m.fix_json).cleared()  # and at the next preparation
+        assert m.fix_json["strokes"] and m.metrics_json["issues_cleared"] == ["plate_changed_room"]
+
+
+def test_api_room_looks_right_leaves_everything_else_that_is_wrong(client):
+    mid = changed_room(["edge_leak", "plate_changed_room"], state="excluded", plate_kind="clean")  # by its score
+    card = client.post(f"/mockups/{mid}/room-ok").json()
+    assert (card["state"], card["issues"]) == ("needs_fix", ["edge_leak"])
+    assert client.post(f"/mockups/{mid}/approve").status_code == 409
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"plate_kind": "original"},  # no AI copy to compare: the old wallpaper may still be on the wall
+        {"issues": ["edge_leak"]},
+        {"state": "excluded", "excluded_by": "me"},
+        {"state": "preparing"},
+    ],
+)
+def test_api_room_looks_right_is_only_for_that_check(client, kw):
+    mid = changed_room(**kw)
+    assert not client.get(f"/mockups/{mid}").json()["room_check"]
+    assert client.post(f"/mockups/{mid}/room-ok").status_code == 409
+
+
 def test_api_exclude_then_prepare_clears_it(client):
     mid = add(state="ready", template_dir="mockups/1")
     assert client.post(f"/mockups/{mid}/exclude", json={"reason": "not our style"}).json()["state"] == "excluded"

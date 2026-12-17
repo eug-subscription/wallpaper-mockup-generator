@@ -5,11 +5,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
 import { KIND_LABEL, PREP_COST, TIME_ZONE, fileName, kindOf, timeUntil, title } from "@/lib/display";
-import { BLOCKING, ISSUES, STATE_COLOR, STATE_LABEL, inchesText, issueLabel } from "@/lib/issues";
+import { BLOCKING, STATE_COLOR, STATE_LABEL, inchesText, issueHelp, issueLabel } from "@/lib/issues";
 import type { Place } from "@/lib/library-tabs";
 import { settle } from "@/lib/settle";
 import { fileUrl, type ActionResult, type MockupDetail } from "@/lib/types";
-import { approve, exclude, newPlate, prepare, saveFix, sizeLooksRight } from "../actions";
+import { approve, exclude, newPlate, prepare, roomLooksRight, saveFix, sizeLooksRight } from "../actions";
 
 const VIEWS = [
   { id: "preview_pattern.jpg", label: "Pattern", full: "render_pattern.jpg" },
@@ -45,6 +45,17 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
     <>
       <dt className="text-muted">{label}</dt>
       <dd className="tabular-nums">{children}</dd>
+    </>
+  );
+}
+
+function IssueHelp({ code, plateKind }: { code: string; plateKind: string | null }) {
+  const help = issueHelp(code, plateKind);
+  if (!help) return null;
+  return (
+    <>
+      <span className="text-muted">{help.detail}</span>
+      {help.fix && <span className="text-muted">Fix: {help.fix}</span>}
     </>
   );
 }
@@ -225,6 +236,23 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
         </section>
 
         <aside className="flex flex-col gap-4">
+          {m.room_check && (
+            <Card>
+              <Card.Header>
+                <Card.Title>Is the room still the same?</Card.Title>
+                <Card.Description>
+                  Compare Blank wall with Original photo. Leaves, rugs and other fine textures may look slightly
+                  different. Nothing should be added, missing or moved.
+                </Card.Description>
+              </Card.Header>
+              <Card.Content className="gap-2">
+                <Button fullWidth isPending={pending} onPress={() => run(() => roomLooksRight(m.id))}>
+                  Room looks right
+                </Button>
+                <p className="text-xs text-muted">If it doesn’t, press Redo blank wall or exclude the room.</p>
+              </Card.Content>
+            </Card>
+          )}
           {m.size_only && (
             <Card>
               <Card.Header>
@@ -355,8 +383,7 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
                           </Chip>
                         )}
                       </span>
-                      {ISSUES[code] && <span className="text-muted">{ISSUES[code].detail}</span>}
-                      {ISSUES[code]?.fix && <span className="text-muted">Fix: {ISSUES[code].fix}</span>}
+                      <IssueHelp code={code} plateKind={m.plate_kind} />
                     </li>
                   ))}
                 </ul>

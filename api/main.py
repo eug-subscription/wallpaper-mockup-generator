@@ -109,6 +109,7 @@ def summary(m: Mockup) -> dict[str, Any]:
         "in_drive": m.in_drive,
         "fixed": bool(set(m.fix_json or {}) - {"accept"}),  # changed by hand, not only judged fine
         "size_only": library.size_only(m),
+        "room_check": library.room_check(m),
         "excluded_by_admin": m.excluded_by is not None,
         "error": m.error,
         "template_version": m.template_version,
@@ -224,9 +225,22 @@ def size_ok(mockup_id: int, db: Db, user: User) -> dict:
     m = _mockup(db, mockup_id)
     if not library.size_only(m):
         raise HTTPException(409, "this room has something else to fix")
-    library.accept_size(m)
+    library.accept(m, library.SIZE_NOTES)
     m.fixed_by, m.fixed_at = user, now()
     products.audit(db, user, "mockup.size_ok", "mockup", m.id)
+    return summary(m)
+
+
+@router.post("/mockups/{mockup_id}/room-ok")
+def room_ok(mockup_id: int, db: Db, user: User) -> dict:
+    """ "Room looks right": the blank wall compared with the photo, a false alarm of the plate check. Whatever else is
+    wrong stays; without anything, the mockup becomes Ready and approving is next."""
+    m = _mockup(db, mockup_id)
+    if not library.room_check(m):
+        raise HTTPException(409, "this room isn't waiting for that check")
+    library.accept(m, {"plate_changed_room"})
+    m.fixed_by, m.fixed_at = user, now()
+    products.audit(db, user, "mockup.room_ok", "mockup", m.id)
     return summary(m)
 
 

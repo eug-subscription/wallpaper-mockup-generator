@@ -35,9 +35,9 @@ export const ISSUES: Record<string, Issue> = {
     fix: DRAG_CORNERS,
   },
   plate_changed_room: {
-    label: "AI changed the room",
-    detail: "While removing the old wallpaper, the AI seems to have changed something else in the photo.",
-    fix: "Compare Blank wall with Original photo. Press Redo blank wall to try again, or exclude the room.",
+    label: "AI may have changed the room",
+    detail: "While removing the old wallpaper, the AI may have changed something else in the photo.",
+    fix: "Compare Blank wall with Original photo. If something is different, press Redo blank wall or exclude the room.",
   },
   plate_failed: {
     label: "Blank wall not made",
@@ -112,6 +112,24 @@ export const BLOCKING = new Set([
   "edge_sliver",
   "surfaces_missing",
 ]);
+
+// The same check on a wall that was plain already: there was no wallpaper to remove, the AI only made a sharper copy of
+// the photo (owner, 17 Dec 2026). Or it has no copy to compare, as the AI kept changing the photo's shape.
+const CHANGED_ROOM: Record<string, Partial<Issue>> = {
+  upscaled: {
+    detail:
+      "The wall was already plain, so the AI only made a sharper copy of the photo. Something in the copy may be different.",
+  },
+  original: {
+    detail: "The AI kept changing the photo’s shape, so the original photo is used as it is.",
+    fix: "Press Redo blank wall to try again, or exclude the room.",
+  },
+};
+
+export function issueHelp(code: string, plateKind: string | null): Issue | undefined {
+  const issue = ISSUES[code];
+  return issue && code === "plate_changed_room" ? { ...issue, ...CHANGED_ROOM[plateKind ?? ""] } : issue;
+}
 
 export function issueLabel(code: string): string {
   return ISSUES[code]?.label ?? code.replaceAll("_", " ");
