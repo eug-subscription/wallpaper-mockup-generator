@@ -34,6 +34,7 @@ from engine.prep.mask import (
     wall_gaps,
 )
 from engine.prep.plate import (
+    ALIGN_FULL,
     PLATE_ASKS,
     UPSCALE_PROMPT,
     Verification,
@@ -420,6 +421,7 @@ def prepare_mockup(
     plate = original
     plate_kind = "original"
     regapped = False  # the plate's wall between leaves was cleaned too (check_gaps)
+    drifted = False  # the plate had things in another place, so the original was lined up with it (align)
     if edited is not None:
         if needs_clean:
             g = max(3, round(0.03 * max(sh, sw)))
@@ -455,6 +457,7 @@ def prepare_mockup(
         pw, ph = edited.shape[1], edited.shape[0]
         weight = cv2.GaussianBlur(cv2.resize(keep.astype(np.float32), (pw, ph)), (0, 0), 0.01 * max(pw, ph))
         photo_at, metrics["plate_drift"] = align(photo, edited, keep)
+        drifted = metrics["plate_drift"] >= ALIGN_FULL
         plate = restore_colours(edited, photo_at, weight)
         regapped = photo is not original
         metrics["plate_gaps"] = regapped
@@ -469,8 +472,15 @@ def prepare_mockup(
         plants_p = upsample(_union(seg[FOLIAGE], PROTECT_MIN_SCORE, shape), (pw, ph))
         others_p = upsample(_union(seg["ceiling"] + seg["floor"], SURFACE_MIN_SCORE, shape), (pw, ph))
         lamps_p = upsample(_union(seg[LAMP], PROTECT_MIN_SCORE, shape), (pw, ph))
-        # a key recorded on the plate with the old wall between the leaves would leave those gaps bare: ask again
-        keyed = _key(ai, plate, paper_on, walls_p, plants_p, others_p, lamps_p, metrics, variant=int(regapped))
+        # a key recorded on the plate with the old wall between the leaves would leave those gaps bare, and one on a
+        # plate with doubled outlines has the paper's edge in the old place: ask again. Should the new key fail after
+        # a drift, the one there was is still better than none
+        variants = [int(regapped) + 2, int(regapped)] if drifted else [int(regapped)]
+        for v_key in variants:
+            keyed = _key(ai, plate, paper_on, walls_p, plants_p, others_p, lamps_p, metrics, variant=v_key)
+            if keyed is not None:
+                break
+        metrics["key_variant"] = v_key
         del walls_p, plants_p, others_p, lamps_p
         if keyed is None:
             issues.append("key_failed")

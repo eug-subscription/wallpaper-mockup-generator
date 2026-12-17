@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
+from engine.ai import AIError
 from engine.prep import describe, pipeline
 from engine.prep.pipeline import PLATE_ASKS, check_gaps, prepare_mockup
 from engine.prep.plate import verify
@@ -166,8 +167,9 @@ def test_a_new_plate_is_a_new_one_and_is_then_kept(room, tmp_path):
     assert (len(ai.plates), len(ai.keys), sam.asked) == asked
 
 
-def test_a_ghosted_mockup_is_put_right_for_free(room, tmp_path, monkeypatch):
-    """365 and 369: prepared again, the recorded plate, masks and key are replayed, and the colours line up."""
+def test_a_ghosted_mockup_is_put_right_with_one_new_key(room, tmp_path, monkeypatch):
+    """365 and 369: prepared again, the recorded plate and masks are replayed and the colours line up. Only the key is
+    asked again, once: the recorded one was painted on the doubled outlines (Kitchen in California's wall edge)."""
     shifted = cv2.warpAffine(room.clean, np.float32([[1, 0, 0], [0, 1, 2]]), (W, H), borderMode=cv2.BORDER_REPLICATE)
     ai, sam = Model(lambda n: shifted), Sam(room)
 
@@ -178,14 +180,39 @@ def test_a_ghosted_mockup_is_put_right_for_free(room, tmp_path, monkeypatch):
     with monkeypatch.context() as before:
         before.setattr(pipeline, "align", lambda photo, edited, keep: (photo, 0.0))
         ghosted = prepare()
-    asked = ai.described, len(ai.plates), len(ai.keys), sam.asked
+    asked = ai.described, len(ai.plates), sam.asked
+    assert ai.keys == [1]  # 1 for the gaps between the leaves (above); 2 is added for the drift
     p = prepare()
-    assert (ai.described, len(ai.plates), len(ai.keys), sam.asked) == asked
+    assert (ai.described, len(ai.plates), sam.asked) == asked and ai.keys == [1, 3]
+    prepare()
+    assert (ai.described, len(ai.plates), sam.asked) == asked and ai.keys == [1, 3]  # and from then on it's free
     assert p.metrics["plate_drift"] == pytest.approx(4, abs=1)  # plate px, twice the photo's
     want = cv2.resize(shifted, (W * 2, H * 2), interpolation=cv2.INTER_CUBIC)
     bar = np.s_[520:580, 1500:1580]  # the window's bar, well away from the wall
     off = lambda q: np.abs(q.plate[bar].astype(int) - want[bar]).mean()  # noqa: E731
     assert off(p) < off(ghosted) / 2
+
+
+def test_the_old_key_is_kept_when_a_new_one_fails(room, tmp_path, monkeypatch):
+    shifted = cv2.warpAffine(room.clean, np.float32([[1, 0, 0], [0, 1, 2]]), (W, H), borderMode=cv2.BORDER_REPLICATE)
+
+    class NoNewKey(Model):
+        def edit_image(self, image, instruction, size="4K", variant=0):
+            if "chroma-key" in instruction and variant == 3:
+                self.keys.append(variant)
+                raise AIError("refused")
+            return super().edit_image(image, instruction, size, variant)
+
+    ai, sam, record = NoNewKey(lambda n: shifted), Sam(room), Record(tmp_path / "record")
+    p = prepare_mockup(room.photo, RecordedSegmenter(sam, record), ai=RecordedAI(ai, record))
+    assert ai.keys == [3, 3, 1]  # the new key and its retry, then the old one
+    assert p.metrics["matte"] == "key" and "key_failed" not in p.issues
+
+
+def test_a_plate_in_place_keeps_its_key(room, tmp_path):
+    ai, sam = Model(lambda n: room.clean), Sam(room)
+    p = prepare_mockup(room.photo, sam, ai=ai)
+    assert p.metrics["plate_drift"] < 2 and ai.keys == [1]
 
 
 def test_a_wall_taller_than_its_ceiling_is_put_right_or_flagged(room, monkeypatch):
