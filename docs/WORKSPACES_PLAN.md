@@ -86,6 +86,9 @@ Nothing for them to do in Google Cloud. Nothing is written to their Drive until 
 
   Then: the new domain's redirect addresses on the OAuth client, and the domain on the Picker key. Check before saving that the change doesn't send the app to Google's review: it shouldn't, with no logo and only non-sensitive scopes.
 - **The robot account needs nothing.** Its address shows the project's ID, wallpaper-mock-ups-generator, not Funky.
+- **The project stays where it is**, owned by the shop's Google account (owner, 18 Dec 2026, asked). Its owner isn't shown to anyone, and a new project would mean a new OAuth client, Picker key and robot account: Funky's Drive connected again and its library folder shared again. Two small changes instead:
+  - **The owner's own account as a second Owner** (IAM & Admin → IAM → Grant access → Owner). Ops sign in as the shop's account every day, and an Owner can change or delete what every workspace's sign-in depends on. Once the owner has checked he can do everything as himself, the shop's account can drop to Viewer or leave the project; nothing in the app depends on it being there.
+  - **The support email** on Google's screens: Google offers only the signed-in Owner's own address or a Google Group they manage. So either the owner's own address, or a free Google Group made for it.
 
 ## Build, step by step
 Each step goes live on its own. Funky sees no change until step 2, and then only the sign-in switch above and its workspace's name in the top bar.
@@ -140,6 +143,7 @@ About 4–5 days of build in all.
 2. **The spending cap:** wanted or not, and how much a month.
 3. **The first new workspace:** its name, its members' Google addresses, its Etsy and Shopify shop names, and whether it wants the measuring guides. Selling on only one of Etsy and Shopify isn't in this plan; it's a small addition if they need it.
 4. **A domain not tied to Funky,** if the Google screens should be neutral before the new shop signs in (recommended).
+5. **Your own account as a second Owner of the Google Cloud project** (Google, above): any time before step 4.
 
 ## Not in this plan
 - Sign-up by shops themselves; billing shops; roles inside a workspace.
