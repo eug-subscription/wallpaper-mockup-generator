@@ -2,7 +2,7 @@
 
 Separate from the phases (owner, 18 Dec 2026). Goal: other shops sign in to the same app and make their own mockup library and products, on the same server and the same kie.ai and fal.ai accounts, without seeing anything of each other.
 
-**Status (18 Dec 2026):** plan written and reviewed ([review](reports/workspaces-plan-review-2026-12-18.md)). Claude checked the review against the code; its confirmed points are folded in below, and the ones that were wrong are noted in the review. Nothing built. Waiting for the owner's go-ahead and the items in "Needed from the owner".
+**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. Nothing built. Waiting for the owner's go-ahead and the items in "Needed from the owner".
 
 ## Owner's to-do
 Tick each one off here when it's done. Claude reminds the owner of what's open at the start of each step.
@@ -58,11 +58,11 @@ Tick each one off here when it's done. Claude reminds the owner of what's open a
 | Saved AI answers (the cache) | |
 
 ## How the separation holds
-1. **Every request names its workspace.** The web app sends the signed-in address, as now. The API finds that address's workspace (for an admin, the one they opened) and refuses an address with none, or whose workspace is paused.
+1. **Every request names its workspace.** The web app sends the signed-in address, as now. The API finds that address's workspace (for an admin, the one they opened) and refuses an address with none. A paused workspace's members are refused too, while an admin can still open it to look.
 2. **Every lookup and list stays inside the workspace.** Another workspace's record answers "not found", never "forbidden", so a shop can't even learn it exists. Files too: a product's images are found through the product, never read from disk by the number in the address alone.
 3. **An automatic filter in the database layer, on reads, updates and deletes.** A query on a workspace's tables that doesn't name the workspace finds or changes nothing, so a missed check fails closed. Tested on 18 Dec 2026: SQLAlchemy's usual recipe filters only reads, and one bulk update then changed both workspaces' rows; covering updates and deletes stopped it. Fetching another workspace's record by its internal number came back empty, unless that record was already loaded earlier in the same database session. So a session never serves two workspaces, and API routes look records up by number, not by internal id. The worker and the admin page opt out explicitly, where they need every workspace.
 4. **Each workspace numbers its own records.** Every number the browser sees (products, mockups, slots, errors) is counted per workspace from 1, so numbers never jump because someone else was busy. Each comes from a counter on the workspace, so a number is never used twice, even after a mockup leaves Drive or an old alert is pruned. The file names the browser sees use these numbers too, Swap's previews included. Funky's numbers and file names are today's, so every existing link keeps working. Internal numbers (folders on disk, jobs) never leave the server.
-5. **Images are cached per workspace.** The browser keeps images for a year by their address, and two workspaces each have a product 1. Every image address carries a random tag of its workspace (not its number), so switching workspaces in one browser never shows another's cached image.
+5. **Images are cached per workspace.** The browser keeps images for a year by their address, and two workspaces each have a product 1. Every image address carries a random tag of its workspace (not its number), so switching workspaces in one browser never shows another's cached image. The server checks the tag: an address whose tag isn't the open workspace's answers "not found", and the browser is told not to keep that answer. Otherwise a tab left open on another workspace could fetch the newly open workspace's image under its own address, and the browser would keep it there for a year.
 6. **Each workspace keeps its own saved AI answers.** If two shops uploaded the same file, the second would otherwise get a free, instant answer and could guess someone had used it.
 7. **A library folder only from the workspace's own picker.** The app checks the folder with the workspace's own Drive connection, which only sees folders that workspace's Google account picked, so a typed-in folder ID of someone else's is refused. It checks that it's a folder, not that files can be added: a library folder may be shared with the shop read-only.
 8. **Server-wide figures stay out of a workspace's answers.** kie.ai's balance, disk space and the live version are left out by the API, not only hidden on the screens.
@@ -81,13 +81,15 @@ The limit: the separation is in the code, not in separate databases, so it's as 
 - **An admin looking at a workspace's bell** doesn't mark its errors read for its members.
 - **Spending cap (proposed):** an optional monthly limit per workspace, set on the admin page. Empty means no limit. When it's reached:
   - **Refused**, with "This month's AI budget is used up: ask your admin": preparations (Prepare, Prepare the next, the Failed tab's prepare again, Redo blank wall, a fix that changes where the paper goes) and picks (New product, Try again). Checked when asked and again as each job starts, so a batch stops at the limit; only the jobs already running go over (two preparations, about $0.30).
+  - **Jobs already queued** that find the limit reached as they start stop cleanly, not as failed jobs. The mockup goes back to "Not prepared" with the reason, and there's one alert for the batch, not one per photo (a failed job's alert is keyed by its arguments, so 30 refused preparations would otherwise make 30 alerts).
   - **Auto-prepare** skips new photos quietly, with one alert rather than one per photo.
   - **Still allowed:** fixes that reuse the saved AI answers (free), renders, Swap previews, and Save, with the Shopify draft (owner, 18 Dec 2026).
 
 ## Admin page (`/admin`)
 For platform admins only; for anyone else it answers "not found".
-- **Workspaces:** each with how far its setup has got (Drive, folders, photos, approved rooms, products) and this month's spending. Create, rename, add or remove members, set the cap, **Pause** (its members can't sign in, and its library isn't synced or prepared).
-- **Open** shows a workspace as its members see it, with a bar saying which workspace is open. Each page remembers the workspace it was opened in, so an action from a tab left open on another workspace is refused with "This tab shows another workspace: reload it", never applied to the wrong one.
+- **Workspaces:** each with how far its setup has got (Drive, folders, photos, approved rooms, products) and this month's spending. Create, rename, add or remove members, set the cap.
+- **Pause:** its members can't sign in, and its library isn't synced or prepared. Jobs already queued check it as they start and stop cleanly, as at the spending cap. An admin can still open a paused workspace.
+- **Open** shows a workspace as its members see it, with a bar saying which workspace is open. Each page remembers the workspace it was opened in, so an action from a tab left open on another workspace is refused with "This tab shows another workspace: reload it", never applied to the wrong one. That covers every action: buttons, New product's upload, and Connect Drive (a plain link today).
 - **Costs:** every workspace's spending side by side, the total, and kie.ai's balance.
 - **Errors:** every workspace's, each labelled with its workspace and with the full detail, and the server's own.
 - **Server:** live version, AI models, disk space (moved from Settings › System).
@@ -101,7 +103,7 @@ For platform admins only; for anyone else it answers "not found".
 2. **Pick the output folder**, where saved products go.
 3. **Pick the library folder.** Inside it: "For murals", "For patterns" and, if wanted, "Universal".
 4. **Share the library folder with the app's robot address as Viewer.** The page shows the address with a Copy button. Picking alone doesn't let the app read the photos inside (Google's `drive.file` access gives the folder, not what's in it), and the wider access would need a paid Google security review.
-5. **Check.** Using the robot account, the app says what it found ("112 photos in For murals, 80 in For patterns") and starts the first sync.
+5. **Check.** Using the robot account, the app says what it found ("112 photos in For murals, 80 in For patterns") and starts the first sync. Rooms are only ever picked from those three subfolders, so Check warns about photos anywhere else ("14 photos outside the subfolders won't be used"), and those aren't offered for preparation: they'd cost money and never be picked.
 6. **Shop names** for Etsy and Shopify.
 7. **Review designs:** one pattern and one mural, read like an uploaded design (its turn, 16-bit and transparent files). The library cards show each room with them; until then, with the checkerboard. Set them before preparing: a change later applies to rooms prepared from then on.
 8. **Prepare** photos in the Library, about $0.15 each on the shared accounts.
@@ -135,7 +137,7 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 - **API.**
   - Reads `ADMIN_EMAILS` from this step: until step 2 those addresses work in Funky's workspace and any other is refused, as today.
   - The workspace from the signed-in address; every lookup by number within it; the automatic filter on reads, updates and deletes.
-  - Numbers, and file names made from them, in every answer. A product's files are found through the product. Image addresses carry the workspace's tag.
+  - Numbers, and file names made from them, in every answer. A product's files are found through the product. Image addresses carry the workspace's tag, and the server checks it.
 - **Worker.**
   - One Drive sync job per workspace with a library folder, so one shop's unreadable folder never stops another's sync, and its error goes to that shop. **Sync with Drive** syncs only the shop's own.
   - Thumbnails of photos not prepared yet: one job per workspace (one job for the whole app today).
@@ -149,13 +151,16 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 - **Rules and docs.** CLAUDE.md gets a non-negotiable: a workspace never sees, or learns of, another's data, and every route has a two-workspace test. HANDOVER §4.4–§4.7 updated.
 - **Done when:** every test passes, the two-workspace tests included, and the live app is unchanged for Funky: same links, library, products and costs.
 
-### Step 2: sign-in and Settings (about 1½ days)
+### Step 2: sign-in, members and Settings (about 2 days)
 - **Sign-in:** platform admins and members (kept by the API; the web app still never touches the database). Membership is checked at sign-in and by the API on every request, so an address that's removed gets the sign-in page at its next click, as now. The web app doesn't ask the API again for every image.
+- **The sign-in page when access is refused:** the app sends a refused address to the sign-in page with the reason ("You no longer have access", "This workspace is paused"), and the page always opens, with Sign out and Use another account. Today the web app sends anyone it counts as signed in away from the sign-in page. Once it only sees the session cookie (valid 30 days), a removed member would bounce between the sign-in page and the app for good.
+- **`/admin`, first part:** Workspaces and Members. Create and rename a workspace, add and remove members (an address still in `ADMIN_EMAILS` included, for the switch), and open a workspace. Needed now for the switch in "Owner's to-do" and for this step's test workspace.
+- **Stale tabs:** every action checks the workspace its page was opened in, New product's upload and Connect Drive included (above).
 - **Connect Drive** remembers which workspace started it, so switching workspace half-way can't attach Drive to the wrong one.
 - **Top bar:** the workspace's name. For admins: which workspace is open, and a switch.
 - **Settings:**
   - Google Drive per workspace, as now.
-  - Library: pick the folder, the robot address with Copy, and Check; changing it asks first (above).
+  - Library: pick the folder, the robot address with Copy, and Check, with its warning about photos outside the subfolders; changing the folder asks first (above).
   - Shop names.
   - Review designs: upload a pattern and a mural.
 - **Funky's names out of the code:**
@@ -165,9 +170,9 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 - **A workspace with no library folder yet:** Library and New product say what to set up first.
 - **Done when:** a test workspace goes from empty, through Settings, to an approved room and a product in review, locally (no Save on localhost: local Drive is real), and sees nothing of Funky's.
 
-### Step 3: costs, errors and the admin page (about 1 day)
+### Step 3: costs, errors and the rest of the admin page (about 1 day)
 - Costs and the bell per workspace. kie.ai's balance, disk space, the live version, the AI models and errors no workspace caused move to `/admin`, and out of the API's answers to workspaces.
-- `/admin`: Workspaces (with Pause), Costs, Errors, Server; the spending cap.
+- `/admin`, the rest: Costs, Errors, Server; Pause and the spending cap on each workspace, with queued jobs that stop cleanly and one alert per batch.
 - **Done when:** each workspace sees only its own spending and errors; `/admin` shows both, labelled; anyone else gets "not found" there.
 
 ### Step 4: the first new workspace (owner and its members; about ½ day of Claude's time)
@@ -209,4 +214,4 @@ The things to do in Google Cloud and on Elestio are in "Owner's to-do", at the t
 ## References
 - Drive scopes (`drive.file` is non-sensitive; `drive.readonly` is restricted and needs a security assessment): https://developers.google.com/workspace/drive/api/guides/api-specific-auth
 - Picking a folder under `drive.file` gives the folder, not its files (community reports, not stated by Google): https://groups.google.com/g/google-apps-script-community/c/_W-NKbttfbo
-- Plan review and Claude's check of it: [reports/workspaces-plan-review-2026-12-18.md](reports/workspaces-plan-review-2026-12-18.md)
+- Plan review and Claude's check of it: [reports/workspaces-plan-review-2026-12-18.md](reports/workspaces-plan-review-2026-12-18.md); round 2, every point confirmed: [reports/workspaces-plan-review-round2-2026-12-18.md](reports/workspaces-plan-review-round2-2026-12-18.md)
