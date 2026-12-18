@@ -4,6 +4,26 @@ Separate from the phases (owner, 18 Dec 2026). Goal: other shops sign in to the 
 
 **Status (18 Dec 2026):** plan written, nothing built. Waiting for the owner's go-ahead and the items in "Needed from the owner".
 
+## Owner's to-do
+Tick each one off here when it's done. Claude reminds the owner of what's open at the start of each step.
+
+**Any time before the first new shop signs in (step 4):**
+- [ ] **Add your own Google account as a second Owner of the Google Cloud project** (about 2 minutes). Signed in as the shop's account, in the Google Cloud console: IAM & Admin → IAM → **Grant access** → your account → role **Owner** → Save.
+  - Why: ops sign in as the shop's account every day, and an Owner can change or delete the sign-in setup. Once other shops use the app, a mistake there would lock out every shop, not only Funky.
+- [ ] **Change the support email shown on Google's sign-in screen.** It's the shop's address now, so another shop's people could see it. Signed in as yourself: Google Auth Platform → **Branding** → **User support email** → your own address, or a free Google Group made for it (such as "mockups support") → Save.
+  - Google offers only the signed-in Owner's own address or a Google Group that Owner manages, hence signing in as yourself first.
+  - Before saving, check the page doesn't say the change needs Google's review. It shouldn't: no logo, only non-sensitive scopes.
+
+**After you've checked you can do everything in Google Cloud as yourself:**
+- [ ] **Reduce the shop's account to Viewer, or remove it from the project:** IAM & Admin → IAM → the shop's account → pencil → role **Viewer** (or the bin to remove it). Nothing in the app needs it there.
+
+**At step 2 (Claude says when):**
+- [ ] **On Elestio, set `ADMIN_EMAILS` to the shop's account and your own**, comma-separated.
+- [ ] **On `/admin`, add the shop's account to Funky's members**, then take it out of `ADMIN_EMAILS` on Elestio.
+
+**Before step 4, optional but recommended:**
+- [ ] **A domain not tied to Funky, and neutral Google branding** (Google, below).
+
 ## What the owner decided (18 Dec 2026)
 - **Workspaces in one app**, not a separate copy per shop: a third copy wouldn't fit the 8 GB server, and merging copies later is slow and risky (both databases number their records from 1).
 - **A workspace never sees another's designs, mockups or anything else, and can't tell another exists.** Only the platform admin (the owner) sees every workspace.
@@ -86,9 +106,7 @@ Nothing for them to do in Google Cloud. Nothing is written to their Drive until 
 
   Then: the new domain's redirect addresses on the OAuth client, and the domain on the Picker key. Check before saving that the change doesn't send the app to Google's review: it shouldn't, with no logo and only non-sensitive scopes.
 - **The robot account needs nothing.** Its address shows the project's ID, wallpaper-mock-ups-generator, not Funky.
-- **The project stays where it is**, owned by the shop's Google account (owner, 18 Dec 2026, asked). Its owner isn't shown to anyone, and a new project would mean a new OAuth client, Picker key and robot account: Funky's Drive connected again and its library folder shared again. Two small changes instead:
-  - **The owner's own account as a second Owner** (IAM & Admin → IAM → Grant access → Owner). Ops sign in as the shop's account every day, and an Owner can change or delete what every workspace's sign-in depends on. Once the owner has checked he can do everything as himself, the shop's account can drop to Viewer or leave the project; nothing in the app depends on it being there.
-  - **The support email** on Google's screens: Google offers only the signed-in Owner's own address or a Google Group they manage. So either the owner's own address, or a free Google Group made for it.
+- **The project stays where it is**, owned by the shop's Google account (owner, 18 Dec 2026, asked). Its owner isn't shown to anyone, and a new project would mean a new OAuth client, Picker key and robot account: Funky's Drive connected again and its library folder shared again. Two small changes instead: the owner's own account as a second Owner, and a support email that isn't the shop's (Owner's to-do, at the top).
 
 ## Build, step by step
 Each step goes live on its own. Funky sees no change until step 2, and then only the sign-in switch above and its workspace's name in the top bar.
@@ -122,7 +140,7 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 - **Done when:** each workspace sees only its own spending and errors; `/admin` shows both, labelled; anyone else gets "not found" there.
 
 ### Step 4: the first new workspace (owner and its members; about ½ day of Claude's time)
-- **Owner:** his own account in `ADMIN_EMAILS` on Elestio; the shop's account moved to Funky's members; the new workspace and its members created.
+- **Owner:** everything in "Owner's to-do" ticked off, then the new workspace and its members created on `/admin`.
 - **Its members:** Settings, steps 1–8 above.
 - **Claude:** its measuring-guide templates; watches its first sync, preparations and errors.
 - **Optional, owner:** the neutral Google branding and domain (above).
@@ -143,7 +161,8 @@ About 4–5 days of build in all.
 2. **The spending cap:** wanted or not, and how much a month.
 3. **The first new workspace:** its name, its members' Google addresses, its Etsy and Shopify shop names, and whether it wants the measuring guides. Selling on only one of Etsy and Shopify isn't in this plan; it's a small addition if they need it.
 4. **A domain not tied to Funky,** if the Google screens should be neutral before the new shop signs in (recommended).
-5. **Your own account as a second Owner of the Google Cloud project** (Google, above): any time before step 4.
+
+The things to do in Google Cloud and on Elestio are in "Owner's to-do", at the top.
 
 ## Not in this plan
 - Sign-up by shops themselves; billing shops; roles inside a workspace.
