@@ -1,0 +1,156 @@
+# Workspaces: plan
+
+Separate from the phases (owner, 18 Dec 2026). Goal: other shops sign in to the same app and make their own mockup library and products, on the same server and the same kie.ai and fal.ai accounts, without seeing anything of each other.
+
+**Status (18 Dec 2026):** plan written, nothing built. Waiting for the owner's go-ahead and the items in "Needed from the owner".
+
+## What the owner decided (18 Dec 2026)
+- **Workspaces in one app**, not a separate copy per shop: a third copy wouldn't fit the 8 GB server, and merging copies later is slow and risky (both databases number their records from 1).
+- **A workspace never sees another's designs, mockups or anything else, and can't tell another exists.** Only the platform admin (the owner) sees every workspace.
+- **Each workspace sees its own spending and errors**: those its own actions caused. One admin page shows them for all workspaces.
+- **Each workspace picks its own library folder from its own Google Drive.** A new workspace has none until it picks one.
+- Same server, for now.
+
+## Words
+- **Workspace:** one business using the app. Funky Designs is workspace 1. A workspace can sell under several shop names: Funky's are Lotus Wallpapers on Etsy and Funky Designs on Shopify.
+- **Member:** a Google account that signs in to one workspace. Members can do everything in it, as today.
+- **Platform admin:** the Google accounts in `ADMIN_EMAILS`. They see the admin page and can open any workspace. Until now `ADMIN_EMAILS` meant "who may sign in"; from step 2 it means "platform admin".
+
+## Who signs in with what
+- **Platform admin:** the owner's own Google account, not the shop's. Ops use the shop's account, and as admins they'd see every workspace and the kie.ai balance.
+- **Funky's members:** the shop's Google account, the one Drive is connected as, as today.
+- **A new workspace's members:** the Google accounts its owner gives us. A personal Gmail is fine; no Google Workspace is needed.
+- **The switch, at step 2:** `ADMIN_EMAILS` holds the shop's account and the owner's own. On the admin page the owner adds the shop's account to Funky's members, then takes it out of `ADMIN_EMAILS`. No one is locked out in between.
+
+## What each workspace has, and what's shared
+
+| Each workspace's own | Shared, never shown to a workspace |
+|---|---|
+| Products and their design files | The server and the code |
+| Library: folder, photos, preparations, approvals, fixes | The kie.ai and fal.ai accounts, and kie.ai's balance |
+| Drive connection and output folder | The Google Cloud project (sign-in, Picker) |
+| Settings: pattern repeat, export format, auto-prepare | The robot account that reads library folders (the service account) |
+| Shop names and "How to measure your wall" images | |
+| Review designs, the pattern and mural each library card shows its room with | |
+| Costs, errors under the bell, history log, members | |
+| Saved AI answers (the cache) | |
+
+## How the separation holds
+1. **Every request names its workspace.** The web app sends the signed-in address, as now. The API finds that address's workspace (for an admin, the one they opened) and refuses an address with none.
+2. **Every lookup and list stays inside the workspace.** Another workspace's record answers "not found", never "forbidden", so a shop can't even learn it exists.
+3. **An automatic filter in the database layer.** A query on a workspace's tables that doesn't name the workspace returns nothing, so a missed check fails closed. The worker and the admin page opt out explicitly, where they need every workspace.
+4. **Each workspace numbers its own records.** Every number the browser sees (products, mockups, slots, errors) is counted per workspace from 1, so numbers never jump because someone else was busy. Funky's numbers are today's, so every existing link keeps working. Internal numbers (folders on disk, jobs) never leave the server.
+5. **Each workspace keeps its own saved AI answers.** If two shops uploaded the same file, the second would otherwise get a free, instant answer and could guess someone had used it.
+6. **A library folder only from the workspace's own picker.** The app checks the folder with the workspace's own Drive connection, which only sees folders that workspace's Google account picked. So a typed-in folder ID of someone else's is refused.
+7. **Two workspaces in the tests.** For every API route: the other workspace's numbers answer "not found", lists leave its records out, and no answer contains an internal number. A route without this test doesn't go in (a rule in CLAUDE.md from step 1).
+8. **A check in the browser** as a test second workspace, before each step goes live.
+
+The limit: the separation is in the code, not in separate databases, so it's as strong as points 2–7. That's how most online services do it.
+
+## Spending and errors
+- **A workspace's Costs page** shows only its own calls: preparing its photos, picking rooms for its designs. Totals, cost per product and activity, as now, without the kie.ai balance.
+- **A workspace's bell** shows the errors its actions caused: a photo that failed to prepare, a failed pick, render or Save, its library folder unreadable at a sync, and any app error during one of its members' requests.
+- **Errors no workspace caused** go to the admin page only: low disk, a scheduled job failing for everyone, an error before sign-in.
+- **Spending cap (proposed):** an optional monthly limit per workspace, set on the admin page. When reached, new preparations and picks are refused with "This month's AI budget is used up: ask your admin". Renders and Save cost nothing and carry on. Empty means no limit.
+
+## Admin page (`/admin`)
+For platform admins only; for anyone else it answers "not found".
+- **Workspaces:** each with how far its setup has got (Drive, folders, photos, approved rooms, products) and this month's spending. Create, rename, add or remove members, set the cap. **Open** shows the workspace as its members see it, with a bar saying which workspace is open.
+- **Costs:** every workspace's spending side by side, the total, and kie.ai's balance.
+- **Errors:** every workspace's, each labelled with its workspace, and the server's own.
+- **Server:** live version, AI models, disk space (moved from Settings › System).
+
+## Setting up a new workspace
+**Platform admin**, on `/admin`: create the workspace (its name) and add its members' Google addresses. Optionally set a spending cap.
+
+**Its member**, in Settings:
+1. **Connect Google Drive** as their Google account.
+2. **Pick the output folder**, where saved products go.
+3. **Pick the library folder.** Inside it: "For murals", "For patterns" and, if wanted, "Universal".
+4. **Share the library folder with the app's robot address as Viewer.** The page shows the address with a Copy button. Picking alone doesn't let the app read the photos inside (Google's `drive.file` access gives the folder, not what's in it), and the wider access would need a paid Google security review.
+5. **Check.** The app says what it found ("112 photos in For murals, 80 in For patterns") and starts the first sync.
+6. **Shop names** for Etsy and Shopify.
+7. **Review designs:** one pattern and one mural. The library cards show each room with them; until then, with the checkerboard.
+8. **Prepare** photos in the Library, about $0.15 each on the shared accounts.
+
+Nothing for them to do in Google Cloud. Nothing is written to their Drive until they press Save, as now.
+
+**Measuring guides:** off for a new workspace until Claude draws its two templates with its shop names (`scripts/guide_template.py`, on the Mac, about 30 minutes, no cost). It reuses the owner's background from Figma.
+
+## Google
+- **Shops:** nothing to set up in Google Cloud.
+- **Owner, once (step 4, optional but recommended):** Google's sign-in and Connect Drive screens show the Cloud project's branding. The name, "Mockup Generator", is neutral, but the support email, home page and privacy policy links are the shop's, so a new shop's people would see Funky there. Neutral ones need:
+  - a domain of the owner's not tied to Funky (Google asks for links on domains you own), which also becomes the app's address (setup C, item 11);
+  - a home page and a short privacy page that the app serves itself (Claude drafts them);
+  - a support address not tied to Funky.
+
+  Then: the new domain's redirect addresses on the OAuth client, and the domain on the Picker key. Check before saving that the change doesn't send the app to Google's review: it shouldn't, with no logo and only non-sensitive scopes.
+- **The robot account needs nothing.** Its address shows the project's ID, wallpaper-mock-ups-generator, not Funky.
+
+## Build, step by step
+Each step goes live on its own. Funky sees no change until step 2, and then only the sign-in switch above and its workspace's name in the top bar.
+
+### Step 1: workspaces underneath (about 2 days)
+- **Migration 0008.** A `workspaces` table: name, library folder, shop names, spending cap. Funky is workspace 1, with its settings, Drive connection and library folder (copied once from `MOCKUPS_FOLDER_ID`).
+  - `workspace_id` on mockups, products, renders, settings, the Drive connection (one per workspace), users (members), the history log, AI calls and alerts. Empty on an alert means the admin's.
+  - A per-workspace `number` on mockups, products, renders and alerts; Funky's are today's ids.
+  - A Drive file is unique within a workspace (until now, within the app).
+- **API.** The workspace from the signed-in address; every lookup by number within it; the automatic filter; numbers, not internal ids, in every answer.
+- **Worker.** Drive sync for each workspace that has a library folder; jobs read their workspace from their mockup or product; AI calls recorded with their workspace.
+- **Files.** Per-workspace things go under `workspaces/<id>/`: saved AI answers, review designs, measuring-guide templates. Funky's are moved there, so no AI call is repeated. The mockup, design, render and export folders stay as they are.
+- **Rules and docs.** CLAUDE.md gets a non-negotiable: a workspace never sees, or learns of, another's data, and every route has a two-workspace test. HANDOVER §4.4–§4.7 updated.
+- **Done when:** every test passes, the two-workspace tests included, and the live app is unchanged for Funky: same links, library, products and costs.
+
+### Step 2: sign-in and Settings (about 1½ days)
+- **Sign-in:** platform admins and members (kept by the API; the web app still never touches the database). Checked on every request, so an address that's removed loses access at once, as now.
+- **Top bar:** the workspace's name. For admins: which workspace is open, and a switch.
+- **Settings:**
+  - Google Drive per workspace, as now.
+  - Library: pick the folder, the robot address with Copy, and Check.
+  - Shop names.
+  - Review designs: upload a pattern and a mural.
+- **Funky's names out of the code:** the review screen's shop labels come from the shop names; the Drive hint and the page description become neutral; measuring guides come from the workspace's own templates, and there are none without them.
+- **A workspace with no library folder yet:** Library and New product say what to set up first.
+- **Done when:** a test workspace goes from empty, through Settings, to an approved room and a product in review, locally (no Save on localhost: local Drive is real), and sees nothing of Funky's.
+
+### Step 3: costs, errors and the admin page (about 1 day)
+- Costs and the bell per workspace. kie.ai's balance and workspace-less errors move to `/admin`.
+- `/admin`: Workspaces, Costs, Errors, Server; the spending cap.
+- **Done when:** each workspace sees only its own spending and errors; `/admin` shows both, labelled; anyone else gets "not found" there.
+
+### Step 4: the first new workspace (owner and its members; about ½ day of Claude's time)
+- **Owner:** his own account in `ADMIN_EMAILS` on Elestio; the shop's account moved to Funky's members; the new workspace and its members created.
+- **Its members:** Settings, steps 1–8 above.
+- **Claude:** its measuring-guide templates; watches its first sync, preparations and errors.
+- **Optional, owner:** the neutral Google branding and domain (above).
+
+About 4–5 days of build in all.
+
+## Risks
+| Risk | Mitigation |
+|---|---|
+| A missed check shows one workspace another's data | The layers above: lookups inside the workspace, the automatic filter, per-workspace numbers, two-workspace tests on every route, a browser check per step |
+| New workspaces spend on the owner's kie.ai and fal.ai accounts (a 200-photo library is about $30) | Costs per workspace on `/admin`; the spending cap |
+| A new library's first preparation holds both job slots for hours (200 photos, about 2 hours) | Renders, picks and Save are taken first whenever a slot frees, so they wait at most about a minute; Funky's own preparations wait their turn |
+| Disk fills faster with more libraries (Funky's local data is about 6 GB; the server has 80 GB) | The low-disk alert (5 GB free) on `/admin` |
+| Google's screens show Funky's support email and links to a new shop | Neutral branding (Google, above) before the first new workspace signs in |
+
+## Needed from the owner
+1. **Your own Google account** for `ADMIN_EMAILS`, set by you on Elestio at step 2. Not the shop's.
+2. **The spending cap:** wanted or not, and how much a month.
+3. **The first new workspace:** its name, its members' Google addresses, its Etsy and Shopify shop names, and whether it wants the measuring guides. Selling on only one of Etsy and Shopify isn't in this plan; it's a small addition if they need it.
+4. **A domain not tied to Funky,** if the Google screens should be neutral before the new shop signs in (recommended).
+
+## Not in this plan
+- Sign-up by shops themselves; billing shops; roles inside a workspace.
+- One Google account in several workspaces (admins can open any).
+- Sharing rooms between workspaces.
+
+## Done when
+- Funky works as before, every existing link included.
+- A test workspace, set up from scratch through Settings, sees none of Funky's products, rooms, costs or errors, and nothing that shows Funky exists; and the reverse.
+- The owner sets up the first real new workspace, and its first products are saved to its own Drive.
+
+## References
+- Drive scopes (`drive.file` is non-sensitive; `drive.readonly` is restricted and needs a security assessment): https://developers.google.com/workspace/drive/api/guides/api-specific-auth
+- Picking a folder under `drive.file` gives the folder, not its files (community reports, not stated by Google): https://groups.google.com/g/google-apps-script-community/c/_W-NKbttfbo
