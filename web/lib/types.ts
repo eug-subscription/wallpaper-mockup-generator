@@ -225,7 +225,7 @@ export type AppSettings = { pattern_repeat_in: number; auto_prepare: boolean; ex
 // GET /about: how the app is set up, for Settings (api/about.py)
 export type About = {
   version: { commit: string | null; started_at: string };
-  ai: { provider: string; vision: string[]; image: string; masks: string };
+  ai: { provider: string; vision: string[]; copy: string[]; image: string; masks: string };
   disk: { total: number; free: number; folders: Record<string, number> };
   slots: { slot: number; need: string; label: string }[];
   suits: number;

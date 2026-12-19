@@ -19,6 +19,7 @@ from api.library import get_setting, make_thumbnail, prepare_one, reap_stale, sy
 from api.models import Mockup, Product, Render
 from api.queue import enqueue_prepare, enqueue_render, enqueue_thumbnails, job_status, prepare_job_id, redis
 from api.settings import get_settings
+from api.shopify_text import copy_provider
 from api.storage import cache_dir, mockup_dir, thumb_name
 from engine.ai import AIUnavailable, make_provider
 from engine.prep.segment import FalSam3
@@ -199,9 +200,13 @@ def on_render_failure(job, connection, exc_type, exc_value, tb) -> None:
 
 
 def save_product(product_id: int) -> str:
-    """Save to Drive, then the product's Shopify draft (SHOPIFY_PLAN.md)."""
+    """Save to Drive, then the product's Shopify draft (SHOPIFY_PLAN.md), its text's cost recorded as the product's."""
     return products.save_product(
-        product_id, get_settings().data_dir, products.writer_for, shopify_for=shopify_connection.client_for
+        product_id,
+        get_settings().data_dir,
+        products.writer_for,
+        shopify_for=shopify_connection.client_for,
+        copy_ai=lambda: copy_provider(meter("product", product_id=product_id)),
     )
 
 

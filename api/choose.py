@@ -35,13 +35,14 @@ DESCRIBE_AT_ONCE = 4
 RECENT_PRODUCTS = 20  # the gaps report counts the next best in a folder's latest products
 
 
-def ai_provider(meter=None):
-    """The configured provider; `meter` records its paid calls (api/costs.py)."""
+def ai_provider(meter=None, models: str = ""):
+    """The configured provider; `meter` records its paid calls (api/costs.py). `models`: the chat models to try in
+    order instead of the vision models."""
     s = get_settings()
     return make_provider(
         s.ai_provider,
         kie_api_key=s.kie_api_key.get_secret_value(),
-        vision_model=s.ai_vision_model,
+        vision_model=models or s.ai_vision_model,
         image_model=s.ai_image_model,
         cache_dir=cache_dir(s.data_dir, "ai"),
         meter=meter,

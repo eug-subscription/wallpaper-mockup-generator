@@ -27,7 +27,7 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import choose, shopify_draft
+from api import choose, shopify_draft, shopify_text
 from api.db import session
 from api.drive_write import DriveWriteError, DriveWriter, decrypt
 from api.models import DEFAULT_SETTINGS, AuditLog, DriveConnection, Mockup, Product, Render, Setting, now
@@ -1068,7 +1068,7 @@ def save_product(
     data_dir: Path,
     writer_for: Callable[[DriveConnection], DriveWriter],
     shopify_for: Callable | None = None,
-    write_text: shopify_draft.TextWriter = shopify_draft.stand_in_text,
+    copy_ai: Callable | None = None,
 ) -> str:
     """The worker's Save job: export each approved render not yet in Drive (Etsy in its shape, Shopify square),
     named by its slot number (slot 4: `04-…`, owner, 10 Dec 2026), then upload to `<output folder>/<SKU – name>/
@@ -1083,7 +1083,8 @@ def save_product(
     Each Save also adds the design on its own (`Shopify/00-design.webp`) when it isn't in Drive yet. Then, once
     everything is in Drive, the Shopify step (api/shopify_draft.py) makes or adds to the product's draft: for a product
     whose Drive folder was made while Shopify was connected. A Shopify failure never undoes Drive: the product is saved,
-    and its error says what's left for Save again to finish."""
+    and its error says what's left for Save again to finish. `copy_ai` makes the AI provider that writes its text
+    (api/shopify_text.py), which sees the design at most MAX_DESIGN_SIDE on the long side."""
     with session() as db:
         p = _product(db, product_id)
         if p.status != "saving":
@@ -1225,7 +1226,10 @@ def save_product(
         return "failed"
     with session() as db:
         db.get(Product, product_id).saved_at = now()  # in Drive: Shopify's step can't undo that
-    note = shopify_draft.run(product_id, data_dir, shopify_for, write_text) if shopify_for else None
+    note = None
+    if shopify_for:
+        writer = shopify_text.CopyWriter(copy_ai, resize_long_side(design, choose.MAX_DESIGN_SIDE))
+        note = shopify_draft.run(product_id, data_dir, shopify_for, writer)
     with session() as db:
         p = db.get(Product, product_id)
         p.status = "saved"

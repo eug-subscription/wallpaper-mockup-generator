@@ -70,7 +70,8 @@ function rows(items: ReactNode[]): ReactNode[] {
 
 export function SettingsView({ settings, about }: { settings: AppSettings; about: About }) {
   const { version, ai, disk, exports: ex } = about;
-  const [first, ...rest] = ai.vision;
+  const chat = (models: string[]) =>
+    [PROVIDER[ai.provider] ?? ai.provider, ...models.slice(1).map((m) => `then ${model(m)} if it fails`)].join(" · ");
   const used = Object.values(disk.folders).reduce((a, b) => a + b, 0);
   const folders = Object.entries(disk.folders)
     .filter(([, n]) => n > 0)
@@ -163,11 +164,12 @@ export function SettingsView({ settings, about }: { settings: AppSettings; about
           <Row
             key="vision"
             title="Describing and matching"
-            description={[PROVIDER[ai.provider] ?? ai.provider, ...rest.map((m) => `then ${model(m)} if it fails`)].join(
-              " · ",
-            )}
+            description={chat(ai.vision)}
           >
-            {first && model(first)}
+            {ai.vision[0] && model(ai.vision[0])}
+          </Row>,
+          <Row key="copy" title="Writing the Shopify text" description={chat(ai.copy)}>
+            {ai.copy[0] && model(ai.copy[0])}
           </Row>,
           <Row
             key="image"

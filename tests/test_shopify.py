@@ -1,6 +1,6 @@
-"""Shopify drafts on Save (SHOPIFY_PLAN.md, step 1): the client, the rules for the text and the images' order,
-Settings › Shopify, and Save end to end against a fake shop (tests/fake_shopify.py) with the products' stand-in for
-Drive. Nothing here reaches a real store."""
+"""Shopify drafts on Save (SHOPIFY_PLAN.md, steps 1 and 2): the client, the images' order, Settings › Shopify, and Save
+end to end against a fake shop (tests/fake_shopify.py) with the products' stand-in for Drive and a stand-in for the chat
+model. The listing rules are in tests/test_shopify_text.py. Nothing here reaches a real store or a paid model."""
 
 import json
 import logging
@@ -14,14 +14,20 @@ from api import db as dbmod
 from api import products, shopify_connection, shopify_draft
 from api import shopify as shopify_mod
 from api.models import Product, ShopifyConnection
+from api.settings import get_settings
 from api.shopify import Shopify, ShopifyError, ShopifyUnavailable, ShopifyUnknown, store_domain
-from api.shopify_draft import DESIGN, GUIDE, MATERIALS, clean_text, fixed_blocks, placement, sequence
+from api.shopify_draft import DESIGN, GUIDE, MATERIALS, fixed_blocks, placement, sequence
+from api.shopify_text import GUIDE_ALT, META_ENDING, copy_provider
+from engine.ai import AIUnavailable
 from tests.fake_shopify import FIXED, LOCATION, PUBLICATIONS, STORE, FakeShop
 from tests.test_library import env  # noqa: F401 - a fixture
 from tests.test_products import FakeDrive, app_env, connect_drive, new_product  # noqa: F401 - app_env is a fixture
+from tests.test_shopify_text import good_answer
 from worker import jobs
 
 SHOP_WIDE = ["Mural", "New", "Peel and Stick", "Pre-pasted", "Wallpaper"]
+TITLE = "Blue Wave Mural Wallpaper with Red Sun"
+TAGS = ["Abstract", "Bathroom", "Bedroom", "Blue", "Livingroom", "Office", "Red"]  # the model's, the rooms, the colours
 
 
 # --- the client ------------------------------------------------------------------------------------------------------
@@ -143,7 +149,7 @@ def test_the_images_order():
     assert sequence("01", {"01": 1, DESIGN: 2, MATERIALS: 3, "02": 4})[:4] == ["01", DESIGN, MATERIALS, GUIDE]
 
 
-def test_the_description_and_text():
+def test_the_description():
     model = (
         '<p>This <strong>abstract</strong> one.</p><p>Second.</p><p> </p>\n<div class="p1">👉 PEEL</div>\n<h3>X</h3>'
     )
@@ -151,33 +157,27 @@ def test_the_description_and_text():
     assert shopify_draft.split_description(model) == (2, "👉 PEEL")
     assert shopify_draft.paragraph_html("A **bold** <b> & co") == "<p>A <strong>bold</strong> &lt;b&gt; &amp; co</p>"
 
-    lists = {
-        "tags": ["Blue", "Sale", "Bestseller", "Mural", "Livingroom"],
-        "colours": {"Blue": 1, "Gold": 2},
-        "themes": {"Modern": 3},
-        "methods": {},
-    }
-    raw = {
-        "title": " Blue  Geometry Mural ",
-        "colours": ["blue", "Purple", "Gold", "Blue"],  # Purple isn't the shop's: dropped, never made
-        "themes": ["Space", "modern"],
-        "tags": ["Blue", "Sale", "Bestseller", "A new tag", "Mural", "livingroom"],
-        "subtitle": "word " * 30,
-        "alts": {"01": "A room with a sofa.", "02": "A room with a sofa", "design": "x" * 200},
-    }
-    text = clean_text(raw, lists, {"name": "n"})
-    assert text["title"] == "Blue Geometry Mural"
-    assert (text["colours"], text["themes"]) == (["Blue", "Gold"], ["Modern"])
-    assert text["tags"] == ["Blue", "Livingroom"]  # never Sale, Bestseller or a new one; shop-wide come from the model
-    assert len(text["subtitle"]) <= 70 and text["alts"]["01"] == "A room with a sofa"
-    assert "02" not in text["alts"] and len(text["alts"]["design"]) <= 125  # each different from the others
-
-    stand_in = shopify_draft.stand_in_text
-    assert stand_in({"name": "Desert Dunes", "kind": "mural"}, lists)["title"] == "Desert Dunes Mural Wallpaper"
-    assert stand_in({"name": "Dark Fern Pattern", "kind": "pattern"}, lists)["title"] == "Dark Fern Wallpaper"
-
 
 # --- Save end to end -------------------------------------------------------------------------------------------------
+
+
+class CopyAI:
+    """Stands in for the chat model that writes the text: `answer` changes what it says, `down` makes it fail."""
+
+    def __init__(self):
+        self.prompts, self.sides, self.asked, self.changes, self.down = [], [], [], {}, False
+
+    def describe(self, image, prompt, schema):
+        if self.down:
+            raise AIUnavailable("The AI service is temporarily unavailable")
+        self.prompts.append(prompt)
+        self.sides.append(max(image.shape[:2]))
+        return good_answer(list(schema["properties"]["alts"]["properties"])) | self.changes
+
+    def ask(self, prompt, schema):
+        keys = list(schema["properties"]["alts"]["properties"])
+        self.asked.append(keys)
+        return {"alts": {k: f"Blue wave mural in a later room, number {k}." for k in keys}}
 
 
 @pytest.fixture
@@ -193,8 +193,10 @@ def shop(app_env, monkeypatch):  # noqa: F811
     )
     drive = FakeDrive()
     monkeypatch.setattr(products, "writer_for", lambda conn: drive)
+    ai = CopyAI()
+    monkeypatch.setattr(jobs, "copy_provider", lambda meter: ai)
     connect_drive(key)
-    return SimpleNamespace(client=client, run=run, data_dir=data_dir, key=key, fake=fake, drive=drive)
+    return SimpleNamespace(client=client, run=run, data_dir=data_dir, key=key, fake=fake, drive=drive, ai=ai)
 
 
 def connect_shopify(key: str, fake: FakeShop) -> None:
@@ -241,16 +243,27 @@ def test_first_save_makes_a_draft(shop):
     approve(shop, p, (1, 3, 5))
     p = save(shop, pid)
     assert p["status"] == "saved" and p["error"] is None
-    assert [d["title"] for d in shop.fake.drafts()] == ["Waves Mural Wallpaper"]
+    assert [d["title"] for d in shop.fake.drafts()] == [TITLE]
     d = shop.fake.drafts()[0]
-    assert d["handle"] == "waves-mural-wallpaper"  # named by the copy's title, as on the dev store
-    assert d["descriptionHtml"] == FIXED  # the model's paragraphs gone (no text until step 2), its fixed blocks kept
-    assert sorted(d["tags"]) == SHOP_WIDE and d["seo"] == {"title": "", "description": ""}
+    assert d["handle"] == "blue-wave-mural-wallpaper-red-sun-em1" == sj(pid)["handle"]  # the title's keywords, the SKU
+    body, said = d["descriptionHtml"], good_answer([])
+    assert (
+        body.endswith("</p>" + FIXED) and body.count("<p>") == 4 and "The model's" not in body
+    )  # its fixed blocks kept
+    assert "<strong>blue wave mural wallpaper</strong>" in body and "**" not in body
+    assert d["seo"] == {"title": said["seo_title"], "description": f"{said['meta_sentence']} {META_ENDING}"}
+    assert sorted(d["tags"]) == sorted(SHOP_WIDE + TAGS)
+    fields, entries = d["metafields"], shop.fake.entries
+    assert fields[("custom", "product_short_description")] == said["short_description"]
+    assert fields[("descriptors", "subtitle")] == said["subtitle"]
+    colours = json.loads(fields[("shopify", "color-pattern")])
+    assert [entries["shopify--color-pattern"][x] for x in colours] == ["Blue", "Red"]
+    assert [entries["shopify--theme"][x] for x in json.loads(fields[("shopify", "theme")])] == ["Modern"]
     method = json.loads(d["metafields"][("shopify", "wallpaper-application-method")])
     names = shop.fake.entries["shopify--wallpaper-application-method"]
     assert [names[m] for m in method] == ["Peel & stick", "Pre-pasted", "Vinyl", "Traditional"]  # the four (owner)
-    # the model's short description, subtitle, colour, theme and reviews removed; its other values kept
-    assert set(d["metafields"]) == {("shopify", "wallpaper-application-method"), ("shopify", "material")}
+    # the model's reviews removed; its other values kept
+    assert not {ns for ns, _ in fields} & {"reviews", "loox"} and ("shopify", "material") in fields
     assert [shop.fake.collections[c]["title"] for c in d["collections"]] == ["Blue"]  # out of Bestsellers
     assert d["publications"] == PUBLICATIONS
     assert len(d["variants"]) == 68 and {(v["sku"], v["tracked"]) for v in d["variants"]} == {("EM1", True)}
@@ -269,6 +282,12 @@ def test_first_save_makes_a_draft(shop):
         "EM1-11-how-to-measure.webp",
     ]
     assert all(f["key"] for f in shop.fake.upload_fields)  # every parameter Shopify gave sent with the file
+    alts = {k: shop.fake.files[m]["alt"] for k, m in media.items()}
+    assert alts["01"] == "Blue wave mural in a room, number 01" and alts[DESIGN].endswith("design")
+    assert alts[GUIDE] == GUIDE_ALT and alts[MATERIALS] == "The materials guide"  # fixed; the file's own
+    assert (
+        len(shop.ai.prompts) == 1 and not shop.ai.asked and shop.ai.sides[0] <= 1024
+    )  # one call, never the full design
     assert p["shopify"] == {
         "url": f"https://admin.shopify.com/store/fake-shop/products/{d['id'].rsplit('/', 1)[1]}",
         "status": "DRAFT",
@@ -299,6 +318,8 @@ def test_a_later_save_adds_its_images(shop):
     assert p["status"] == "saved" and p["error"] is None and len(shop.fake.drafts()) == 1
     assert d["media"] == [media[k] for k in ("05", "01", DESIGN, MATERIALS, GUIDE, "02", "04")]  # 03 not back
     assert len(shop.fake.done("UpdateDraft")) == updates  # title, text and SEO untouched
+    assert len(shop.ai.prompts) == 1 and shop.ai.asked == [["02", "04"]]  # a small call, for the new rooms only
+    assert shop.fake.files[media["02"]]["alt"] == "Blue wave mural in a later room, number 02"
 
 
 def test_save_again_finishes_a_draft_without_a_second_copy(shop):
@@ -306,6 +327,7 @@ def test_save_again_finishes_a_draft_without_a_second_copy(shop):
     p = new_product(shop.client, shop.run)
     pid = p["id"]
     approve(shop, p, (1, 2))
+    shop.ai.changes = {"themes": []}
     shop.fake.fail["UpdateDraft"] = ["down"]  # Shopify fails right after the copy
     p = save(shop, pid)
     assert p["status"] == "saved" and "Shopify draft isn't finished" in p["error"]  # Drive saved all the same
@@ -318,10 +340,11 @@ def test_save_again_finishes_a_draft_without_a_second_copy(shop):
     assert p["status"] == "saved" and p["error"] is None and not p["shopify"]["pending"]
     assert len(shop.fake.done("CopyModel")) == 1 and len(shop.fake.drafts()) == 1
     assert len(shop.drive.uploads) == uploads  # nothing new for Drive
-    assert sorted(d["tags"]) == SHOP_WIDE and d["descriptionHtml"] == FIXED
+    assert sorted(d["tags"]) == sorted(SHOP_WIDE + TAGS) and "The model's" not in d["descriptionHtml"]
     # the model's text, colour, theme, short description and subtitle replaced or gone: no theme fits, none is left
-    assert set(d["metafields"]) == {("shopify", "wallpaper-application-method"), ("shopify", "material")}
-    assert len(d["media"]) == 5
+    assert ("shopify", "theme") not in d["metafields"]
+    assert "model" not in d["metafields"][("descriptors", "subtitle")]
+    assert len(d["media"]) == 5 and len(shop.ai.prompts) == 1  # the text kept, not written again
 
 
 def test_a_lost_answer_never_makes_a_second_draft(shop, monkeypatch):
@@ -432,11 +455,12 @@ def test_kept_text_is_checked_against_the_shop_again(shop):
     with dbmod.session() as s:
         row = s.get(Product, pid)
         text = row.shopify_json["text"] | {"colours": ["Gold"], "themes": ["Modern"], "tags": ["Blue", "Floral"]}
+        text["title"] = "Another Mural Wallpaper"
         row.shopify_json = {"store": STORE, "text": text}
     colours = shop.fake.entries["shopify--color-pattern"]
     del colours[next(k for k, v in colours.items() if v == "Gold")]
     shop.fake.tags.remove("Floral")
-    assert shopify_draft.run(pid, shop.data_dir, shopify_connection.client_for) is None
+    assert shopify_draft.run(pid, shop.data_dir, shopify_connection.client_for, writer=None) is None  # nothing to write
     d = shop.fake.products[sj(pid)["product_id"]]
     assert ("shopify", "color-pattern") not in d["metafields"]  # removed, not set to an empty list
     assert ("shopify", "theme") in d["metafields"]
@@ -511,44 +535,51 @@ def test_a_product_saved_before_shopify_gets_no_draft(shop):
     assert p["status"] == "saved" and p["shopify"] is None and not shop.fake.calls
 
 
-def test_text_picks_only_from_the_shop(shop):
-    # step 2's writer stands in here: what it says is kept to the shop's lists before it reaches the draft
+def test_the_chat_model_down_leaves_drive_saved(shop):
     connect_shopify(shop.key, shop.fake)
     p = new_product(shop.client, shop.run)
     pid = p["id"]
     approve(shop, p, (1,))
-    shop.fake.fail["CopyModel"] = ["down"]  # the stand-in's text goes; this product's draft is made below
-    save(shop, pid)
-    with dbmod.session() as s:
-        s.get(Product, pid).shopify_json = {"store": STORE}
+    shop.ai.down = True
+    p = save(shop, pid)
+    assert p["status"] == "saved" and p["renders"][0]["saved"] and not shop.fake.drafts()
+    assert "The AI service is temporarily unavailable" in p["error"] and p["shopify"]["pending"]
+    shop.ai.down = False
+    p = save(shop, pid)
+    assert p["error"] is None and len(shop.fake.drafts()) == 1 and not p["shopify"]["pending"]
 
-    def writer(facts, lists):
-        assert facts["kind"] == "mural" and facts["images"]["01"]["room_type"] == "living"
-        return {
-            "title": "Blue Geometry Mural Wallpaper",
-            "paragraphs": ["A **bold** <design>."],
-            "seo_title": "Blue Geometry Mural",
-            "colours": ["blue", "Purple", "Gold"],
-            "themes": ["Modern", "Space"],
-            "tags": ["Blue", "Sale", "Bestseller", "Brand new", "Geometric", "livingroom"],
-            "short_description": "Short.",
-            "subtitle": "Sub",
-            "alts": {"01": "A living room with blue geometric wallpaper.", DESIGN: "The design"},
-        }
 
-    client_for = shopify_connection.client_for
-    assert shopify_draft.run(pid, shop.data_dir, client_for, write_text=writer) is None
+def test_a_missing_ai_key_leaves_drive_saved(shop, monkeypatch):
+    # the provider is made only once there's something to write: without a key it can't be made at all
+    connect_shopify(shop.key, shop.fake)
+    monkeypatch.setattr(jobs, "copy_provider", copy_provider)
+    monkeypatch.setenv("KIE_API_KEY", "")
+    get_settings.cache_clear()
+    p = new_product(shop.client, shop.run)
+    approve(shop, p, (1,))
+    p = save(shop, p["id"])
+    assert p["status"] == "saved" and p["renders"][0]["saved"] and "KIE_API_KEY is not set" in p["error"]
+
+
+def test_a_taken_url_never_blocks_a_draft(shop):
+    connect_shopify(shop.key, shop.fake)
+    shop.fake.products[shop.fake.pattern]["handle"] = "blue-wave-mural-wallpaper-red-sun-em1"
+    p = new_product(shop.client, shop.run)
+    approve(shop, p, (1,))
+    p = save(shop, p["id"])
     d = shop.fake.drafts()[0]
-    entries = shop.fake.entries
-    colour = json.loads(d["metafields"][("shopify", "color-pattern")])
-    assert [entries["shopify--color-pattern"][x] for x in colour] == ["Blue", "Gold"]
-    assert [entries["shopify--theme"][x] for x in json.loads(d["metafields"][("shopify", "theme")])] == ["Modern"]
-    assert sorted(d["tags"]) == sorted(SHOP_WIDE + ["Blue", "Geometric", "Livingroom"])
-    assert d["descriptionHtml"] == "<p>A <strong>bold</strong> &lt;design&gt;.</p>" + FIXED
-    assert d["metafields"][("descriptors", "subtitle")] == "Sub" and d["seo"]["title"] == "Blue Geometry Mural"
-    media = sj(pid)["media"]
-    assert shop.fake.files[media["01"]]["alt"] == "A living room with blue geometric wallpaper"
-    assert shop.fake.files[media[GUIDE]]["alt"] == ""
+    assert p["error"] is None and d["handle"] == "blue-wave-mural-wallpaper-with-red-sun"  # Shopify's own, of the title
+    assert "The model's" not in d["descriptionHtml"]
+
+
+def test_a_title_the_shop_has_is_asked_for_again(shop):
+    connect_shopify(shop.key, shop.fake)
+    shop.fake.products[shop.fake.pattern]["title"] = "Blue  Wave Mural Wallpaper with Red Sun"
+    p = new_product(shop.client, shop.run)
+    approve(shop, p, (1,))
+    p = save(shop, p["id"])
+    assert len(shop.ai.prompts) == 2 and "title: another product in the shop has this one" in shop.ai.prompts[1]
+    assert p["error"] is None and sj(p["id"])["text"]["unfixed"]  # made all the same: the draft is checked by hand
 
 
 # --- Settings › Shopify ----------------------------------------------------------------------------------------------

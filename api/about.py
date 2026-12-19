@@ -64,13 +64,18 @@ def disk(data_dir: Path) -> dict:
     return {"total": usage.total, "free": usage.free, "folders": folders}
 
 
+def _models(names: str) -> list[str]:
+    return [m.strip() for m in names.split(",") if m.strip()]
+
+
 def about() -> dict:
     s = get_settings()
     return {
         "version": {"commit": LIVE_COMMIT, "started_at": STARTED_AT.isoformat()},
         "ai": {
             "provider": s.ai_provider,
-            "vision": [m.strip() for m in s.ai_vision_model.split(",") if m.strip()],
+            "vision": _models(s.ai_vision_model),
+            "copy": _models(s.ai_copy_model or s.ai_vision_model),
             "image": s.ai_image_model,
             "masks": SAM_ENDPOINT.removeprefix("https://fal.run/"),
         },

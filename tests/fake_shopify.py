@@ -254,6 +254,11 @@ class FakeShop:
         nodes = [{"id": i, "displayName": x} for i, x in self.entries.get(type, {}).items()]
         return {"metaobjects": {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}}
 
+    def op_ShopTexts(self, after=None):
+        page, info = self._page(list(self.products.values()), after)
+        nodes = [{"title": p["title"], "seo": p["seo"]} for p in page]
+        return {"products": {"nodes": nodes, "pageInfo": info}}
+
     def op_CopyOperation(self, id):
         op = self.operations.get(id)
         if op is None:
@@ -361,12 +366,15 @@ class FakeShop:
 
     def op_UpdateDraft(self, p):
         prod = self.products[p["id"]]
-        for k in ("descriptionHtml", "tags", "seo", "title"):
+        if any(x["handle"] == p.get("handle") and x is not prod for x in self.products.values()):
+            msg = f"Handle '{p['handle']}' already in use. Please provide a new handle."  # dev store, 19 Dec 2026
+            return {"productUpdate": {"product": None, "userErrors": [{"field": ["handle"], "message": msg}]}}
+        for k in ("descriptionHtml", "tags", "seo", "title", "handle"):
             if k in p:
                 prod[k] = p[k]
         for c in p.get("collectionsToLeave") or []:
             prod["collections"].remove(c)
-        return {"productUpdate": {"product": {"id": prod["id"]}, "userErrors": []}}
+        return {"productUpdate": {"product": {"id": prod["id"], "handle": prod["handle"]}, "userErrors": []}}
 
     def op_SetSkus(self, id, v):
         by_id = {x["id"]: x for x in self.products[id]["variants"]}
