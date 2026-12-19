@@ -418,6 +418,11 @@ def test_a_rooms_ending():
     assert st.alt_tail(model, image, "kids") == "in a kids' room"
     for said in ('take out "photo of"', 'take out "wallpaper"', "start with behind"):
         assert said in model.prompts[1]
+    # a close-up with little but the wall in it (room 38): the wall has wallpaper on it in the listing
+    model = Model({"alt_tail": "in a bathroom with subtle wall texture"}, {"alt_tail": "in a softly lit bathroom"})
+    assert st.alt_tail(model, image, "bathroom") == "in a softly lit bathroom"
+    fine = "above white wall molding and wall sconces in a hallway"
+    assert st.alt_tail(Model({"alt_tail": fine}), image, "hall") == fine
     assert st.alt_tail(Model({}, {}), image, "hall") == "in a hallway"  # nothing usable: the room alone
 
 

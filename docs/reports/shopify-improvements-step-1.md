@@ -1,0 +1,56 @@
+# Shopify & Save improvements, step 1 (19 Dec 2026)
+
+Plan: [shopify-improvements-2026-12-19.md](shopify-improvements-2026-12-19.md), 1.1 to 1.3.
+
+## Result
+**Step 1 is built and tested on this Mac. Nothing is pushed or live: it waits for your OK on the texts.**
+
+- **The listing text is written in the background** as soon as the rooms are picked, on `low` thinking. It stays in the app until Save, so nothing reaches Shopify earlier than before.
+- **Alt texts say what's in the picture.** Each is one of the design's 4 or 5 short names plus the room's own ending. The ending is written once per room, from its bare wall cut to the Shopify square.
+- **A picture framed differently gets its own ending:** a frame moved by hand, or one set before the room's default changed.
+- **Save never waits for good.** It uses the finished text, waits for one being written, or writes it itself if the job never started, failed or was killed. Just before making the draft it checks again that no other product has taken the title or SEO text.
+- **Children's designs and shine:** "for children" is sent only when true, and "luminous", "glossy", "metallic" or "shimmering" before "finish" is refused.
+
+## Numbers
+Three local products, with the live shop's lists and titles (read only):
+
+| Product | Text | Time | Rooms |
+|---|---|---|---|
+| Tropical leaves, gold mural | 0.4 cents | 52 s | 10, one frame moved by hand |
+| Botanical green, pattern | 0.5 cents | 53 s | 6, one with an older frame |
+| Cute dogs, children's pattern | 0.4 cents | 56 s | 6, one with an older frame |
+
+- **All three passed every check first time.** No "finish", and no "adult spaces".
+- **I compared all 22 alt texts with their pictures.** None names anything outside its picture, and the one person is named. The longest is 117 of 125 characters.
+- **The backfill:** 23 approved rooms, 46 endings, 4 min 27 s, 7.6 cents. I read every ending: one was wrong ("subtle wall texture", room 38's close-up), so the code now refuses words about the bare wall, and that one is redone.
+- **On the real queue and `ai` worker:** a "Save" waited 48 s for a running text and then used it; a text still queued was taken off at once; a moved frame had its own ending in 18 s.
+- **The `ai` worker's memory:** 45 MB idle, under 300 MB at its busiest.
+- **Tests:** 379 pass (337 before). Lint and type check are clean.
+
+## How to see it
+- The page to approve: `scripts/out/shopify-improvements-step-1/index.html` (this Mac only): the three texts, every room's alt text under its finished picture, and all 46 stored endings.
+- Tests: `make test`.
+
+## What I need from you
+1. Your OK on the three texts and the alt texts, or what to change. Two to look at:
+   - **Room 71's teddy bear:** only its ears show at the bottom of the picture, and the alt text names it.
+   - **A clumsy name:** "White line-art banana leaves green wallpaper" (Botanical green, room 02).
+2. Then your go-ahead to push, which puts it live.
+
+## When it goes live
+- A new worker starts, `ai`. It's needed: on one shared worker, Save would wait for a text that can't start until Save ends.
+- The live rooms get their endings by themselves as the app starts, about a third of a cent a room and five rooms a minute. Until that's done, a Save writes what it's missing, so it's slower. Best not to save for the first 10 to 15 minutes.
+- Products already in review have no background text. Their first Save writes it, as today.
+
+## Decisions I made
+- The endings are written by the listing-text models (`AI_COPY_MODEL`: Hydrogen, then Neon), as tested, not by the vision models.
+- One background job at a time, so two designs uploaded together can't get the same title. If several are uploaded at once, the last ones' texts may not be ready at Save, which then writes them itself.
+- An ending is checked like the rest of the text (length, banned words, no "wallpaper", the right first word) and asked for once more if it fails.
+
+## Risks
+- **Save's wait itself isn't timed yet:** that needs a real Save, and Save on this Mac writes to your real Drive. The parts were checked one by one, and the whole of Save in tests with Drive and Shopify faked.
+- A design uploaded and never saved now costs its text too, 0.4 to 1.5 cents.
+- Preparing a new room takes up to about a minute longer, as its two endings are written then.
+
+## Next: Step 2, after your OK
+Files made ready as you approve, four Drive uploads at a time, and faster WebP.

@@ -198,6 +198,12 @@ _BANNED = [
 ]
 _CAPITALS = re.compile(r"\b[A-Z]{3,}\b")
 _ABBREVIATIONS = {"USA", "NYC", "ABC", "DNA", "UFO", "III", "VII", "VIII", "XIV", "XVI", "XIX"}
+# the bare wall itself, in a room's ending: it has wallpaper on it in the listing. Not "wall sconces" or "wall molding"
+_BARE_WALL = re.compile(
+    r"\bwallpapers?\b|\b(?:plain|blank|empty|bare|textured) (?:\w+ )?walls?\b"
+    r"|\bwall(?:'s)? (?:texture|color|surface)\b",
+    re.I,
+)
 _IMAGE_WORDS = re.compile(r"\bmock-?ups?\b|\b(?:image|picture|photo|photograph) of\b", re.I)
 # a meta description opens with the design, not with an instruction to the shopper
 _INSTRUCTIONS = set(
@@ -778,8 +784,8 @@ def alt_tail(ai, image: np.ndarray, room_type: str | None) -> str:
             out.append(f"alt_tail: {len(tail)} characters, at most 75")
         if not re.match(r"(?:behind|above|beside|around|in)\b", tail):
             out.append("alt_tail: start with behind, above, beside, around or in")
-        if m := re.search(r"\bwallpapers?\b", tail, re.I):
-            out.append(f'alt_tail: take out "{m.group()}"')
+        if m := _BARE_WALL.search(tail):
+            out.append(f'alt_tail: take out "{m.group()}": name the room alone if the picture shows nothing else')
         return out
 
     question = TAIL_PROMPT.format(room=ROOMS.get(room_type, room_type or "room"))

@@ -1,6 +1,6 @@
 # Shopify & Save: speed, alt-text accuracy and cost improvements (19 Dec 2026)
 
-Follow-up plan after completing [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md) (step 3 live, [report](shopify-step-3.md)). Final build-ready version after two code/data reviews, local export benchmarks, and live log checks. **Tested before building (19 Dec 2026, evening):** the prices, times and alt texts below are the tested ones, and the owner chose `"low"` thinking for the listing text after seeing it side by side with today's setting. Nothing in the codebase has been changed yet.
+Follow-up plan after completing [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md) (step 3 live, [report](shopify-step-3.md)). Final build-ready version after two code/data reviews, local export benchmarks, and live log checks. **Tested before building (19 Dec 2026, evening):** the prices, times and alt texts below are the tested ones, and the owner chose `"low"` thinking for the listing text after seeing it side by side with today's setting. **Step 1 is built (19 Dec 2026, [report](shopify-improvements-step-1.md)), not live yet.**
 
 ## 1. Summary
 
@@ -154,10 +154,10 @@ After Steps 1–2, Save takes ~45 s (files pre-made) or ~80–150 s ("Approve al
 ## 4. Verification checklist before shipping
 
 ### Step 1
-- [ ] Backfill bare-wall Shopify crop descriptions across all currently approved rooms and inspect the generated tails.
+- [x] Backfill bare-wall Shopify crop descriptions across all currently approved rooms and inspect the generated tails (19 Dec 2026, this Mac's 23; the live app does its own as it starts, [report](shopify-improvements-step-1.md)).
 - [x] `"low"` thinking, bare-wall crop tails and code-joined alt texts tried on 11 designs before building (19 Dec 2026); owner approved `"low"`.
-- [ ] Run the finished code on **3 real products** locally, at least one a pattern; owner signs off on the listing copy and every joined room alt text before deploy.
-- [ ] Unit tests covering:
+- [ ] Run the finished code on **3 real products** locally, at least one a pattern (done 19 Dec 2026, waiting for the owner); owner signs off on the listing copy and every joined room alt text before deploy.
+- [x] Unit tests covering:
   - existing AI cache keys unchanged when `reasoning_effort` is `None`,
   - `p.shopify_json` merge at `api/products.py:1185` preserves pre-generated text,
   - duplicate title check includes unsaved local products and re-checks at Save,
