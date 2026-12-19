@@ -1,0 +1,50 @@
+# Shopify drafts, step 1: connection and draft (19 Dec 2026)
+
+## Result
+**Step 1 is built and works against the dev store. One check is still open (colour and theme), and nothing is pushed.** Plan: [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md).
+
+- **Settings › Shopify:** the store, the app's client ID and secret (stored encrypted, never shown again), the two model products, the materials guide, and **Check**.
+- **Save**, after Drive, copies the model product for the kind as a draft, replaces the model's own values, and adds the images in your order: first room, the design, materials guide, measuring guide, other rooms.
+- **Save again** finishes only what's missing. If Shopify fails, the files are in Drive all the same and the page says what's left.
+- **The design on its own** goes to Drive as `Shopify/00-design.webp`.
+- **The text is a stand-in until step 2:** a title made from the product's name, and nothing else. The model's paragraphs, SEO, short description, subtitle, colour and theme are cleared.
+
+## Numbers
+- 269 Python tests pass, 21 of them new, run against a fake shop. Type check and lint are clean.
+- The real step ran 3 times on the dev store without an error. A draft with 3 rooms took 20 s, so Save takes about that much longer, more with 10 rooms.
+- No AI calls, no cost.
+
+## What the dev store answered
+| Question | Answer |
+|---|---|
+| Does the URL follow the copy's title? | Yes |
+| Category, theme template, type, vendor, prices? | Kept |
+| Manual collections? | Kept, so the app takes the draft out of them (it left Bestsellers) |
+| Stock? | Kept (999, tracked). The app sets it anyway |
+| Sales channels? | Kept. Shopify shows them as unpublished while it's a draft, and the product is live on all of them once Active |
+| Uploading, ordering, attaching the materials guide from Files? | All work, with WebP |
+| Do SKUs need the inventory access? | Not tested: the app has it anyway |
+| Removing the model's colour and theme? | **Not known yet.** The dev store has no colour or theme entries, and Shopify refused the call there |
+
+## What I need from you
+1. **Replace the app's client secret.** My browser check printed it into this Claude session through a Next.js development log. It isn't in git or in the app's own logs, and that logging is now off. In the Dev Dashboard, open the app's **Settings** and rotate the secret. Then run the command in the plan (Shopify connection) on both Macs, and enter the new secret in Settings › Shopify on localhost:3000. The live app isn't connected yet, so nothing there breaks.
+2. **Add the colour and theme values to the two model products in the dev store** (5 minutes; exact values in the plan's checklist, part 0). Then I can run the open check. It matters: if Shopify refuses to remove a colour or theme on the live shop too, every draft without a match would stop there, and I'd need another way to clear it.
+3. **Push now, or wait for step 3?** I'd wait. Pushing adds `00-design.webp` to every Save on the live app, and Settings › Shopify would be there before the text is ready.
+
+## Defaults I chose
+- **Only new products get a draft:** those whose Drive folder is made while Shopify is connected, as with the measuring guides. A product saved earlier may already be in the shop, and would be made twice.
+- **A connection is saved only when Check passes.** Models can be given as a link or a SKU, the guide as a link or a file name.
+- **A draft made Active before the app finished it** is left as it is, and the page says to check it by hand.
+
+## Risks
+- The app takes everything after the model description's opening paragraphs as the fixed text. If a model's fixed text ever starts with an ordinary paragraph, that paragraph is lost from drafts. Check shows where the fixed text starts, so it's easy to spot.
+- If Shopify's answer to an image upload is lost, the next Save looks for the image before adding it again. If someone adds an image by hand in between, one could appear twice on the draft.
+
+## How to see it
+- http://localhost:3000/settings, connected to the dev store. A new product saved on localhost now also makes a draft there, never in the real shop.
+- A finished draft: https://admin.shopify.com/store/myfunkydesigns-dev/products/9254734463166 (plain coloured test images).
+- Five test drafts are left on the dev store (Test Copy, Control Copy, Step Check, Step Timing, Step Recheck). Delete them whenever you like.
+- `uv run python -m scripts.shopify_dev_store` copies the models again if the dev store is ever reset.
+
+## Next
+The listing rules are already drafted, in another session (`docs/reports/shopify-listing-rules-2026-12-19.md`, not committed yet), and wait for your approval. Then step 2, the text (1 day), when you say go.
