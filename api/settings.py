@@ -23,7 +23,8 @@ class Settings(BaseSettings):
     # AI provider for vision and image models (HANDOVER §4.8) and SAM 3 on fal.ai.
     ai_provider: str = "kie"
     ai_vision_model: str = "gemini-4-hydrogen,gemini-3-6-flash,gemini-4-neon"  # tried in order
-    ai_copy_model: str = ""  # writes the Shopify text, tried in order; empty: the vision models
+    # writes the Shopify text, tried in order (Hydrogen: owner, 19 Dec 2026); empty: the vision models
+    ai_copy_model: str = "gemini-4-hydrogen,gemini-4-neon"
     ai_image_model: str = "nano-banana-2-1"
     kie_api_key: SecretStr = SecretStr("")
     fal_key: SecretStr = SecretStr("")

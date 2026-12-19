@@ -1,7 +1,7 @@
 # Shopify drafts, step 2: the text (19 Dec 2026)
 
 ## Result
-**Step 2 is built and works on the dev store. Nothing is pushed. One choice is yours: the model.** Plan: [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md).
+**Step 2 is built and works on the dev store. Nothing is pushed. You picked Hydrogen to write the text.** Plan: [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md).
 
 - **Save now writes the whole listing** by the [approved rules](shopify-listing-rules-2026-12-19.md): title, SEO title, meta description, short description, subtitle, the four paragraphs, colors, themes, tags and an alt text per image. The model sees the design (at most 1024 px).
 - **Code checks every answer:** lengths, banned words, US spelling, Mural or Wallpaper in the title, bold phrases, picks only from the shop's lists, and that no other product has the same title or SEO text. If a check fails, the model is asked once more. What still fails is cut or dropped, and the draft is made anyway.
@@ -19,7 +19,7 @@ The three [samples](shopify-step-2-samples.md) are side by side. All three model
 | Neon | 1.6 to 10.5 cents | 1 to 2 min | 5 of 6 |
 | 3.8 Flash, Argon, 3.6 Flash | | | Never |
 
-- **I recommend Hydrogen.** It needs no setting: with `AI_COPY_MODEL` empty, the text uses the vision models, and Hydrogen is first there by default. Your Mac's `.env` still lists 3.6 Flash first, which is refusing calls, so for step 3 I'd put Hydrogen first there.
+- **Hydrogen writes the text** (your pick, 19 Dec 2026). It's the app's default now, so neither your Mac nor the live app needs a setting. Neon is tried only if Hydrogen fails.
 - **3.8 Flash** (your suggestion) is still off on kie.ai: "temporarily unavailable" on every try, and "Server exception" on its other address. To use it once it's back, set `AI_COPY_MODEL=gemini-3-8-flash,gemini-4-hydrogen`. Not before: while it's off, every Save would wait for it to fail first.
 - **Helium** isn't on kie.ai ("The model is not supported").
 
@@ -29,13 +29,13 @@ The three [samples](shopify-step-2-samples.md) are side by side. All three model
 - The banned words and spellings were tried on your 60 newest live products: they caught only real breaks ("Peel and Stick", "Etsy", "Premium", "grey").
 
 ## What I need from you
-1. **Pick the model:** Hydrogen, or another from the samples.
-2. **Finish the model products in the live shop** (the plan's checklist, "Before step 2"). Every draft copies them. On 19 Dec I could see EV164's description was done, and these weren't:
+1. ~~Pick the model.~~ Hydrogen, 19 Dec 2026.
+2. **Finish the model products in the live shop** (the plan's checklist, "Before step 2"). Every draft copies them. On 19 Dec EV164's description was done, and these weren't (looked at twice, last after you picked the model):
    - EV181: Material has no Polyester, and Removal type is still set.
    - EV164: Material and Sustainability are empty.
    - The materials guide has no alt text.
    - "This is a custom product" in Google & YouTube: not visible on either product through the API, so please check it.
-3. **Rotate the app's client secret,** if you haven't yet (the plan's checklist, part 0).
+3. ~~Rotate the app's client secret.~~ Done, 19 Dec 2026, and the old ones revoked. The new one works in this Mac's file and in Settings on localhost. The other Mac's `secrets/shopify.env` needs it too.
 
 ## Defaults I chose
 - **A URL another product already has:** Shopify refuses it, which would have stopped the draft for good. The draft keeps the URL Shopify made from the title instead.
