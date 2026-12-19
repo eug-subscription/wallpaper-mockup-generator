@@ -516,7 +516,7 @@ def test_save_to_drive(app_env, monkeypatch):
     client.post(f"/renders/{late['id']}/decision", json={"decision": "pending"})  # slot 4, left for a later Save
     assert client.post(f"/products/{pid}/save").status_code == 409  # Drive not connected
     connect_drive(key)
-    drive = FakeDrive(fail_upload_at=5)  # the two measuring guides and three image files go first
+    drive = FakeDrive(fail_upload_at=5)  # the two measuring guides, the design on its own and two files go first
     monkeypatch.setattr(products, "writer_for", lambda conn: drive)
 
     assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
@@ -530,12 +530,16 @@ def test_save_to_drive(app_env, monkeypatch):
     saved = client.get(f"/products/{pid}").json()
     assert saved["status"] == "saved" and saved["drive_folder"] == "EM1 – Waves (2)"
     n = sum(r["decision"] == "approved" for r in saved["renders"])
-    assert len(drive.uploads) == 2 * n + 2  # the retry skipped the 5 files already uploaded
+    assert len(drive.uploads) == 2 * n + 3  # the retry skipped the 5 files already uploaded
     assert [f[0] for f in drive.folders] == ["EM1 – Waves (2)", "Etsy", "Shopify"]
     etsy = sorted(u[0] for u in drive.uploads if u[1] == "folder-2")
     assert etsy.pop() == "11-how-to-measure.webp"  # the shop's measuring guide (test_measuring_guides)
     assert etsy[0] == "01-living-room-wide.webp" and etsy[2].startswith("03-") and etsy[2].endswith("-detail.webp")
     assert {u[3] for u in drive.uploads} == {"image/webp"}  # WebP by default (owner, 10 Dec 2026)
+    # the design on its own, for Shopify (owner, 19 Dec 2026): in Shopify/, resized only, never enlarged
+    assert [(u[0], u[1]) for u in drive.uploads if u[0].startswith("00-")] == [("00-design.webp", "folder-3")]
+    alone = Image.open(data_dir / "exports" / str(pid) / "Shopify" / "00-design.webp")
+    assert alone.format == "WEBP" and alone.size == (450, 900) and alone.info.get("icc_profile")
     # numbered by slot (owner, 10 Dec 2026): slot 4 isn't saved yet, so there's no 04
     assert [e[:2] for e in etsy] == [f"{r['slot']:02d}" for r in saved["renders"] if r["decision"] == "approved"]
     assert "04" not in [e[:2] for e in etsy]
@@ -567,7 +571,7 @@ def test_save_to_drive(app_env, monkeypatch):
     run()
     again = client.get(f"/products/{pid}").json()
     assert again["status"] == "saved" and again["drive_folder"] == "EM1 – Waves (2)"
-    assert len(drive.folders) == 3 and len(drive.uploads) == 2 * (n + 1) + 2  # the same folders; two new files
+    assert len(drive.folders) == 3 and len(drive.uploads) == 2 * (n + 1) + 3  # the same folders; two new files
     added = drive.uploads[-2:]
     assert {u[1] for u in added} == {"folder-2", "folder-3"} and {u[0][:3] for u in added} == {"04-"}
     assert all(u[0].endswith(".jpg") and u[3] == "image/jpeg" for u in added)
@@ -582,13 +586,13 @@ def test_save_finishes_a_half_saved_image(app_env, monkeypatch):
     pid, one = p["id"], p["renders"][1]
     client.post(f"/renders/{one['id']}/decision", json={"decision": "approved"})
     connect_drive(key)
-    drive = FakeDrive(fail_upload_at=3)  # after the two guides, the Etsy file goes; the Shopify one fails
+    drive = FakeDrive(fail_upload_at=4)  # after the guides and the design, the Etsy file goes; the Shopify one fails
     monkeypatch.setattr(products, "writer_for", lambda conn: drive)
     client.post(f"/products/{pid}/save")
     run()
     p = client.get(f"/products/{pid}").json()
     half = next(r for r in p["renders"] if r["id"] == one["id"])
-    assert p["status"] == "review" and "Save failed" in p["error"] and len(drive.uploads) == 3
+    assert p["status"] == "review" and "Save failed" in p["error"] and len(drive.uploads) == 4
     assert half["saved"] and half["to_save"]
     assert client.post(f"/renders/{one['id']}/decision", json={"decision": "rejected"}).status_code == 409  # fixed
 
@@ -604,7 +608,7 @@ def test_save_finishes_a_half_saved_image(app_env, monkeypatch):
     p = client.get(f"/products/{pid}").json()
     done = next(r for r in p["renders"] if r["id"] == one["id"])
     assert p["status"] == "saved" and done["saved"] and not done["to_save"]
-    assert [(u[0][:3], u[1]) for u in drive.uploads[2:]] == [("02-", "folder-2"), ("02-", "folder-3")]  # Etsy, Shopify
+    assert [(u[0][:3], u[1]) for u in drive.uploads[3:]] == [("02-", "folder-2"), ("02-", "folder-3")]  # Etsy, Shopify
 
 
 def test_measuring_guides(app_env, monkeypatch):
@@ -650,7 +654,9 @@ def test_a_product_saved_before_the_guides_gets_none(app_env, monkeypatch):
     run()
     p = client.get(f"/products/{pid}").json()
     assert p["status"] == "saved" and p["guides"] is None
-    assert len(drive.uploads) == 2 and not any("measure" in u[0] for u in drive.uploads)
+    assert not any("measure" in u[0] for u in drive.uploads)
+    # the design on its own goes with its first Save after it was built, whenever the product was made
+    assert sorted(u[0][:3] for u in drive.uploads) == ["00-", "01-", "01-"]
     assert client.post(f"/products/{pid}/save").status_code == 409  # nothing left to save
 
 
@@ -710,7 +716,7 @@ def test_save_checks_the_rooms(app_env, monkeypatch):
     p = client.get(f"/products/{pid}").json()
     assert p["status"] == "saved" and p["error"] is None
     approved = [x for x in p["renders"] if x["decision"] == "approved"]
-    assert len(drive.uploads) == 2 * len(approved) + 2 and all(x["saved"] for x in approved)
+    assert len(drive.uploads) == 2 * len(approved) + 3 and all(x["saved"] for x in approved)
 
 
 def test_save_says_which_half_saved_image_it_cant_finish(app_env, monkeypatch):
@@ -722,7 +728,7 @@ def test_save_says_which_half_saved_image_it_cant_finish(app_env, monkeypatch):
     two = next(r for r in p["renders"] if r["status"] == "done" and r["mockup_id"] != one["mockup_id"])
     client.post(f"/renders/{one['id']}/decision", json={"decision": "approved"})
     connect_drive(key)
-    drive = FakeDrive(fail_upload_at=3)  # after the two guides, the Etsy file goes; the Shopify one fails
+    drive = FakeDrive(fail_upload_at=4)  # after the guides and the design, the Etsy file goes; the Shopify one fails
     monkeypatch.setattr(products, "writer_for", lambda conn: drive)
     client.post(f"/products/{pid}/save")
     run()
@@ -736,13 +742,13 @@ def test_save_says_which_half_saved_image_it_cant_finish(app_env, monkeypatch):
         s.get(Mockup, one["mockup_id"]).state = "excluded"
     run()
     p = client.get(f"/products/{pid}").json()
-    assert (p["status"], p["error"], len(drive.uploads)) == ("review", f"Save failed: {cant}.", 3)
+    assert (p["status"], p["error"], len(drive.uploads)) == ("review", f"Save failed: {cant}.", 4)
 
     client.post(f"/renders/{two['id']}/decision", json={"decision": "approved"})
     assert client.post(f"/products/{pid}/save").json()["status"] == "saving"  # the other one can still be saved
     run()
     p = client.get(f"/products/{pid}").json()
-    assert (p["status"], p["error"], len(drive.uploads)) == ("saved", f"Saved the others, but {cant}.", 5)
+    assert (p["status"], p["error"], len(drive.uploads)) == ("saved", f"Saved the others, but {cant}.", 6)
     assert next(r for r in p["renders"] if r["id"] == one["id"])["to_save"]  # still "Partly saved"
 
 

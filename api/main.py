@@ -25,12 +25,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import about, alerts, choose, costs, library, products, queue
+from api import about, alerts, choose, costs, library, products, queue, shopify_connection
 from api.costs import meter
 from api.db import session
 from api.drive_write import SCOPES, DriveWriteError, encrypt, exchange_code
-from api.models import DEFAULT_SETTINGS, DriveConnection, Mockup, Render, Setting, now
+from api.models import DEFAULT_SETTINGS, DriveConnection, Mockup, Render, Setting, ShopifyConnection, now
 from api.settings import get_settings
+from api.shopify import ShopifyError
 from api.storage import PREVIEWS, mockup_dir, thumb_name
 from engine.ai import AIError
 from engine.imaging import decode
@@ -734,6 +735,60 @@ def drive_disconnect(db: Db, user: User) -> dict:
     products.audit(db, user, "drive.disconnect", "drive", None)
     db.flush()
     return _drive_view(db)
+
+
+# --- Shopify connection (SHOPIFY_PLAN.md) --------------------------------------------------------------------------
+
+
+@router.get("/shopify")
+def shopify_status(db: Db) -> dict:
+    """Settings › Shopify: the store, the app's client ID, the model products, the materials guide, the last Check.
+    Never the secret."""
+    return shopify_connection.view(db)
+
+
+class ShopifySetup(BaseModel):
+    store: str = Field(max_length=300)
+    client_id: str = Field(max_length=128)
+    client_secret: str = Field("", max_length=300)  # empty: keep the stored one
+    mural_model: str = Field(max_length=500)  # a link, an ID, a handle or a SKU
+    pattern_model: str = Field(max_length=500)
+    materials: str = Field(max_length=500)  # a link, an ID or a file name in the shop's Files
+
+
+@router.put("/shopify")
+def shopify_save(body: ShopifySetup, db: Db, user: User) -> dict:
+    """Connect Shopify, or change the connection: saved only when Check reaches the store and finds both model
+    products and the materials guide (nothing changes in Shopify)."""
+    try:
+        conn = shopify_connection.save(db, body.model_dump(), user)
+    except shopify_connection.ShopifySettingsError as e:
+        raise HTTPException(409, str(e)) from e
+    except ShopifyError as e:
+        raise HTTPException(502, f"Not saved: {e}") from e
+    products.audit(db, user, "shopify.connect", "shopify", None, store=conn.store, models=conn.models_json)
+    return shopify_connection.view(db)
+
+
+@router.post("/shopify/check")
+def shopify_check(db: Db) -> dict:
+    """Check the stored connection again: its access, both model products and the materials guide (reads only)."""
+    try:
+        shopify_connection.recheck(db)
+    except shopify_connection.ShopifySettingsError as e:
+        raise HTTPException(409, str(e)) from e
+    db.flush()
+    return shopify_connection.view(db)
+
+
+@router.delete("/shopify")
+def shopify_disconnect(db: Db, user: User) -> dict:
+    """Forget the connection (nothing changes in Shopify; drafts already made stay there)."""
+    for old in db.scalars(select(ShopifyConnection)):
+        db.delete(old)
+    products.audit(db, user, "shopify.disconnect", "shopify", None)
+    db.flush()
+    return shopify_connection.view(db)
 
 
 app.include_router(router)

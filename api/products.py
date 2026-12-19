@@ -27,7 +27,7 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import choose
+from api import choose, shopify_draft
 from api.db import session
 from api.drive_write import DriveWriteError, DriveWriter, decrypt
 from api.models import DEFAULT_SETTINGS, AuditLog, DriveConnection, Mockup, Product, Render, Setting, now
@@ -43,6 +43,7 @@ from engine.exports import (
     close_up_box,
     default_crop,
     encode_for,
+    encode_webp,
     etsy_spec,
     export_name,
     fit_box,
@@ -90,6 +91,10 @@ FOLDER_DASH = " – "  # `SKU – Design name` (decision 2)
 GUIDE_NAME = "11-how-to-measure"
 GUIDE_SPECS = {"etsy": ETSY_SQUARE, "shopify": SHOPIFY}
 GUIDE_PREVIEW_SIDE = 1200
+# The design on its own, for Shopify's second image and Drive (owner, 19 Dec 2026): always WebP, 2048 px on the long
+# side like the other Shopify images, never enlarged
+DESIGN_EXPORT = "00-design.webp"
+DESIGN_SIDE = 2048
 # why a slot's room can't be used as it was reviewed (room_change), worded to follow "the room" or "slot 3's room"
 ROOM_GONE = "was removed from the library"
 ROOM_UNAPPROVED = "isn't approved in the library now"
@@ -964,6 +969,8 @@ def product_view(db: Session, product_id: int) -> dict:
         if has_guides(p) and p.cleared_at is None
         else None,
         "renders": [render_view(db, p, r, renders, lead, rooms.get(r.mockup_id)) for r in renders],
+        # the Shopify draft: its link in the admin, its last error, and whether Save has Shopify work left
+        "shopify": shopify_draft.view(p, renders, shopify_draft.connection(db)),
     }
 
 
@@ -1009,7 +1016,9 @@ def start_save(db: Session, product_id: int, user: str) -> tuple[bool, list[tupl
     if any(r.status in BUSY for r in renders):
         raise ProductError("wait until every slot has rendered")
     todo = [r for r in renders if to_save(r)]
-    if not todo:
+    # unfinished Shopify work is something to save too: Save again finishes the draft (SHOPIFY_PLAN.md)
+    shop_todo = shopify_draft.pending(p, renders, shopify_draft.connection(db))
+    if not todo and not shop_todo:
         raise ProductError("approve another image first" if any(map(in_drive, renders)) else "approve an image first")
     conn = drive_connection(db)
     if conn is None or not conn.output_folder_id:
@@ -1034,7 +1043,7 @@ def start_save(db: Session, product_id: int, user: str) -> tuple[bool, list[tupl
         )
         audit(db, user, "product.save_rooms_changed", "product", product_id, slots=[r.slot for r, _ in back])
         return False, jobs
-    if len(changed) == len(todo):  # only images half in Drive whose room can't be used: none can be finished
+    if todo and len(changed) == len(todo) and not shop_todo:  # only images half in Drive that can't be finished
         raise ProductError(_cant_finish([(r.slot, why) for r, why in changed]))
     p.status, p.error, p.saved_by = "saving", None, user
     audit(db, user, "product.save_start", "product", product_id)
@@ -1054,7 +1063,13 @@ def export_image(
     return r.image
 
 
-def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveConnection], DriveWriter]) -> str:
+def save_product(
+    product_id: int,
+    data_dir: Path,
+    writer_for: Callable[[DriveConnection], DriveWriter],
+    shopify_for: Callable | None = None,
+    write_text: shopify_draft.TextWriter = shopify_draft.stand_in_text,
+) -> str:
     """The worker's Save job: export each approved render not yet in Drive (Etsy in its shape, Shopify square),
     named by its slot number (slot 4: `04-…`, owner, 10 Dec 2026), then upload to `<output folder>/<SKU – name>/
     {Etsy,Shopify}/`. A slot's number never changes, so a later Save adds files beside the earlier ones and nothing in
@@ -1063,7 +1078,12 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
     library since Save was pressed (start_save checks it again then). The first Save also adds each shop's measuring
     guide, uploaded before the images so that a Save that fails on one can be pressed again. An image half in Drive
     whose room can't be used is left out, and the saved product's error says which; if nothing else was to save, Save
-    fails with that."""
+    fails with that.
+
+    Each Save also adds the design on its own (`Shopify/00-design.webp`) when it isn't in Drive yet. Then, once
+    everything is in Drive, the Shopify step (api/shopify_draft.py) makes or adds to the product's draft: for a product
+    whose Drive folder was made while Shopify was connected. A Shopify failure never undoes Drive: the product is saved,
+    and its error says what's left for Save again to finish."""
     with session() as db:
         p = _product(db, product_id)
         if p.status != "saving":
@@ -1091,11 +1111,13 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
             name = export_name(r.slot, r.room_type, r.need, r.crop, fmt)
             shape, crops = crops_of(r, r.id == lead)
             work.append((r.id, r.version, r.mockup_id, dict(r.params_json), name, shape, crops))
-        if not work:  # only those are left (their rooms changed after Save was pressed): nothing was saved
+        shop_todo = shopify_draft.pending(p, renders, shopify_draft.connection(db))
+        if left and not work and not shop_todo:  # only those are left (their rooms changed after Save was pressed)
             p.status, p.error = "review", f"Save failed: {_cant_finish(left)}."
             audit(db, p.saved_by or "admin", "product.save_failed", "product", product_id, error=p.error)
             return "failed"
         guides = [k for k in GUIDE_SPECS if has_guides(p) and not p.guides_json.get(k, {}).get("drive_file_id")]
+        alone = not (p.design_export_json or {}).get("drive_file_id")  # the design on its own, not in Drive yet
     out = export_dir(data_dir, product_id)
     try:
         for platform in guides:
@@ -1108,6 +1130,21 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
                 path.write_bytes(data)
                 record = {"name": name, "width": spec.width, "height": spec.height, "bytes": len(data)}
                 p.guides_json = p.guides_json | {platform: record | {"drive_file_id": None}}
+        if alone:
+            path = out / "Shopify" / DESIGN_EXPORT
+            image = design_alone(design)
+            data = encode_webp(image)  # always WebP, at the exports' quality, whatever the format setting
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            h, w = image.shape[:2]
+            with session() as db:
+                db.get(Product, product_id).design_export_json = {
+                    "name": DESIGN_EXPORT,
+                    "width": w,
+                    "height": h,
+                    "bytes": len(data),
+                    "drive_file_id": None,
+                }
         for rid, version, mockup_id, params, name, shape, crops in work:
             directory = mockup_dir(data_dir, mockup_id)
             plate = None
@@ -1140,6 +1177,11 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
                     name, k = f"{folder_base} ({k})", k + 1
                 drive = {"folder_id": writer.create_folder(name, output), "folder_name": name}
                 p.drive_json = drive
+                # a new product: it gets a Shopify draft when Shopify is connected now (products saved to Drive
+                # before then get none, as with the measuring guides)
+                shop = shopify_draft.connection(db)
+                if shop is not None and not (p.shopify_json or {}).get("store"):
+                    p.shopify_json = {"store": shop.store}
         for sub in ("etsy", "shopify"):
             if not drive.get(sub):
                 drive[sub] = writer.create_folder("Etsy" if sub == "etsy" else "Shopify", drive["folder_id"])
@@ -1154,6 +1196,13 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
             with session() as db:
                 p = db.get(Product, product_id)
                 p.guides_json = p.guides_json | {platform: record}
+        if alone:
+            with session() as db:
+                record = dict(db.get(Product, product_id).design_export_json)
+            data = (out / "Shopify" / record["name"]).read_bytes()
+            record["drive_file_id"] = writer.upload(record["name"], drive["shopify"], data, FORMATS["webp"])
+            with session() as db:
+                db.get(Product, product_id).design_export_json = record
         for rid, *_ in work:
             for platform in ("etsy", "shopify"):
                 with session() as db:
@@ -1175,14 +1224,38 @@ def save_product(product_id: int, data_dir: Path, writer_for: Callable[[DriveCon
             audit(db, p.saved_by or "admin", "product.save_failed", "product", product_id, error=str(e)[:500])
         return "failed"
     with session() as db:
+        db.get(Product, product_id).saved_at = now()  # in Drive: Shopify's step can't undo that
+    note = shopify_draft.run(product_id, data_dir, shopify_for, write_text) if shopify_for else None
+    with session() as db:
         p = db.get(Product, product_id)
-        p.status, p.saved_at = "saved", now()
-        p.error = f"Saved the others, but {_cant_finish(left)}." if left else None  # those stay "Partly saved"
-        files = 2 * len(work) + len(guides)
+        p.status = "saved"
+        said = [f"Saved the others, but {_cant_finish(left)}." if left else None, note]  # those stay "Partly saved"
+        p.error = " ".join(x for x in said if x) or None
+        files = 2 * len(work) + len(guides) + alone
         audit(
-            db, p.saved_by or "admin", "product.saved", "product", product_id, folder=drive["folder_name"], files=files
+            db,
+            p.saved_by or "admin",
+            "product.saved",
+            "product",
+            product_id,
+            folder=drive["folder_name"],
+            files=files,
+            shopify=(p.shopify_json or {}).get("product_id"),
         )
     return "saved"
+
+
+def design_alone(design: np.ndarray) -> np.ndarray:
+    """The design on its own for Shopify and Drive (owner, 19 Dec 2026): a mural's whole design, a pattern's one repeat
+    (the design file is one repeat: never tiled), turned as chosen on New product, and only resized, to 2048 px on
+    the long side, never enlarged (non-negotiable 1)."""
+    return resize_long_side(design, DESIGN_SIDE)
+
+
+def drive_done(renders: list[Render]) -> bool:
+    """Images in Drive, and every approved one as both files: a Save that stops after this stopped in its Shopify
+    step."""
+    return any(map(in_drive, renders)) and not any(map(to_save, renders))
 
 
 def preview_path(data_dir: Path, product_id: int, name: str) -> Path | None:

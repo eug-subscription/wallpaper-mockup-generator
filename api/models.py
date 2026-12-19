@@ -114,6 +114,12 @@ class Product(Base):
     drive_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
     # the two "How to measure your wall" images Save exported, per platform, as a render's exports_json
     guides_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # the design on its own, as Save exported it for Shopify and Drive (`Shopify/00-design.webp`): name, size, bytes,
+    # drive_file_id (owner, 19 Dec 2026)
+    design_export_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # the Shopify draft (api/shopify_draft.py): its store and ID, the text it was given, each stage once done, and
+    # each image's media ID by slot; empty for a product that gets none (saved to Drive before Shopify was connected)
+    shopify_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
     created_by: Mapped[str] = mapped_column(String(320), default="")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=now)
@@ -164,6 +170,27 @@ class DriveConnection(Base):
     refresh_token_enc: Mapped[str] = mapped_column(Text)
     output_folder_id: Mapped[str | None] = mapped_column(String(128))
     output_folder_name: Mapped[str | None] = mapped_column(String(400))
+    connected_by: Mapped[str] = mapped_column(String(320), default="")
+    connected_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ShopifyConnection(Base):
+    """The shop's custom app in Shopify (SHOPIFY_PLAN.md, "Shopify connection"): its store, client ID and secret (the
+    secret encrypted with APP_ENCRYPTION_KEY, never sent back), the model product per kind, and the materials guide
+    in the shop's Files. One row, as with Drive; workspaces give it a workspace_id later."""
+
+    __tablename__ = "shopify_connection"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    store: Mapped[str] = mapped_column(String(255))  # ae2fac.myshopify.com
+    client_id: Mapped[str] = mapped_column(String(128))
+    client_secret_enc: Mapped[str] = mapped_column(Text)
+    shop_name: Mapped[str] = mapped_column(String(300), default="")
+    # per kind (mural, pattern): the model product's id, title, handle, sku, as Check found it
+    models_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    materials_json: Mapped[dict[str, Any]] = mapped_column(default=dict)  # the guide's file: id, name, url
+    check_json: Mapped[dict[str, Any]] = mapped_column(default=dict)  # the last Check: what's fine, what isn't
+    checked_at: Mapped[datetime | None]
     connected_by: Mapped[str] = mapped_column(String(320), default="")
     connected_at: Mapped[datetime] = mapped_column(server_default=func.now())
 

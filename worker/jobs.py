@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from rq import Retry, get_current_job
 from sqlalchemy import select, update
 
-from api import alerts, cleanup, products
+from api import alerts, cleanup, products, shopify_connection
 from api.choose import ai_provider
 from api.costs import meter
 from api.db import session
@@ -199,14 +199,19 @@ def on_render_failure(job, connection, exc_type, exc_value, tb) -> None:
 
 
 def save_product(product_id: int) -> str:
-    return products.save_product(product_id, get_settings().data_dir, products.writer_for)
+    """Save to Drive, then the product's Shopify draft (SHOPIFY_PLAN.md)."""
+    return products.save_product(
+        product_id, get_settings().data_dir, products.writer_for, shopify_for=shopify_connection.client_for
+    )
 
 
 def on_save_failure(job, connection, exc_type, exc_value, tb) -> None:
+    """Back to review, or saved when everything was in Drive already (it stopped in its Shopify step), with why."""
     with session() as db:
         p = db.get(Product, job.args[0])
         if p is not None and p.status == "saving":
-            p.status = "review"
+            done = products.drive_done(products.renders_of(db, p.id))
+            p.status = "saved" if done else "review"
             p.error = f"Save failed: {exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"[:2000]
 
 
