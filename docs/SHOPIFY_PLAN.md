@@ -38,9 +38,9 @@ On Save, after the Drive files. Drive is unchanged, and a Shopify failure never 
 5. **Recorded, stage by stage,** in `shopify_json` on the product: the Shopify product's ID, then each stage as it's done (text and SKUs set, collections, channels, each image's media ID by slot). A retry does exactly the stages not done. The product page shows "Draft in Shopify" with a link to it in the Shopify admin, also after the 30-day clean-up, beside "Open in Drive".
 
 - **If it fails half-way** (Shopify or the AI down): the product shows it's in Drive and why Shopify failed. **Save again** does only what's missing, and never makes a second draft. Today Save is refused, and its button disabled or hidden, once nothing is left for Drive (`start_save`, `save_product`, the product page), so unfinished Shopify work has to count as something to save. The saved-images count on Costs stays Drive files only.
-- **Saving again later** (more slots approved): new images are added to the same draft, each with its alt text, then each moved to just after the image of the slot before it (`productReorderMedia`, which moves only the images named), so the slot order holds and anything reordered by hand stays put. Text and images already there are left alone.
+- **Saving again later** (more slots approved): new images are added to the same draft, with alt texts from a small call for the new slots only (title, description and SEO untouched). Each is then moved to just after the image of the nearest earlier slot still on the draft, or to the front if there's none (`productReorderMedia`, which moves only the images named). Positions are worked out from the draft's images as Shopify has them then, as some may have been removed or reordered by hand; anything reordered by hand stays put, and an image removed by hand isn't added again (default; owner to confirm). Text and images already there are left alone.
 - **Once the product isn't a draft** (made Active or archived in Shopify): the app doesn't touch it. Save still saves to Drive and says the new images weren't added to Shopify. (Default; owner to confirm.)
-- **If the draft was deleted in Shopify:** the next Save makes a new one. (Default; owner to confirm.)
+- **If the draft was deleted in Shopify:** the next Save finds it gone and makes a new one, with every image already saved (`11-how-to-measure` too, if the product has one) as well as the new ones, and the text kept from the first. (Default; owner to confirm.)
 
 ## Text model
 The owner suggested Gemini Helium. On 18 Dec 2026 it isn't on kie.ai as far as I can find: kie.ai lists Gemini 4 Hydrogen, Neon, Argon and Carbon, and one other reseller lists Helium as "coming soon". At step 2: if kie.ai has Helium, it's tried; if not, the text for three real products is written with Hydrogen (the vision model now) and Argon (kie.ai's flagship) side by side, and the owner picks. A new setting, `AI_COPY_MODEL`, is a list tried in order like `AI_VISION_MODEL`, so moving to Helium later is one line. Left empty, it uses `AI_VISION_MODEL`'s list, so a deploy without it still works; it's shown with the vision models in Settings (`api/about.py`). About 1 cent a product with Hydrogen; the others measured at step 2. The cost is recorded as the product's, like its picks. With a workspace's spending cap reached, Save still runs, text included ([WORKSPACES_PLAN.md](WORKSPACES_PLAN.md)).
@@ -78,7 +78,8 @@ The writing rules: the ListingGen rules from the owner's "Wallpaper Listings v2"
 ### 3. Confirm my defaults (or change them)
 - [ ] The app copies a model product, and prices stay in Shopify, where you edit them. (Final after step 0.)
 - [ ] Once a product is Active or archived in Shopify, the app no longer adds to it.
-- [ ] A draft deleted in Shopify: the next Save makes a new one.
+- [ ] A draft deleted in Shopify: the next Save makes a new one, with all the product's saved images.
+- [ ] An image you remove from the draft by hand isn't added back by a later Save.
 - [ ] You check and edit the text on the draft in Shopify; the app has no text editor.
 - [ ] Text model: Helium if kie.ai has it; otherwise you pick from three samples.
 
@@ -100,11 +101,11 @@ The writing rules: the ListingGen rules from the owner's "Wallpaper Listings v2"
 - [ ] The copy run asynchronously and polled; on the dev store, whether it keeps manual collections (else `collectionAddProducts`) and whether setting SKUs needs the inventory access.
 - [ ] Images attached with `productUpdate` only, never `productSet`; later ones moved into slot order with `productReorderMedia`; no `11-how-to-measure` when the product has none.
 - [ ] Product page: "Draft in Shopify" with a link, or the error; the link kept on cleared products.
-- [ ] Tests against a fake Shopify: first Save, Save again after a failure, a stop right after the copy (the model's text and SKUs replaced on retry), a later Save with new slots, a product without a measuring guide, a deleted model product, an Active product left alone, a deleted draft.
+- [ ] Tests against a fake Shopify: first Save, Save again after a failure, a stop right after the copy (the model's text and SKUs replaced on retry), a later Save with new slots (one before every saved slot, and with an image removed or moved by hand), a product without a measuring guide, a deleted model product, an Active product left alone, a deleted draft (made again with every saved image).
 - [ ] CLAUDE.md non-negotiable 3 extended to Shopify; HANDOVER §2.2, §4.4–§4.7 and §8 updated.
 
 ### Step 2: the text (1 day)
-- [ ] The prompt from your rules; a schema with Shopify's limits (SEO title, meta description, alt text); no facts it wasn't given.
+- [ ] The prompt from your rules; a schema with Shopify's limits (SEO title, meta description, alt text); no facts it wasn't given. A second, alt-text-only call for a later Save's new slots.
 - [ ] Helium checked on kie.ai; samples for three products; you pick the model; `AI_COPY_MODEL` in `.env.example` (empty: the vision models) and shown in Settings.
 - [ ] Tests: the limits, the facts in the prompt, and a failed AI call leaving Drive saved for Save again to finish.
 
