@@ -110,9 +110,10 @@ Keep the client secret to yourself until Settings › Shopify is built: not in c
 Every draft copies these (details in the [listing rules](reports/shopify-listing-rules-2026-12-19.md), section 5).
 - [x] EV164, description: paste in EV181's "Peel and Stick Vinyl" and "Traditional Wallpaper" blocks. (Seen done on the live shop, 19 Dec 2026; the other three were still open then.)
 - [x] EV181, Category metafields: **Polyester** and **Requires paste** added (seen on the live shop, 19 Dec 2026). Removal type stays Removable (owner, the same day).
-- [ ] EV164, Category metafields: add **Removable** to Wallpaper removal type, as on EV181, so pattern drafts have it too.
+- [x] EV164, Category metafields: **Removable** in Wallpaper removal type, as on EV181 (seen on the live shop, 19 Dec 2026).
 - [x] ~~Both, in the Google & YouTube app: tick "This is a custom product".~~ Dropped, 19 Dec 2026: the owner can't find it, Shopify's help pages no longer mention it, and none of the shop's 556 products has it. Look again only if Merchant Center reports missing identifiers (GTIN).
-- [ ] Content › Files, the materials guide: set its alt text (the wording is in the report).
+- [x] Content › Files, the materials guide: its alt text is set (seen on the live shop, 19 Dec 2026).
+- [ ] Asked by the owner, 19 Dec 2026, waiting for his go-ahead: one WebP materials guide on every product that has one. Read from the live shop that day: 119 products, 104 files (found by "material" in the file name). 23 are the same current picture, on 33 products; 22 more blue Funky ones are on 24, and 19 in the old pink style on 20. **42 products show another shop's name on it:** Lotus Wallpapers on 38, Doodle Walls on 4. The swap was tried on the dev store: the new file takes the old one's place and the rest stays. It would write to the live shop from a Mac, which CLAUDE.md doesn't allow without his OK.
 
 ### 4. Once it's built
 - [ ] Settings › Shopify on the live app: paste the client ID and secret, the two model products' links and the materials guide's, then **Check** (the values: [step 3's report](reports/shopify-step-3.md)).
