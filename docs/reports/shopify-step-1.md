@@ -57,4 +57,4 @@ The fifth, that colour, theme and application method had never been tried on a r
 - `uv run python -m scripts.shopify_dev_store` copies the models again if the dev store is ever reset.
 
 ## Next
-The listing rules are already drafted, in another session (`docs/reports/shopify-listing-rules-2026-12-19.md`, not committed yet), and wait for your approval. Then step 2, the text (1 day), when you say go.
+The [listing rules](shopify-listing-rules-2026-12-19.md) are approved (owner, 19 Dec 2026). Next: the owner's fixes to the two model products (the plan's checklist, "Before step 2"), then step 2, the text (1 day), when the owner says go.
