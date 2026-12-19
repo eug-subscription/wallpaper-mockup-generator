@@ -6,7 +6,7 @@ Start with [PLAN.md](PLAN.md). The full plan is in [docs/HANDOVER.md](docs/HANDO
 
 ## Run it locally
 
-Needs Docker Desktop, [uv](https://docs.astral.sh/uv/), and Node 26 with pnpm (HANDOVER §11 A2). The Drive commands also need the service-account key at `secrets/drive-sa.json`.
+Needs Docker Desktop, [uv](https://docs.astral.sh/uv/), and Node 26 with pnpm (HANDOVER §11 A2). The Drive commands also need the service-account key at `secrets/drive-sa.json`, and reading the Shopify shop needs `secrets/shopify.env` ([docs/SHOPIFY_PLAN.md](docs/SHOPIFY_PLAN.md), Shopify connection).
 
 ```sh
 make setup          # once: Python and web packages; creates .env from .env.example
