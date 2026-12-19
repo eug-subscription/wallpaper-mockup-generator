@@ -157,7 +157,8 @@ def saved_keys(p: Product, renders: list[Render]) -> list[str]:
 
 
 def pending(p: Product, renders: list[Render], conn: ShopifyConnection | None) -> bool:
-    """Shopify work Save can still do: the product's draft isn't finished, or images saved since aren't on it. Never
+    """Shopify work Save can still do: the product's draft isn't finished, or images saved since aren't in place on it
+    (`placed`: an image is added first, then moved, and either can fail). Never
     for a product that gets no draft, one in another store, or one left alone (not a draft any more). An image added
     to the draft once is done, even if removed by hand since (owner, 19 Dec 2026)."""
     sj = p.shopify_json or {}
@@ -166,7 +167,7 @@ def pending(p: Product, renders: list[Render], conn: ShopifyConnection | None) -
     keys = saved_keys(p, renders)
     if not keys:
         return False
-    return not sj.get("done") or any(k not in (sj.get("media") or {}) for k in keys)
+    return not sj.get("done") or any(k not in (sj.get("placed") or []) for k in keys)
 
 
 def view(p: Product, renders: list[Render], conn: ShopifyConnection | None) -> dict | None:
@@ -559,9 +560,10 @@ class Step:
         text = self.sj["text"]
         got = self.shop.query(DRAFT_TEXT, {"id": self.draft})["product"]
         body = "".join(paragraph_html(x) for x in text.get("paragraphs", [])) + fixed_blocks(got["descriptionHtml"])
-        tags = sorted({t for t in got["tags"] if t in SHOP_WIDE_TAGS} | set(text.get("tags", [])))
+        # kept text can be older than the shop's list: a tag gone from it since would be made anew
+        tags = {t for t in got["tags"] if t in SHOP_WIDE_TAGS} | set(_picks(text.get("tags"), self.lists["tags"]))
         seo = {"title": text.get("seo_title", ""), "description": text.get("seo_description", "")}
-        self.shop.mutate(UPDATE, {"p": {"id": self.draft, "descriptionHtml": body, "tags": tags, "seo": seo}})
+        self.shop.mutate(UPDATE, {"p": {"id": self.draft, "descriptionHtml": body, "tags": sorted(tags), "seo": seo}})
 
     def set_skus(self) -> None:
         """The product's SKU on every variant, with its stock tracked (owner, 19 Dec 2026)."""
@@ -587,7 +589,10 @@ class Step:
             elif (spec[0], spec[1]) in present:
                 drop.append({"ownerId": self.draft, "namespace": spec[0], "key": spec[1]})
 
-        refs = lambda labels, entries: json.dumps([entries[x] for x in labels if x in entries]) if labels else ""  # noqa: E731
+        def refs(labels, entries) -> str:  # empty when the shop has none of them (any more): removed, not set to []
+            ids = [entries[x] for x in labels or [] if x in entries]
+            return json.dumps(ids) if ids else ""
+
         value(SHORT_DESCRIPTION, text.get("short_description", ""))
         value(SUBTITLE, text.get("subtitle", ""))
         value(COLOUR, refs(text.get("colours"), lists["colours"]))

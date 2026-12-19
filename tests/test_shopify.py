@@ -390,6 +390,44 @@ def test_an_active_product_is_left_alone(shop):
     assert shop.client.post(f"/products/{pid}/save").status_code == 409
 
 
+def test_a_failed_reorder_on_a_later_save_can_be_finished(shop):
+    # the new image was on the draft but not in its place, and Save said there was nothing left to do
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    approve(shop, p, (1, 3))
+    save(shop, pid)
+    approve(shop, p, (2,))
+    shop.fake.fail["PlaceImages"] = ["down"]
+    p = save(shop, pid)
+    assert "Save again to finish it" in p["error"] and p["shopify"]["pending"] and p["shopify"]["error"]
+    p = save(shop, pid)
+    media = sj(pid)["media"]
+    assert p["error"] is None and not p["shopify"]["pending"]
+    assert shop.fake.drafts()[0]["media"] == [media[k] for k in ("01", DESIGN, MATERIALS, GUIDE, "02", "03")]
+
+
+def test_kept_text_is_checked_against_the_shop_again(shop):
+    # a draft made again with the text kept from the first: what the shop no longer has is dropped, never made anew
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    approve(shop, p, (1,))
+    save(shop, pid)
+    with dbmod.session() as s:
+        row = s.get(Product, pid)
+        text = row.shopify_json["text"] | {"colours": ["Gold"], "themes": ["Modern"], "tags": ["Blue", "Floral"]}
+        row.shopify_json = {"store": STORE, "text": text}
+    colours = shop.fake.entries["shopify--color-pattern"]
+    del colours[next(k for k, v in colours.items() if v == "Gold")]
+    shop.fake.tags.remove("Floral")
+    assert shopify_draft.run(pid, shop.data_dir, shopify_connection.client_for) is None
+    d = shop.fake.products[sj(pid)["product_id"]]
+    assert ("shopify", "color-pattern") not in d["metafields"]  # removed, not set to an empty list
+    assert ("shopify", "theme") in d["metafields"]
+    assert sorted(d["tags"]) == sorted(SHOP_WIDE + ["Blue"])
+
+
 def test_a_deleted_draft_is_made_again(shop):
     connect_shopify(shop.key, shop.fake)
     p = new_product(shop.client, shop.run)

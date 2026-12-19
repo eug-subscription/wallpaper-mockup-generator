@@ -10,7 +10,7 @@
 - **The text is a stand-in until step 2:** a title made from the product's name, and nothing else. The model's paragraphs, SEO, short description, subtitle, colour and theme are cleared.
 
 ## Numbers
-- 269 Python tests pass, 21 of them new, run against a fake shop. Type check and lint are clean.
+- 271 Python tests pass, 23 of them new, run against a fake shop. Type check and lint are clean.
 - The real step ran 3 times on the dev store without an error. A draft with 3 rooms took 20 s, so Save takes about that much longer, more with 10 rooms.
 - No AI calls, no cost.
 
@@ -24,17 +24,26 @@
 | Sales channels? | Kept. Shopify shows them as unpublished while it's a draft, and the product is live on all of them once Active |
 | Uploading, ordering, attaching the materials guide from Files? | All work, with WebP |
 | Do SKUs need the inventory access? | Not tested: the app has it anyway |
-| Removing the model's colour and theme? | **Not known yet.** The dev store has no colour or theme entries, and Shopify refused the call there |
+| Setting colour, theme and application method, and removing the model's? | **Not known yet, neither way.** The dev store has no entries for them, so the app had nothing to set there, and Shopify refused the removal |
 
 ## What I need from you
 1. **Replace the app's client secret.** My browser check printed it into this Claude session through a Next.js development log. It isn't in git or in the app's own logs, and that logging is now off. In the Dev Dashboard, open the app's **Settings** and rotate the secret. Then run the command in the plan (Shopify connection) on both Macs, and enter the new secret in Settings › Shopify on localhost:3000. The live app isn't connected yet, so nothing there breaks.
-2. **Add the colour and theme values to the two model products in the dev store** (5 minutes; exact values in the plan's checklist, part 0). Then I can run the open check. It matters: if Shopify refuses to remove a colour or theme on the live shop too, every draft without a match would stop there, and I'd need another way to clear it.
+2. **Add the colour and theme values to the two model products in the dev store** (5 minutes; exact values in the plan's checklist, part 0). Then I can run the open check: setting all three fields, and removing colour and theme. It matters: if Shopify refuses to remove a colour or theme on the live shop too, every draft without a match would stop there, and I'd need another way to clear it.
 3. **Push now, or wait for step 3?** I'd wait. Pushing adds `00-design.webp` to every Save on the live app, and Settings › Shopify would be there before the text is ready.
 
 ## Defaults I chose
 - **Only new products get a draft:** those whose Drive folder is made while Shopify is connected, as with the measuring guides. A product saved earlier may already be in the shop, and would be made twice.
 - **A connection is saved only when Check passes.** Models can be given as a link or a SKU, the guide as a link or a file name.
 - **A draft made Active before the app finished it** is left as it is, and the page says to check it by hand.
+
+## Reviewed (19 Dec 2026)
+A second review found five things, all of them right. Four are fixed:
+- **A later Save whose reordering failed** left the new image at the end of the draft and said there was nothing left to save. Save now finishes it.
+- **Settings › Shopify's Check row** said the models were fine when one had failed.
+- **A colour or theme gone from the shop** since the text was written would have been set to an empty list instead of removed. The same went for tags, which would have been made anew: now dropped.
+- **Why Shopify failed** disappeared from the page after any change in review. It now stays until Save finishes the draft.
+
+The fifth is the open check above.
 
 ## Risks
 - The app takes everything after the model description's opening paragraphs as the fixed text. If a model's fixed text ever starts with an ordinary paragraph, that paragraph is lost from drafts. Check shows where the fixed text starts, so it's easy to spot.

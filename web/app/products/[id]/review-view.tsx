@@ -61,6 +61,12 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   // the Shopify draft isn't finished (a Save that failed in Shopify), or images saved since aren't on it
   const shopifyTodo = !!p.shopify?.pending;
   const draftUrl = p.shopify?.url ?? null;
+  // a change in review clears p.error, but the draft is still unfinished, so why stays until Save finishes it
+  const shopifyError =
+    shopifyTodo && p.status !== "saving" && p.shopify?.error
+      ? `The Shopify draft isn’t finished: ${p.shopify.error}. Save again to finish it.`
+      : null;
+  const message = error ?? p.error ?? shopifyError;
   const driveReady = drive.connected && !!drive.folder_id;
   const saveBlocker = !driveReady
     ? "Set up Drive in Settings first"
@@ -129,11 +135,11 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
             </div>
           </div>
         </div>
-        {(error || p.error) && (
+        {message && (
           <Alert status="danger" className="bg-surface-secondary">
             <Alert.Indicator />
             <Alert.Content>
-              <Alert.Description>{error ?? p.error}</Alert.Description>
+              <Alert.Description>{message}</Alert.Description>
             </Alert.Content>
             {p.status === "failed" && !cleared && (
               <Button size="sm" isPending={pending} onPress={() => run(() => retryPicking(p.id))}>

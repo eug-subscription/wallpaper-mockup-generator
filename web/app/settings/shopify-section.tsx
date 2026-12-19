@@ -62,6 +62,10 @@ export function ShopifySection({ shopify: s }: { shopify: ShopifyStatus }) {
   const problems = [
     check?.error,
     check?.missing_scopes?.length ? `The app lacks access: ${check.missing_scopes.join(", ")}.` : null,
+    ...KINDS.map(({ kind, label }) => {
+      const m = check?.models?.[kind];
+      return m && !m.ok ? `${label}: ${m.error}.` : null;
+    }),
     check?.materials && !check.materials.ok ? `Materials guide: ${check.materials.error}.` : null,
   ].filter(Boolean);
 
