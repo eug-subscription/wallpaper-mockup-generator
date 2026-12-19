@@ -1,12 +1,18 @@
 # Shopify drafts, step 3: dev store, then live (19 Dec 2026)
 
 ## Result
-**The dev-store run passed, and the Shopify step is on the live app since 19 Dec 2026 (61a8b58). Left: connect your live shop, and your first real Save.** Plan: [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md).
+**The dev-store run passed, and the Shopify step is on the live app since 19 Dec 2026 (61a8b58). Your first real Save made a complete draft in the live shop the same day.** Plan: [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md).
 
 - **The app's real Save ran, with only Drive faked,** so the exports, guides, text and draft were tested together and nothing reached your Drive.
 - **Read back from Shopify, all three are right:** draft, SKU on every variant, the model's variants and prices, 999 in stock, sales channels, image order, an alt text on every image but the materials guide (its file has none yet), fixed text blocks, and a URL without the SKU.
 - **Shopify failing partway:** I cut it off at the third image. The files stayed saved, the product said why, and Save again finished the same draft in 14 s.
 - **One flaw found:** 4 of the 24 room alt texts name something that isn't in the picture. See "Your decision".
+
+## The first real draft (19 Dec 2026)
+[Abstract Alcohol Ink Mural Wallpaper in Teal and Gold](https://admin.shopify.com/store/myfunkydesigns/products/16146539905364), LW555, read back from the live shop:
+- **Right:** draft, 68 variants and prices as EV181's, SKU on all, 999 in stock, 7 channels, 13 images in order, the fixed blocks, all the category fields, every text inside its limits, 15 automatic collections and no manual one.
+- **Wrong:** 2 of the 10 room alt texts name what the crop cut out (potted plants, an armchair), and neither mentions the dog in the picture. With the dev store's, that's 6 of 34.
+- **Doubtful:** the tag Mid-century (the only other active product with it is the Bauhaus model), and "a luminous finish" in the description, which could be read as the material's finish.
 
 ## Numbers
 | Product | Save | Time | Text |
