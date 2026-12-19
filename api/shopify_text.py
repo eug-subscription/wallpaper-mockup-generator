@@ -119,6 +119,7 @@ _US = {
     "moustache": "mustache",
     "storey": "story",
     "storeys": "stories",
+    "storeyed": "storied",
     "whilst": "while",
     "amongst": "among",
 }
@@ -127,7 +128,8 @@ for _verb in (
     "romantic special styl symbol util visual"
 ).split():
     _US |= {_verb + "ise": _verb + "ize", _verb + "ising": _verb + "izing", _verb + "isation": _verb + "ization"}
-_BRITISH = re.compile(r"colour|\b(?:" + "|".join(sorted(_US, key=len, reverse=True)) + r")(?!hound)", re.I)
+# not greyhound or sombrero
+_BRITISH = re.compile(r"colour|\b(?:" + "|".join(sorted(_US, key=len, reverse=True)) + r")(?!hound|ro)", re.I)
 _US["colour"] = "color"  # anywhere in a word: watercolour, multicoloured
 
 
@@ -148,13 +150,15 @@ def us_spelling_html(html: str) -> str:
 
 # --- what the rules ban ----------------------------------------------------------------------------------------------
 
-# only words with one meaning here: "best quality", not "best". "Paper" is left to the prompt: it can be the artwork's
+# only words with one meaning here: "best quality", not "best"; 24", not "1970". "Paper" is left to the prompt: it can
+# be the artwork's
 _BANNED = [
     (re.compile(pattern, re.I), why)
     for pattern, why in (
-        (r"\bfunky(?: designs?)?\b|\betsy\b", "the shop's name is never in the text"),
+        (r"\bfunky ?designs\b|\betsy\b", "the shop's name is never in the text"),
         (
-            r"\b\d+(?:[.,]\d+)?[\s-]?(?:inch(?:es)?|ft|feet|foot|cm|mm|m|met(?:er|re)s?|yards?)\b|\d\s?(?:[\"”″]|['’′](?!s))"
+            r"\b\d+(?:[.,]\d+)?[\s-]?(?:inch(?:es)?|ft|feet|foot|cm|mm|m|met(?:er|re)s?|yards?)\b"
+            r"|(?<!\d{3})\d\s?(?:[\"”″]|['’′](?!s))"
             r"|\b\d+(?:[.,]\d+)?\s?in\b(?=\.?\s*(?:x|by|wide|tall|long|high)\b|\s*[,;)]|\.?\s*$)",
             "no measurements",
         ),
@@ -219,7 +223,7 @@ def cut(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     text = text[: limit + 1].rsplit(" ", 1)[0] if " " in text[: limit + 1] else text[:limit]
-    return re.sub(r"(?:[\s,;:|&–—-]+|\s(?:and|or|with|in|of|on|the|a|an))+$", "", text, flags=re.I)
+    return re.sub(r"(?:[\s,;:|&–—…-]+|\s(?:and|or|with|in|of|on|the|a|an))+$", "", text, flags=re.I)
 
 
 def _sentence(text: str, limit: int) -> str:
@@ -528,7 +532,7 @@ def tidy(raw: dict, facts: dict) -> dict:
 
 def tidy_alts(raw: dict, keys: list[str]) -> dict[str, str]:
     alts = raw.get("alts") if isinstance(raw, dict) and isinstance(raw.get("alts"), dict) else {}
-    return {k: us_spelling(_space(alts.get(k))).rstrip(" .!?,;:") for k in keys}
+    return {k: us_spelling(_space(alts.get(k))).rstrip(" .…!?,;:") for k in keys}
 
 
 def meta_description(sentence: str) -> str:
@@ -622,8 +626,8 @@ def problems(t: dict, facts: dict, offer: dict, taken: dict[str, set[str]]) -> l
         out.append(f"paragraphs: {bold} phrases in **bold**, there must be {BOLD[0]} to {BOLD[1]} different ones")
     for i, p in enumerate(body, 1):
         out += [f"paragraph {i}: take out {b}" for b in _banned(p, facts["sku"])]
-    if t["metallic"] and PRINTED not in " ".join(body).lower():
-        out.append(f'paragraph 2: include "{metal_line(t["metallic"])}"')
+    if metals := unprinted(t["metallic"], body):
+        out.append(f'paragraph 2: include "{metal_line(metals)}"')
 
     for key, name in (("colors", "colours"), ("themes", "themes"), ("tags", "tags")):
         chosen, good = t[key], picks(t[key], offer[name])
@@ -634,6 +638,13 @@ def problems(t: dict, facts: dict, offer: dict, taken: dict[str, set[str]]) -> l
     if offer["colours"] and not picks(t["colors"], offer["colours"]):
         out.append("colors: pick one to three from the list")
     return out + _alt_problems(t["alts"], facts["sku"])
+
+
+def unprinted(metals: list[str], paragraphs: list[str]) -> list[str]:
+    """The metals no sentence says are printed. The same said of another texture doesn't count."""
+    text = " ".join(paragraphs).replace("**", "").lower()
+    said = [sentence for sentence in re.split(r"(?<=[.!?])\s+", text) if PRINTED in sentence]
+    return [m for m in metals if not any(m in sentence for sentence in said)]
 
 
 def metal_line(metals: list[str]) -> str:
@@ -648,11 +659,11 @@ def clean_text(raw: dict, lists: dict, facts: dict) -> dict:
     colours = picks(t["colors"], offer["colours"])[:MAX_PICKS]
     added = [*ROOM_TAGS, *(() if is_kids(facts) else (OFFICE_TAG,)), *colours]
     body = t["paragraphs"][:PARAGRAPHS]
-    if body and t["metallic"] and PRINTED not in " ".join(body).lower():
+    if body and (metals := unprinted(t["metallic"], body)):
         i = min(1, len(body) - 1)
-        body[i] = f"{body[i]} {metal_line(t['metallic'])}"
+        body[i] = f"{body[i]} {metal_line(metals)}"
     return {
-        "title": cut(t["title"] or _space(facts["name"]), TITLE[2]),
+        "title": cut(t["title"] or us_spelling(_space(facts["name"])), TITLE[2]),
         "paragraphs": body,
         "seo_title": cut(t["seo_title"], SEO_TITLE[2]),
         "seo_description": meta_description(t["meta_sentence"]),

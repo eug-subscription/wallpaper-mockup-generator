@@ -26,9 +26,20 @@ The three [samples](shopify-step-2-samples.md) are side by side. All three model
 - **Helium** isn't on kie.ai ("The model is not supported").
 
 ## Numbers
-- 329 Python tests pass, 58 of them new. Type check and lint are clean.
+- 337 Python tests pass, 66 of them new. Type check and lint are clean.
 - Two products went through the whole step on the dev store with real text, at the same time: 1 min 47 s and 3 min 7 s. A later Save with one more room took 1½ to 2 minutes. Nearly all of it is waiting for the model.
 - The banned words and spellings were tried on your 60 newest live products: they caught only real breaks ("Peel and Stick", "Etsy", "Premium", "grey").
+
+## After the review (19 Dec 2026)
+The [review](shopify-step-2-review-2026-12-19.md) found seven small points, all real. Six are fixed, each with a test:
+- **R3, the one that mattered:** a gold design always says its gold is printed. Before, the same said of another texture ("the watercolor texture is part of the printed artwork") counted for the gold too.
+- **R1:** "sombrero" stays as it is.
+- **R2:** "funky" is allowed as an ordinary word. "Funky Designs" isn't, nor "FunkyDesigns" in one word.
+- **R4:** a year in quotes ("1970") isn't taken for inches.
+- **R5:** alt texts never end in "…".
+- **R7:** the working name gets US spelling when it stands in for a missing title.
+
+Not changed: **R6**, a crash if `save_product` is called with Shopify but no AI. Its only caller always passes both.
 
 ## What I need from you
 1. ~~Pick the model.~~ Hydrogen, 19 Dec 2026.

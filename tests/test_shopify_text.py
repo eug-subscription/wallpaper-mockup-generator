@@ -81,8 +81,9 @@ def check(changes: dict | None = None, f: dict | None = None, taken=NOTHING_TAKE
         ("A COSY room, Cosier panelling, stylised mouldings", "A COZY room, Cozier paneling, stylized moldings"),
         ("the centre, centred, a centrepiece, theatres", "the center, centered, a centerpiece, theaters"),
         ("harmonises, organised, emphasising", "harmonizes, organized, emphasizing"),
+        ("a sombre, two-storeyed house of three storeys", "a somber, two-storied house of three stories"),
         # the same in both, or another word: left alone
-        ("greyhound, emphasis, modernism, contour, velour, stylish, hours", None),
+        ("greyhound, sombreros, emphasis, modernism, contour, velour, stylish, hours", None),
     ],
 )
 def test_us_spelling(british, us):
@@ -102,7 +103,7 @@ def test_tidy_puts_small_things_right():
             "seo_title": "Grey Waves Wall Mural Wallpaper | Sun and Sea",
             "meta_sentence": "Grey waves",
             "subtitle": "A cosy mural.",
-            "alts": {"01": "A cosy room.", "99": "not asked for"},
+            "alts": {"01": "A cosy room…", "99": "not asked for"},
         },
         f,
     )
@@ -168,8 +169,11 @@ def test_a_pattern_ends_in_wallpaper():
     "text",
     [
         "by Funky Designs",
+        "by FunkyDesigns",
         "24 inches wide",
         'a 24" panel',
+        "108” wide",
+        "8' tall",
         "peel-and-stick",
         "PVC free",
         "order a sample",
@@ -193,12 +197,36 @@ def test_banned_words(text):
         "works best in a large room",
         "a paper lantern",
         "1920's and 1960s style",
+        "a \"1970\" print, a “1960” poster and a '1950' one",
+        "a funky 70s look, a funky design",
         "a 3D look in the US",
         "three waves in blue",
     ],
 )
 def test_words_that_are_fine(text):
     assert st._banned(text, "EV200") == []
+
+
+def test_every_metal_is_said_to_be_printed():
+    """Another texture's "part of the printed artwork" doesn't cover the gold."""
+    f, body = facts(), good_answer([])["paragraphs"]
+
+    def said(line: str, *metals: str) -> tuple[list[str], str]:
+        raw = good_answer(["01", "03", st.DESIGN]) | {"metallic": list(metals)}
+        raw["paragraphs"] = [body[0], f"{body[1]} {line}", *body[2:]]
+        asked = [p for p in check(raw) if "printed artwork" in p]
+        return asked, st.clean_text(raw, LISTS, f)["paragraphs"][1].removeprefix(f"{body[1]} ")
+
+    paint = "Gold veins cross it. The watercolor texture is part of the printed artwork."
+    gold = "The gold effect is part of the printed artwork."
+    assert said(paint, "gold") == ([f'paragraph 2: include "{gold}"'], f"{paint} {gold}")
+    assert said(gold, "gold") == ([], gold)
+    # only the one that's missing
+    silver = "The silver effect is part of the printed artwork."
+    assert said(gold, "gold", "silver") == ([f'paragraph 2: include "{silver}"'], f"{gold} {silver}")
+    both = "The **gold** and silver effects are part of the printed artwork."
+    assert said(both, "gold", "silver") == ([], both)
+    assert said(paint) == ([], paint)  # no metal: nothing to say
 
 
 def test_texts_the_shop_already_has():
@@ -244,7 +272,11 @@ def test_the_draft_is_made_whatever_failed():
     assert "The gold effect is part of the printed artwork." in t["paragraphs"][1]
     assert t["alts"]["01"] == t["alts"]["03"] == "Same room"  # kept: without one, the theme shows the product's title
     assert len(t["alts"]["design"]) <= 125
-    assert st.clean_text({}, LISTS, f)["title"] == "2 EV200 waves"  # no answer at all: the name
+    assert st.clean_text({}, LISTS, f | {"name": "2 EV200 grey waves"})["title"] == "2 EV200 gray waves"  # no answer
+
+
+def test_cut_leaves_no_dots():
+    assert st.cut("Blue waves in a living… room with a sofa", 24) == "Blue waves in a living"
 
 
 def test_a_childrens_design():
