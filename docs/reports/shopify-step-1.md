@@ -1,7 +1,7 @@
 # Shopify drafts, step 1: connection and draft (19 Dec 2026)
 
 ## Result
-**Step 1 is built and works against the dev store. One check is still open (colour and theme), and nothing is pushed.** Plan: [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md).
+**Step 1 is done: built, and every check passed on the dev store. Nothing is pushed.** Plan: [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md).
 
 - **Settings › Shopify:** the store, the app's client ID and secret (stored encrypted, never shown again), the two model products, the materials guide, and **Check**.
 - **Save**, after Drive, copies the model product for the kind as a draft, replaces the model's own values, and adds the images in your order: first room, the design, materials guide, measuring guide, other rooms.
@@ -10,8 +10,8 @@
 - **The text is a stand-in until step 2:** a title made from the product's name, and nothing else. The model's paragraphs, SEO, short description, subtitle, colour and theme are cleared.
 
 ## Numbers
-- 271 Python tests pass, 23 of them new, run against a fake shop. Type check and lint are clean.
-- The real step ran 3 times on the dev store without an error. A draft with 3 rooms took 20 s, so Save takes about that much longer, more with 10 rooms.
+- 272 Python tests pass, 24 of them new, run against a fake shop. Type check and lint are clean.
+- The real step ran 6 times on the dev store. A draft with 3 rooms took 20 s, so Save takes about that much longer, more with 10 rooms.
 - No AI calls, no cost.
 
 ## What the dev store answered
@@ -24,12 +24,13 @@
 | Sales channels? | Kept. Shopify shows them as unpublished while it's a draft, and the product is live on all of them once Active |
 | Uploading, ordering, attaching the materials guide from Files? | All work, with WebP |
 | Do SKUs need the inventory access? | Not tested: the app has it anyway |
-| Setting colour, theme and application method, and removing the model's? | **Not known yet, neither way.** The dev store has no entries for them, so the app had nothing to set there, and Shopify refused the removal |
+| Setting colour, theme and application method, and removing the model's? | Both work (checked once the owner had added entries to the dev store). A copy carries the model's, and the app replaces or removes them |
+| Two Saves at once? | Shopify copies a model for one draft at a time and refuses the second meanwhile. The app now waits its turn; two real Saves together both finished |
 
 ## What I need from you
 1. **Replace the app's client secret.** My browser check printed it into this Claude session through a Next.js development log. It isn't in git or in the app's own logs, and that logging is now off. In the Dev Dashboard, open the app's **Settings** and rotate the secret. Then run the command in the plan (Shopify connection) on both Macs, and enter the new secret in Settings › Shopify on localhost:3000. The live app isn't connected yet, so nothing there breaks.
-2. **Add the colour and theme values to the two model products in the dev store** (5 minutes; exact values in the plan's checklist, part 0). Then I can run the open check: setting all three fields, and removing colour and theme. It matters: if Shopify refuses to remove a colour or theme on the live shop too, every draft without a match would stop there, and I'd need another way to clear it.
-3. **Push now, or wait for step 3?** I'd wait. Pushing adds `00-design.webp` to every Save on the live app, and Settings › Shopify would be there before the text is ready.
+2. ~~Add colour and theme values to the dev store.~~ Done, 19 Dec 2026.
+3. ~~Push now, or wait for step 3?~~ Wait (owner, 19 Dec 2026: "do not push anything yet"). Pushing adds `00-design.webp` to every Save on the live app, and Settings › Shopify would be there before the text is ready.
 
 ## Defaults I chose
 - **Only new products get a draft:** those whose Drive folder is made while Shopify is connected, as with the measuring guides. A product saved earlier may already be in the shop, and would be made twice.
@@ -43,7 +44,7 @@ A second review found five things, all of them right. Four are fixed:
 - **A colour or theme gone from the shop** since the text was written would have been set to an empty list instead of removed. The same went for tags, which would have been made anew: now dropped.
 - **Why Shopify failed** disappeared from the page after any change in review. It now stays until Save finishes the draft.
 
-The fifth is the open check above.
+The fifth, that colour, theme and application method had never been tried on a real store, is now checked. That run also showed two things, both fixed: two Saves at once (above), and that the app set every application method in the shop, so an extra entry such as Other would have gone on every draft. It now sets your four by name.
 
 ## Risks
 - The app takes everything after the model description's opening paragraphs as the fixed text. If a model's fixed text ever starts with an ordinary paragraph, that paragraph is lost from drafts. Check shows where the fixed text starts, so it's easy to spot.
@@ -52,7 +53,7 @@ The fifth is the open check above.
 ## How to see it
 - http://localhost:3000/settings, connected to the dev store. A new product saved on localhost now also makes a draft there, never in the real shop.
 - A finished draft: https://admin.shopify.com/store/myfunkydesigns-dev/products/9254734463166 (plain coloured test images).
-- Five test drafts are left on the dev store (Test Copy, Control Copy, Step Check, Step Timing, Step Recheck). Delete them whenever you like.
+- Nine test drafts are left on the dev store: Test Copy, Control Copy, Step Check, Step Timing, Step Recheck, Clear Check, Colour Check, Both At Once and Raw Copy Check. Delete them whenever you like.
 - `uv run python -m scripts.shopify_dev_store` copies the models again if the dev store is ever reset.
 
 ## Next

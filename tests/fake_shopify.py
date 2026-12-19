@@ -16,7 +16,7 @@ LOCATION = "gid://shopify/Location/1"
 PUBLICATIONS = ["gid://shopify/Publication/1", "gid://shopify/Publication/2"]
 COLOURS = ["Blue", "Red", "Yellow", "Gold", "Geometric", "Multicolor"]
 THEMES = ["Art", "Modern", "Floral", "Botanical"]
-METHODS = ["Peel & stick", "Pre-pasted", "Vinyl", "Traditional"]
+METHODS = ["Peel & stick", "Pre-pasted", "Other", "Vinyl", "Traditional"]  # Other: the dev store has one
 TAGS = [
     "Abstract",
     "Art",
@@ -73,6 +73,7 @@ class FakeShop:
         self.upload_fields: list[dict] = []
         self.keys: dict[str, dict] = {}  # idempotency keys used
         self.refuse_shopify_delete = False
+        self.busy = 0  # how many more copies are refused because another is running
         self.materials = self.add_file("FunkyDesignsmaterials.jpg", "The materials guide")
         self.mural = self.add_model("Bauhaus Mural Wallpaper", "Mural", "EV181", variants=68)
         self.pattern = self.add_model("Blue and Gold Floral Mosaic Wallpaper", "Pattern", "EV164", variants=64)
@@ -155,6 +156,11 @@ class FakeShop:
         body = json.loads(request.content)
         name = OPERATION.match(body["query"]).group(2)
         variables = body.get("variables") or {}
+        if name == "CopyModel" and self.busy:  # one copy of a product at a time (dev store, 19 Dec 2026)
+            self.busy -= 1
+            msg = "Another operation already in progress. Please wait until current one is finished."
+            refused = {"newProduct": None, "productDuplicateOperation": None, "userErrors": [{"message": msg}]}
+            return httpx.Response(200, json={"data": {"productDuplicate": refused}})
         how = (self.fail.get(name) or [None]).pop(0) if self.fail.get(name) else None
         if how == "down":
             return httpx.Response(500)

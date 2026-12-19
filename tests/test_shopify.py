@@ -16,7 +16,7 @@ from api import shopify as shopify_mod
 from api.models import Product, ShopifyConnection
 from api.shopify import Shopify, ShopifyError, ShopifyUnavailable, ShopifyUnknown, store_domain
 from api.shopify_draft import DESIGN, GUIDE, MATERIALS, clean_text, fixed_blocks, placement, sequence
-from tests.fake_shopify import FIXED, LOCATION, METHODS, PUBLICATIONS, STORE, FakeShop
+from tests.fake_shopify import FIXED, LOCATION, PUBLICATIONS, STORE, FakeShop
 from tests.test_library import env  # noqa: F401 - a fixture
 from tests.test_products import FakeDrive, app_env, connect_drive, new_product  # noqa: F401 - app_env is a fixture
 from worker import jobs
@@ -247,7 +247,8 @@ def test_first_save_makes_a_draft(shop):
     assert d["descriptionHtml"] == FIXED  # the model's paragraphs gone (no text until step 2), its fixed blocks kept
     assert sorted(d["tags"]) == SHOP_WIDE and d["seo"] == {"title": "", "description": ""}
     method = json.loads(d["metafields"][("shopify", "wallpaper-application-method")])
-    assert len(method) == len(METHODS)  # all four (owner)
+    names = shop.fake.entries["shopify--wallpaper-application-method"]
+    assert [names[m] for m in method] == ["Peel & stick", "Pre-pasted", "Vinyl", "Traditional"]  # the four (owner)
     # the model's short description, subtitle, colour, theme and reviews removed; its other values kept
     assert set(d["metafields"]) == {("shopify", "wallpaper-application-method"), ("shopify", "material")}
     assert [shop.fake.collections[c]["title"] for c in d["collections"]] == ["Blue"]  # out of Bestsellers
@@ -343,6 +344,20 @@ def test_a_lost_answer_never_makes_a_second_draft(shop, monkeypatch):
     assert "still copying" in q["error"] and q["shopify"]["pending"]
     q = save(shop, other["id"])
     assert q["error"] is None and len(shop.fake.done("CopyModel")) == 2 and len(shop.fake.drafts()) == 2
+
+
+def test_a_copy_waits_for_another_one(shop, monkeypatch):
+    # two products saved together: Shopify copies the model for one at a time
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    approve(shop, p, (1,))
+    monkeypatch.setattr(shopify_draft, "COPY_WAIT", 0.5)
+    shop.fake.busy = 50
+    p = save(shop, p["id"])
+    assert "busy copying the model product" in p["error"] and not shop.fake.drafts()
+    shop.fake.busy = 3
+    p = save(shop, p["id"])
+    assert p["error"] is None and len(shop.fake.drafts()) == 1
 
 
 def test_a_lost_copy_is_never_mistaken_for_another_products_draft(shop):

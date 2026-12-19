@@ -47,6 +47,8 @@ SHOP_WIDE_TAGS = ("Wallpaper", "New", "Peel and Stick", "Pre-pasted", "Mural")
 NEVER_TAGS = ("Sale", "Bestseller")
 REVIEW_NAMESPACES = ("reviews", "loox")  # Shopify's own and Loox's: never on a new product
 STOCK = 999  # printed on demand (owner, 19 Dec 2026)
+# the application methods every product lists (owner, 19 Dec 2026), by name: the shop may have others, such as Other
+METHODS = ("Peel & stick", "Pre-pasted", "Vinyl", "Traditional")
 # metafields: (namespace, key, type); the category ones point at the shop's entries of a metaobject type
 SHORT_DESCRIPTION = ("custom", "product_short_description", "multi_line_text_field")
 SUBTITLE = ("descriptors", "subtitle", "single_line_text_field")
@@ -366,8 +368,9 @@ def run(
         return step.run()
     except (ShopifyError, AIError, OSError) as e:
         log.warning("shopify step of product %s failed: %s", product_id, e)
-        step.record(error=str(e)[:500])
-        return f"Saved to Drive, but the Shopify draft isn't finished: {e}. Save again to finish it."
+        why = str(e).rstrip(".")  # Shopify's own messages end in a full stop
+        step.record(error=why[:500])
+        return f"Saved to Drive, but the Shopify draft isn't finished: {why}. Save again to finish it."
 
 
 def _left_alone_note(sj: dict, keys: list[str]) -> str | None:
@@ -516,7 +519,7 @@ class Step:
             model = self.model["id"]
             since = (now() - timedelta(minutes=2)).isoformat()
             self.record(copy={"since": since})
-            got = self.shop.mutate(DUPLICATE, {"id": model, "title": title})
+            got = self.duplicate(model, title)
             if (got.get("newProduct") or {}).get("id"):
                 self.record(
                     product_id=got["newProduct"]["id"], handle=got["newProduct"]["handle"], copy=None, status="DRAFT"
@@ -540,6 +543,21 @@ class Step:
                 return
             if waited >= COPY_WAIT:
                 raise ShopifyUnavailable("Shopify is still copying the model product")
+            self.sleep(POLL)
+            waited += max(POLL, 0.1)
+
+    def duplicate(self, model: str, title: str) -> dict:
+        """Ask for the copy. Shopify copies a product once at a time and refuses a second request meanwhile (dev store,
+        19 Dec 2026), as when two products are saved together: wait for the other to finish."""
+        waited = 0.0
+        while True:
+            try:
+                return self.shop.mutate(DUPLICATE, {"id": model, "title": title})
+            except ShopifyError as e:
+                if "already in progress" not in str(e):
+                    raise
+                if waited >= COPY_WAIT:
+                    raise ShopifyUnavailable("Shopify is busy copying the model product for another draft") from e
             self.sleep(POLL)
             waited += max(POLL, 0.1)
 
@@ -575,7 +593,7 @@ class Step:
 
     def set_metafields(self) -> None:
         """Short description, subtitle, colour and theme from the text (removed when it has none, so the model's don't
-        stay), the application method set to every one the shop has (owner: all four), review metafields removed."""
+        stay), the application method set to all four (owner), review metafields removed."""
         text, lists = self.sj["text"], self.lists
         present = {
             (m["namespace"], m["key"])
@@ -597,8 +615,7 @@ class Step:
         value(SUBTITLE, text.get("subtitle", ""))
         value(COLOUR, refs(text.get("colours"), lists["colours"]))
         value(THEME, refs(text.get("themes"), lists["themes"]))
-        if lists["methods"]:
-            value(METHOD, json.dumps(list(lists["methods"].values())))
+        value(METHOD, refs(METHODS, lists["methods"]))
         drop += [{"ownerId": self.draft, "namespace": ns, "key": key} for ns, key in present if ns in REVIEW_NAMESPACES]
         for i in range(0, len(put), 25):
             self.shop.mutate(METAFIELDS_SET, {"m": put[i : i + 25]})
