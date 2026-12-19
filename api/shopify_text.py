@@ -263,19 +263,14 @@ def taken_by(products: list[dict]) -> dict[str, set[str]]:
     }
 
 
-def handle(title: str, sku: str) -> str:
-    """The product's address: the title's keywords and the SKU, at most 60 characters, words dropped from the end
-    before the SKU (`blue-gold-floral-mosaic-wallpaper-ev164`)."""
-
-    def slug(s: str) -> list[str]:
-        ascii_only = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
-        return re.findall(r"[a-z0-9]+", ascii_only.replace("'", ""))
-
-    words = [w for w in slug(title) if w not in ("and", "in", "with", "the")]
-    end = slug(sku)
-    while words and len("-".join(words + end)) > HANDLE_MAX:
+def handle(title: str) -> str:
+    """The product's address: the title's keywords, at most 60 characters, words dropped from the end
+    (`blue-gold-floral-mosaic-wallpaper`). No SKU (owner, 19 Dec 2026)."""
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower().replace("'", "")
+    words = [w for w in re.findall(r"[a-z0-9]+", plain) if w not in ("and", "in", "with", "the")]
+    while len("-".join(words)) > HANDLE_MAX:
         words.pop()
-    return "-".join(words + end)
+    return "-".join(words)
 
 
 # --- the prompt ------------------------------------------------------------------------------------------------------

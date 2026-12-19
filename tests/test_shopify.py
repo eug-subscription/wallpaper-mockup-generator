@@ -245,7 +245,7 @@ def test_first_save_makes_a_draft(shop):
     assert p["status"] == "saved" and p["error"] is None
     assert [d["title"] for d in shop.fake.drafts()] == [TITLE]
     d = shop.fake.drafts()[0]
-    assert d["handle"] == "blue-wave-mural-wallpaper-red-sun-em1" == sj(pid)["handle"]  # the title's keywords, the SKU
+    assert d["handle"] == "blue-wave-mural-wallpaper-red-sun" == sj(pid)["handle"]  # the title's keywords, no SKU
     body, said = d["descriptionHtml"], good_answer([])
     assert (
         body.endswith("</p>" + FIXED) and body.count("<p>") == 4 and "The model's" not in body
@@ -259,11 +259,21 @@ def test_first_save_makes_a_draft(shop):
     colours = json.loads(fields[("shopify", "color-pattern")])
     assert [entries["shopify--color-pattern"][x] for x in colours] == ["Blue", "Red"]
     assert [entries["shopify--theme"][x] for x in json.loads(fields[("shopify", "theme")])] == ["Modern"]
-    method = json.loads(d["metafields"][("shopify", "wallpaper-application-method")])
-    names = shop.fake.entries["shopify--wallpaper-application-method"]
-    assert [names[m] for m in method] == ["Peel & stick", "Pre-pasted", "Vinyl", "Traditional"]  # the four (owner)
-    # the model's reviews removed; its other values kept
-    assert not {ns for ns, _ in fields} & {"reviews", "loox"} and ("shopify", "material") in fields
+
+    def labels(key: str, entry_type: str) -> list[str]:
+        return [entries[entry_type][x] for x in json.loads(fields[("shopify", key)])]
+
+    # the same on every product (owner), whatever the model has; what the shop hasn't (Polyester) left out
+    assert labels("wallpaper-application-method", "shopify--wallpaper-application-method") == [
+        "Peel & stick",
+        "Pre-pasted",
+        "Vinyl",
+        "Traditional",
+        "Requires paste",
+    ]
+    assert labels("material", "shopify--material") == ["Vinyl", "Paper"]
+    assert labels("sustainability", "shopify--sustainability") == ["Responsibly sourced"]
+    assert not {ns for ns, _ in fields} & {"reviews", "loox"}  # the model's reviews removed
     assert [shop.fake.collections[c]["title"] for c in d["collections"]] == ["Blue"]  # out of Bestsellers
     assert d["publications"] == PUBLICATIONS
     assert len(d["variants"]) == 68 and {(v["sku"], v["tracked"]) for v in d["variants"]} == {("EM1", True)}
@@ -285,9 +295,8 @@ def test_first_save_makes_a_draft(shop):
     alts = {k: shop.fake.files[m]["alt"] for k, m in media.items()}
     assert alts["01"] == "Blue wave mural in a room, number 01" and alts[DESIGN].endswith("design")
     assert alts[GUIDE] == GUIDE_ALT and alts[MATERIALS] == "The materials guide"  # fixed; the file's own
-    assert (
-        len(shop.ai.prompts) == 1 and not shop.ai.asked and shop.ai.sides[0] <= 1024
-    )  # one call, never the full design
+    # one call, and never the full design
+    assert len(shop.ai.prompts) == 1 and not shop.ai.asked and shop.ai.sides[0] <= 1024
     assert p["shopify"] == {
         "url": f"https://admin.shopify.com/store/fake-shop/products/{d['id'].rsplit('/', 1)[1]}",
         "status": "DRAFT",
@@ -563,7 +572,7 @@ def test_a_missing_ai_key_leaves_drive_saved(shop, monkeypatch):
 
 def test_a_taken_url_never_blocks_a_draft(shop):
     connect_shopify(shop.key, shop.fake)
-    shop.fake.products[shop.fake.pattern]["handle"] = "blue-wave-mural-wallpaper-red-sun-em1"
+    shop.fake.products[shop.fake.pattern]["handle"] = "blue-wave-mural-wallpaper-red-sun"
     p = new_product(shop.client, shop.run)
     approve(shop, p, (1,))
     p = save(shop, p["id"])

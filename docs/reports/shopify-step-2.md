@@ -6,6 +6,8 @@
 - **Save now writes the whole listing** by the [approved rules](shopify-listing-rules-2026-12-19.md): title, SEO title, meta description, short description, subtitle, the four paragraphs, colors, themes, tags and an alt text per image. The model sees the design (at most 1024 px).
 - **Code checks every answer:** lengths, banned words, US spelling, Mural or Wallpaper in the title, bold phrases, picks only from the shop's lists, and that no other product has the same title or SEO text. If a check fails, the model is asked once more. What still fails is cut or dropped, and the draft is made anyway.
 - **Code writes the rest:** the URL, the meta description's ending, the measuring guide's alt text, and the room, office and color tags.
+- **The same on every draft,** whatever the model product has (your call, 19 Dec 2026): methods Peel & stick, Pre-pasted, Vinyl, Traditional and Requires paste; materials Polyester, Vinyl and Paper; Responsibly sourced. The app can only use values your shop already has.
+- **No SKU in the URL** (your call, 19 Dec 2026): `blue-gold-floral-mosaic-wallpaper`.
 - **A later Save** writes alt texts for its new rooms only. The rest of the text stays as it is.
 - **If the AI is down,** the files are in Drive all the same, and Save again finishes the draft.
 
@@ -30,11 +32,10 @@ The three [samples](shopify-step-2-samples.md) are side by side. All three model
 
 ## What I need from you
 1. ~~Pick the model.~~ Hydrogen, 19 Dec 2026.
-2. **Finish the model products in the live shop** (the plan's checklist, "Before step 2"). Every draft copies them. On 19 Dec EV164's description was done, and these weren't (looked at twice, last after you picked the model):
-   - EV181: Material has no Polyester, and Removal type is still set.
-   - EV164: Material and Sustainability are empty.
+2. **Finish the model products in the live shop** (the plan's checklist, "Before step 2"). EV164's description is done. Still open:
+   - EV181, Category metafields: add Polyester to Material and Requires paste to the application method, so the app can use them on every draft. Clear Removal type.
    - The materials guide has no alt text.
-   - "This is a custom product" in Google & YouTube: not visible on either product through the API, so please check it.
+   - "This is a custom product" in Google & YouTube, on both: not visible through the API, so please check it.
 3. ~~Rotate the app's client secret.~~ Done, 19 Dec 2026, and the old ones revoked. The new one works in this Mac's file and in Settings on localhost. The other Mac's `secrets/shopify.env` needs it too.
 
 ## Defaults I chose
@@ -49,9 +50,9 @@ The three [samples](shopify-step-2-samples.md) are side by side. All three model
 - **Save takes 1 to 3 minutes longer** than before step 1.
 
 ## How to see it
-- The two drafts, with real text: [Magnolia](https://admin.shopify.com/store/myfunkydesigns-dev/products/9255049822398) and [Dogs](https://admin.shopify.com/store/myfunkydesigns-dev/products/9255058047166). The dev store has only two colors, two themes and two of your four methods, so those fields are thin there, and "Beige" in both titles comes from that.
+- The two drafts, with real text: [Magnolia](https://admin.shopify.com/store/myfunkydesigns-dev/products/9255049822398) and [Dogs](https://admin.shopify.com/store/myfunkydesigns-dev/products/9255058047166). They were made before the URL and field changes; [this one](https://admin.shopify.com/store/myfunkydesigns-dev/products/9255123386558) has both. The dev store has only a few colors, themes, methods and materials, so those fields are thin there, and "Beige" in both titles comes from that.
 - http://localhost:3000/settings, under System: **Writing the Shopify text**.
-- A bare test draft, "Handle Check", is also on the dev store. Delete all three whenever you like.
+- A bare test draft, "Handle Check", is also on the dev store. Delete all four whenever you like.
 
 ## Next
 Step 3 (½ day), when you say go: three products through the Mac app to the dev store, then push, then your first real Save.

@@ -91,16 +91,16 @@ Reasons are marked by where they come from: **Google** and **Shopify** (their ow
 *Shopify: tags fill your collections, and AI shopping channels now read them, so a wrong one misleads. They're not a place for extra keywords. Shop: of your 232 products tagged Nursery or Kids Room, 222 have Bedroom and 215 Livingroom, but only 26 Office.*
 
 ### URL handle
-**At most 60 characters. Made by the code, not the model:** the title in lower case without "and", "in", "with", "the", then the SKU: `blue-gold-floral-mosaic-wallpaper-ev164`. Over 60, words drop from the end, before the SKU. Never changed afterwards. *Google: readable words and hyphens; words in a URL count for very little. Why the SKU stays: section 3.*
+**At most 60 characters. Made by the code, not the model:** the title in lower case without "and", "in", "with", "the": `blue-gold-floral-mosaic-wallpaper`. Over 60, words drop from the end. Never changed afterwards. *Google: readable words and hyphens; words in a URL count for very little.* **Changed after approval (owner, 19 Dec 2026): no SKU.** Examples further down still have it.
 
 ### Category fields
 | Field | Rule | By |
 |---|---|---|
 | Color | 1–3 of the shop's colours, main one first. Not its five pattern entries (Floral, Animal, Camouflage, Geometric, Striped), and not Multicolor | Model |
 | Theme | 1–3 of the shop's themes, most specific first. Never Other. None fits: cleared, as planned | Model |
-| Application method | All four (owner) | Code |
-| Material | Polyester, Vinyl, Paper | Model product |
-| Sustainability | Responsibly sourced (owner, 19 Dec 2026: the supplier can back it) | Model product |
+| Application method | All four, and Requires paste, Shopify's own term for traditional (owner, 19 Dec 2026) | Code |
+| Material | Polyester, Vinyl, Paper | Code (changed 19 Dec 2026; was the model product) |
+| Sustainability | Responsibly sourced (owner, 19 Dec 2026: the supplier can back it) | Code (changed 19 Dec 2026; was the model product) |
 | Finish, removal type, pattern match, washability | Empty | Model product |
 | Product category | Wallpaper, for murals too | Model product |
 
@@ -130,7 +130,7 @@ A later Save's new rooms follow the same alt text rules.
 
 | Choice | Recommendation | Why |
 |---|---|---|
-| **SKU in the URL** | **Keep it**, on new products | It neither helps nor hurts in Google, and none of the 18 competitor pages has one. But all 13 recent products do, it makes every address unique, and support can tell the product from the link. Don't change existing addresses: each change needs a redirect, for no proven gain |
+| **SKU in the URL** | ~~Keep it, on new products~~ **Dropped** (owner, 19 Dec 2026) | It neither helps nor hurts in Google, and none of the 18 competitor pages has one. But all 13 recent products do, it makes every address unique, and support can tell the product from the link. Don't change existing addresses: each change needs a redirect, for no proven gain |
 | **Text lengths** | Title 35–60 · SEO title 45–60 · meta 140–155 · short 130–190 · subtitle 45–65 · description 140–200 words · alt text up to 125 | Close to what you write now; the hard limits are in section 2 |
 | **Material** | **Fill:** Polyester, Vinyl, Paper | All three are in your own product text. EV181 has Vinyl and Paper; Polyester needs adding once. Little benefit today: I found no channel documented as reading it |
 | **Removal type** | **Leave empty** until you confirm it | Your pages say "Removable" of the two peel and stick materials and nothing of the two papers, and the field covers the whole product. EV181 has it set: clear it, or every mural draft copies it |

@@ -9,9 +9,9 @@ It runs after Drive, never before, and a Shopify failure never undoes Drive. Eac
 2. the copy: the model product duplicated without its images, as a draft, with the final title (which names its URL);
 3. the model's values replaced: description (the text's paragraphs before the model's fixed blocks), tags, SEO and the
    URL handle;
-   SKUs; metafields (short description, subtitle, colour, theme, application method; the model's design values and
-   any review metafields removed); out of any manual collection; 999 in stock a variant at the model's location; on
-   the model's sales channels;
+   SKUs; metafields (short description, subtitle, colour, theme; application methods, materials and sustainability,
+   the same on every product; the model's design values and any review metafields removed); out of any manual
+   collection; 999 in stock a variant at the model's location; on the model's sales channels;
 4. the images: rooms, the design on its own and the measuring guide uploaded from the server, the materials guide
    attached from the shop's Files, then moved into place (the first room, the design, the materials guide, the
    measuring guide, the other rooms). A later Save adds its new images to the same draft, with alt texts from a small
@@ -46,18 +46,27 @@ log = logging.getLogger(__name__)
 
 REVIEW_NAMESPACES = ("reviews", "loox")  # Shopify's own and Loox's: never on a new product
 STOCK = 999  # printed on demand (owner, 19 Dec 2026)
-# the application methods every product lists (owner, 19 Dec 2026), by name: the shop may have others, such as Other
-METHODS = ("Peel & stick", "Pre-pasted", "Vinyl", "Traditional")
 # metafields: (namespace, key, type); the category ones point at the shop's entries of a metaobject type
 SHORT_DESCRIPTION = ("custom", "product_short_description", "multi_line_text_field")
 SUBTITLE = ("descriptors", "subtitle", "single_line_text_field")
 COLOUR = ("shopify", "color-pattern", "list.metaobject_reference")
 THEME = ("shopify", "theme", "list.metaobject_reference")
 METHOD = ("shopify", "wallpaper-application-method", "list.metaobject_reference")
+MATERIAL = ("shopify", "material", "list.metaobject_reference")
+SUSTAINABILITY = ("shopify", "sustainability", "list.metaobject_reference")
 ENTRY_TYPES = {
     "colours": "shopify--color-pattern",
     "themes": "shopify--theme",
     "methods": "shopify--wallpaper-application-method",
+    "materials": "shopify--material",
+    "sustainability": "shopify--sustainability",
+}
+# The same on every product (owner, 19 Dec 2026), by the names the shop's own entries have. One it hasn't is left out,
+# as the app can't make entries; others it has, such as Other, aren't used. "Requires paste" is Shopify's own term.
+ON_EVERY_PRODUCT = {
+    "methods": (METHOD, ("Peel & stick", "Pre-pasted", "Vinyl", "Traditional", "Requires paste")),
+    "materials": (MATERIAL, ("Polyester", "Vinyl", "Paper")),
+    "sustainability": (SUSTAINABILITY, ("Responsibly sourced",)),
 }
 # the images that aren't rooms, by their key in shopify_json's media (rooms are "01"…"10", by slot), with DESIGN
 MATERIALS, GUIDE = "materials", "guide"
@@ -388,7 +397,7 @@ class Step:
 
     @property
     def lists(self) -> dict:
-        """The shop's tags and its colour, theme and application-method entries, read at each Save (labels -> IDs)."""
+        """The shop's tags and its entries for the category fields (ENTRY_TYPES), read at each Save (labels -> IDs)."""
         if self._lists is None:
             tags = self.shop.pages(TAGS, {}, ["productTags"])
             entries = {
@@ -521,7 +530,7 @@ class Step:
 
     def set_text(self) -> None:
         """Description, tags, SEO and URL handle: the text's paragraphs before the model's fixed blocks, the model's
-        shop-wide tags and the text's, its SEO title and description, and the handle from the title and SKU."""
+        shop-wide tags and the text's, its SEO title and description, and the handle from the title."""
         text = self.sj["text"]
         got = self.shop.query(DRAFT_TEXT, {"id": self.draft})["product"]
         body = "".join(paragraph_html(x) for x in text.get("paragraphs", [])) + fixed_blocks(got["descriptionHtml"])
@@ -531,7 +540,7 @@ class Step:
         seo = {"title": text.get("seo_title", ""), "description": text.get("seo_description", "")}
         change = {"id": self.draft, "descriptionHtml": body, "tags": sorted(tags), "seo": seo}
         try:
-            own = change | {"handle": handle(text["title"], self.facts["sku"])}
+            own = change | {"handle": handle(text["title"])}
             done = self.shop.mutate(UPDATE, {"p": own})
         except ShopifyError as e:
             if "already in use" not in str(e):
@@ -552,7 +561,8 @@ class Step:
 
     def set_metafields(self) -> None:
         """Short description, subtitle, colour and theme from the text (removed when it has none, so the model's don't
-        stay), the application method set to all four (owner), review metafields removed."""
+        stay), the application methods, materials and sustainability every product has (owner), review metafields
+        removed."""
         text, lists = self.sj["text"], self.lists
         present = {
             (m["namespace"], m["key"])
@@ -574,7 +584,9 @@ class Step:
         value(SUBTITLE, text.get("subtitle", ""))
         value(COLOUR, refs(text.get("colours"), lists["colours"]))
         value(THEME, refs(text.get("themes"), lists["themes"]))
-        value(METHOD, refs(METHODS, lists["methods"]))
+        for name, (spec, labels) in ON_EVERY_PRODUCT.items():
+            if ids := refs(labels, lists[name]):  # with none of them in the shop, the copy keeps the model's
+                value(spec, ids)
         drop += [{"ownerId": self.draft, "namespace": ns, "key": key} for ns, key in present if ns in REVIEW_NAMESPACES]
         for i in range(0, len(put), 25):
             self.shop.mutate(METAFIELDS_SET, {"m": put[i : i + 25]})

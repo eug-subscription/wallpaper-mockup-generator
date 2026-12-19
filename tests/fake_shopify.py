@@ -16,7 +16,8 @@ LOCATION = "gid://shopify/Location/1"
 PUBLICATIONS = ["gid://shopify/Publication/1", "gid://shopify/Publication/2"]
 COLOURS = ["Blue", "Red", "Yellow", "Gold", "Geometric", "Multicolor"]
 THEMES = ["Art", "Modern", "Floral", "Botanical"]
-METHODS = ["Peel & stick", "Pre-pasted", "Other", "Vinyl", "Traditional"]  # Other: the dev store has one
+METHODS = ["Peel & stick", "Pre-pasted", "Other", "Vinyl", "Traditional", "Requires paste"]  # Other: the dev store's
+MATERIALS = ["Canvas", "Paper", "Vinyl"]  # no Polyester, as on the live shop on 19 Dec 2026
 TAGS = [
     "Abstract",
     "Art",
@@ -65,6 +66,8 @@ class FakeShop:
             "shopify--color-pattern": {gid("Metaobject", 100 + i): x for i, x in enumerate(COLOURS)},
             "shopify--theme": {gid("Metaobject", 200 + i): x for i, x in enumerate(THEMES)},
             "shopify--wallpaper-application-method": {gid("Metaobject", 300 + i): x for i, x in enumerate(METHODS)},
+            "shopify--material": {gid("Metaobject", 400 + i): x for i, x in enumerate(MATERIALS)},
+            "shopify--sustainability": {gid("Metaobject", 500): "Responsibly sourced"},
         }
         self.tags = list(TAGS)
         self.levels: dict[str, dict[str, int]] = {}  # inventory item -> location -> available
@@ -91,7 +94,7 @@ class FakeShop:
 
     def add_model(self, title: str, kind: str, sku: str, variants: int) -> str:
         pid = self.next("Product")
-        colour, theme, method = (list(self.entries[t]) for t in self.entries)
+        colour, theme, method, material, _ = (list(self.entries[t]) for t in self.entries)
         self.products[pid] = {
             "id": pid,
             "title": title,
@@ -108,7 +111,7 @@ class FakeShop:
                 ("shopify", "color-pattern"): json.dumps(colour[:2]),
                 ("shopify", "theme"): json.dumps(theme[:1]),
                 ("shopify", "wallpaper-application-method"): json.dumps(method[:2]),
-                ("shopify", "material"): json.dumps([gid("Metaobject", 900)]),
+                ("shopify", "material"): json.dumps(material[:1]),  # and no sustainability, as EV164 on 19 Dec 2026
                 ("reviews", "rating"): "5.0",
                 ("loox", "num_reviews"): "4",
             },

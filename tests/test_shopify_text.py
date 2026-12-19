@@ -257,12 +257,10 @@ def test_a_childrens_design():
 
 
 def test_the_url():
-    assert st.handle("Blue and Gold Floral Mosaic Wallpaper", "EV164") == "blue-gold-floral-mosaic-wallpaper-ev164"
-    assert st.handle("Bauhaus Mural Wallpaper in Blue, Red and Yellow", "EV181") == (
-        "bauhaus-mural-wallpaper-blue-red-yellow-ev181"
-    )
-    long = st.handle("Café Scene with Striped Umbrellas and Cobbled Streets Mural Wallpaper", "EV 200")
-    assert long == "cafe-scene-striped-umbrellas-cobbled-streets-mural-ev-200" and len(long) <= 60
+    assert st.handle("Blue and Gold Floral Mosaic Wallpaper") == "blue-gold-floral-mosaic-wallpaper"
+    assert st.handle("Bauhaus Mural Wallpaper in Blue, Red and Yellow") == "bauhaus-mural-wallpaper-blue-red-yellow"
+    long = st.handle("Café Scene with Kids' Striped Umbrellas and Cobbled Streets Mural Wallpaper")
+    assert long == "cafe-scene-kids-striped-umbrellas-cobbled-streets-mural" and len(long) <= 60
 
 
 # --- the prompt and the second try ---------------------------------------------------------------------------------
