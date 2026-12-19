@@ -2,7 +2,7 @@
 
 Separate from the phases (owner, 18 Dec 2026). Goal: **Save** puts the Shopify images in Drive, as now, and also makes a **draft product** in the shop's Shopify store with everything filled in that can be, ready to check and publish in one click.
 
-**Status (18 Dec 2026):** plan written, nothing built. Waiting for the owner's checklist, parts 1 and 2.
+**Status (19 Dec 2026):** plan written and reviewed ([review](reports/shopify-plan-review-2026-12-19.md)). Claude checked the review against the code and Shopify's docs, and the reviewer agreed with the result: its confirmed points are folded in below. Three of its claims aren't in Shopify's docs (copying a product drops manual collections and stock levels; SKUs need `write_inventory`), its WebP warning was wrong (Shopify lists WebP for product images), and its `productSet` suggestion would remove images, so it's not used. Nothing built. Waiting for the owner's checklist, parts 1 and 2.
 
 ## What the owner decided (18 Dec 2026)
 - **Save does both.** Drive first, as now, then the Shopify draft. No second button.
@@ -19,38 +19,39 @@ Final list at step 0, from the owner's examples.
 | Title | The design name, in the shop's format (from the examples) |
 | Description | The chat model |
 | SEO title and meta description | The chat model |
-| Images | The Shopify exports (2048 × 2048, as in Drive) in slot order, `11-how-to-measure` last |
+| Images | The Shopify exports (2048 × 2048, as in Drive) in slot order, `11-how-to-measure` last when the product has one (not one whose Drive folder was made before 17 Dec 2026, nor a workspace's before its guide templates are drawn) |
 | Alt texts | The chat model, one per image: the room and the design |
 | Tags | Copied from the model product; the chat model's (themes, colours, style) only if they can't put the product in the wrong automated collection (step 0) |
 | Variants, options, prices | Copied from the model product |
 | SKUs | Each variant's from the product's SKU, in the shop's format (from the examples) |
-| Product type, vendor, category, collections, theme template, shipping, weight, inventory settings, metafields (Google Shopping too) | Copied from the model product |
+| Product type, vendor, category, theme template, shipping, weight, inventory settings, metafields (Google Shopping too) | Copied from the model product. Metafields with Shopify's "unique values" option aren't copied (Shopify's docs): the app sets any that matter. Whether stock levels are copied isn't documented; it matters only if the shop tracks stock (step 0) |
+| Collections | The model product's. Shopify's docs don't say whether copying a product keeps its manual collections: checked on the dev store at step 1, and added with `collectionAddProducts` if not |
 | Sales channels | The model product's (Online Store, …). A draft stays hidden until set to Active |
 | URL handle | From the title (Shopify makes it) |
 
 ## How it works
 On Save, after the Drive files. Drive is unchanged, and a Shopify failure never undoes it.
 1. **Text.** One call to the chat model through `ask()` (HANDOVER §4.8), text only, from what the app already knows: name, kind, a pattern's repeat, the design's description (§6.2) and each room's (§6.1). It may not state facts it wasn't given (sizes, material, delivery). Cached like other AI answers, and shown on Costs.
-2. **Draft.** The model product for the kind (mural or pattern) is copied as a draft without its images (`productDuplicate`), then its title, SKUs, text, tags and SEO are set.
-3. **Images.** Uploaded from the server straight to Shopify (staged uploads), not linked from Drive, each with its alt text, in slot order.
+2. **Draft.** The model product for the kind (mural or pattern) is copied as a draft without its images (`productDuplicate`, run asynchronously and polled, as Shopify advises for products with many variants), then its title, SKUs, text, tags and SEO are set. Until they are, the draft still carries the model's text and SKUs, which is why each stage is recorded (5).
+3. **Images.** Uploaded from the server straight to Shopify (staged uploads), not linked from Drive, and attached with `productUpdate`, which only adds, each with its alt text, in slot order. Never `productSet`: it replaces the product's whole list of files and removes any not included (Shopify's docs).
 4. **Channels.** Published to the model product's sales channels: a product made through the API is on none otherwise.
-5. **Recorded.** The Shopify product's ID is kept on the product. The product page shows "Draft in Shopify" with a link to it in the Shopify admin.
+5. **Recorded, stage by stage,** in `shopify_json` on the product: the Shopify product's ID, then each stage as it's done (text and SKUs set, collections, channels, each image's media ID by slot). A retry does exactly the stages not done. The product page shows "Draft in Shopify" with a link to it in the Shopify admin, also after the 30-day clean-up, beside "Open in Drive".
 
-- **If it fails half-way** (Shopify or the AI down): the product shows it's in Drive and why Shopify failed. **Save again** does only what's missing, and never makes a second draft.
-- **Saving again later** (more slots approved): new images are added to the same draft in slot order, each with its alt text. Text and images already there are left alone.
+- **If it fails half-way** (Shopify or the AI down): the product shows it's in Drive and why Shopify failed. **Save again** does only what's missing, and never makes a second draft. Today Save is refused, and its button disabled or hidden, once nothing is left for Drive (`start_save`, `save_product`, the product page), so unfinished Shopify work has to count as something to save. The saved-images count on Costs stays Drive files only.
+- **Saving again later** (more slots approved): new images are added to the same draft, each with its alt text, then each moved to just after the image of the slot before it (`productReorderMedia`, which moves only the images named), so the slot order holds and anything reordered by hand stays put. Text and images already there are left alone.
 - **Once the product isn't a draft** (made Active or archived in Shopify): the app doesn't touch it. Save still saves to Drive and says the new images weren't added to Shopify. (Default; owner to confirm.)
 - **If the draft was deleted in Shopify:** the next Save makes a new one. (Default; owner to confirm.)
 
 ## Text model
-The owner suggested Gemini Helium. On 18 Dec 2026 it isn't on kie.ai as far as I can find: kie.ai lists Gemini 4 Hydrogen, Neon, Argon and Carbon, and one other reseller lists Helium as "coming soon". At step 2: if kie.ai has Helium, it's tried; if not, the text for three real products is written with Hydrogen (the vision model now) and Argon (kie.ai's flagship) side by side, and the owner picks. A new setting, `AI_COPY_MODEL`, is a list tried in order like `AI_VISION_MODEL`, so moving to Helium later is one line. About 1 cent a product with Hydrogen; the others measured at step 2.
+The owner suggested Gemini Helium. On 18 Dec 2026 it isn't on kie.ai as far as I can find: kie.ai lists Gemini 4 Hydrogen, Neon, Argon and Carbon, and one other reseller lists Helium as "coming soon". At step 2: if kie.ai has Helium, it's tried; if not, the text for three real products is written with Hydrogen (the vision model now) and Argon (kie.ai's flagship) side by side, and the owner picks. A new setting, `AI_COPY_MODEL`, is a list tried in order like `AI_VISION_MODEL`, so moving to Helium later is one line. Left empty, it uses `AI_VISION_MODEL`'s list, so a deploy without it still works; it's shown with the vision models in Settings (`api/about.py`). About 1 cent a product with Hydrogen; the others measured at step 2. The cost is recorded as the product's, like its picks. With a workspace's spending cap reached, Save still runs, text included ([WORKSPACES_PLAN.md](WORKSPACES_PLAN.md)).
 
 The writing rules: the ListingGen rules from the owner's "Wallpaper Listings v2" Claude project, adapted for Shopify (Etsy's limits don't apply), and the owner's examples. When eRank's listing copy is built ([ERANK_PLAN.md](ERANK_PLAN.md)), the same step can take its keywords.
 
 ## Shopify connection
 - **A custom app in Shopify's Dev Dashboard.** Since 1 Jan 2026 custom apps can't be made in the store admin. The app gets a 24-hour token from its client ID and secret by itself (client credentials grant) and asks again when it runs out: no sign-in screen, nothing to renew. This only works for a store in the same Shopify organisation as the app, so the store owner creates it from their own login, not a collaborator's.
-- **Per workspace**, in Settings › Shopify: store address, client ID, client secret (encrypted with `APP_ENCRYPTION_KEY`, like the Drive token), the two model products' links, and **Check** (shows the shop's name and confirms the access). A workspace with no Shopify connection saves to Drive only, as today. Each new workspace makes its own app in its own Dev Dashboard (the same 15 minutes): Funky's app can't reach another organisation's store, as it should be ([WORKSPACES_PLAN.md](WORKSPACES_PLAN.md)). Built before workspaces, the connection is Funky's single row, like the Drive connection, and workspaces step 1 gives it a `workspace_id` with the rest.
-- **A free development store for tests.** The Mac app connects to it, never to the real shop, for the same reason Save isn't pressed on localhost (local Drive is real).
-- **Access:** `read_products`, `write_products`, `write_files` (image uploads), `read_publications`, `write_publications` (sales channels). One more later is a new app version and Release: 2 minutes.
+- **Per workspace**, in Settings › Shopify: store address, client ID, client secret (encrypted with `APP_ENCRYPTION_KEY`, like the Drive token), the two model products' links, and **Check** (shows the shop's name, and confirms the access and that both model products can be read). If a model product is deleted later, Save says so plainly and points to Settings › Shopify. A workspace with no Shopify connection saves to Drive only, as today. Each new workspace makes its own app in its own Dev Dashboard (the same 15 minutes): Funky's app can't reach another organisation's store, as it should be ([WORKSPACES_PLAN.md](WORKSPACES_PLAN.md)). Built before workspaces, the connection is Funky's single row, like the Drive connection, and workspaces step 1 gives it a `workspace_id` with the rest.
+- **A free development store for tests,** made in the same Dev Dashboard (so in the same organisation, which the token needs), with the model products imported from part 2's CSV. The Mac app connects to it, never to the real shop. Save is still never pressed on the Mac: Drive comes first, and local Drive is real. The Shopify step is run on its own there, on products marked saved in the local database.
+- **Access:** `read_products`, `write_products`, `write_files`, `read_inventory`, `write_inventory`, `read_publications`, `write_publications` (sales channels). Shopify's docs name only `write_products` for setting SKUs and attaching images, and none for uploads: `write_files` and the two inventory ones are there so the build can't stall on one. One more later is a new app version and Release: 2 minutes.
 - **`api/shopify.py`:** a thin client for the GraphQL Admin API, pinned to one API version (Shopify supports each for a year, so one bump a year), with retries, timeouts and request logging without tokens (CLAUDE.md).
 
 ## Your checklist
@@ -58,15 +59,16 @@ The writing rules: the ListingGen rules from the owner's "Wallpaper Listings v2"
 ### 1. Set up in Shopify (about 15 min)
 - [ ] Sign in to https://dev.shopify.com with the Funky Designs store owner's login (not a collaborator or staff login).
 - [ ] Create an app named `Mockup Generator`.
-- [ ] In the app's version, set the Admin API access scopes to `read_products,write_products,write_files,read_publications,write_publications`, then **Release**.
+- [ ] In the app's version, set the Admin API access scopes to `read_products,write_products,write_files,read_inventory,write_inventory,read_publications,write_publications`, then **Release**.
 - [ ] Install the app on the Funky Designs store.
-- [ ] Create a development store (free) in the Dev Dashboard, and install the app on it too.
+- [ ] Create a development store (free) in the same Dev Dashboard, and install the app on it too.
 - [ ] Send me both stores' `….myshopify.com` addresses.
 - [ ] Keep the client ID and secret to yourself for now: you'll paste them into Settings › Shopify once step 1 is built. Not in chat or email.
 
 ### 2. Show me what you have (for step 0)
 - [ ] Links to 2–3 typical products: at least one mural and one pattern.
 - [ ] The same products as CSV: Products → tick them → **Export** → selected products → CSV.
+- [ ] Import that CSV into the development store (its admin: Products → **Import**), so the model products are there for tests.
 - [ ] Do you use an app for sizes, prices or samples (size calculator, custom size, swatches)? Which one?
 - [ ] Are any collections automatic by tag? (Decides whether the chat model may add tags.)
 - [ ] Which products should be the models, one mural and one pattern? Or I'll suggest after reading them.
@@ -90,31 +92,34 @@ The writing rules: the ListingGen rules from the owner's "Wallpaper Listings v2"
 - [ ] Read your examples and write the field table: each field, where it comes from (model product, the app, the chat model) and an example value. You confirm it.
 - [ ] Title and SKU formats from your examples; copy the model product, or set fields from settings if copying doesn't fit (an options app, say).
 
-### Step 1: connection and draft (1½ days)
+### Step 1: connection and draft (2 days)
 - [ ] `api/shopify.py`: GraphQL client, token, retries, logging without secrets.
-- [ ] Migration: the Shopify connection (like the Drive one); `shopify_json` on the product (product ID, images sent, status), like `drive_json`.
-- [ ] Settings › Shopify: store, ID, secret, model products, Check.
-- [ ] Save: the Shopify step after Drive; Save again finishes only what's missing; never a second draft.
-- [ ] Product page: "Draft in Shopify" with a link, or the error.
-- [ ] Tests against a fake Shopify: first Save, Save again after a failure, a later Save with new slots, an Active product left alone, a deleted draft.
+- [ ] Migration: the Shopify connection (like the Drive one); `shopify_json` on the product (product ID and each stage done: text, SKUs, collections, channels, each image's media ID by slot), like `drive_json`.
+- [ ] Settings › Shopify: store, ID, secret, model products, Check (model products readable).
+- [ ] Save: the Shopify step after Drive, each stage recorded; unfinished Shopify work counts as something to save (`start_save`, `save_product`, the product page's button); Save again finishes only what's missing; never a second draft.
+- [ ] The copy run asynchronously and polled; on the dev store, whether it keeps manual collections (else `collectionAddProducts`) and whether setting SKUs needs the inventory access.
+- [ ] Images attached with `productUpdate` only, never `productSet`; later ones moved into slot order with `productReorderMedia`; no `11-how-to-measure` when the product has none.
+- [ ] Product page: "Draft in Shopify" with a link, or the error; the link kept on cleared products.
+- [ ] Tests against a fake Shopify: first Save, Save again after a failure, a stop right after the copy (the model's text and SKUs replaced on retry), a later Save with new slots, a product without a measuring guide, a deleted model product, an Active product left alone, a deleted draft.
 - [ ] CLAUDE.md non-negotiable 3 extended to Shopify; HANDOVER §2.2, §4.4–§4.7 and §8 updated.
 
 ### Step 2: the text (1 day)
 - [ ] The prompt from your rules; a schema with Shopify's limits (SEO title, meta description, alt text); no facts it wasn't given.
-- [ ] Helium checked on kie.ai; samples for three products; you pick the model; `AI_COPY_MODEL` in `.env.example`.
+- [ ] Helium checked on kie.ai; samples for three products; you pick the model; `AI_COPY_MODEL` in `.env.example` (empty: the vision models) and shown in Settings.
 - [ ] Tests: the limits, the facts in the prompt, and a failed AI call leaving Drive saved for Save again to finish.
 
 ### Step 3: dev store, then live (½ day)
-- [ ] The Mac app against the dev store: three products saved, the drafts checked in Shopify.
+- [ ] The Mac app against the dev store: the Shopify step run on its own for three products marked saved in the local database (Save isn't pressed on the Mac: local Drive is real); the drafts checked in Shopify.
 - [ ] Pushed and live; your first real Save (your part 4); a short report.
 
-About 3½ days in all, after your parts 1 and 2.
+About 4 days in all, after your parts 1 and 2.
 
 ## Risks
 | Risk | Mitigation |
 |---|---|
 | Sizes or prices live in an options app, not in Shopify's variants, so copying the product may not bring them | Known at step 0 from your answer; the app sets what it can, and the report says what's left by hand |
 | A copied model product brings something of its own (a metafield with its repeat size, say) | The step 0 table lists every field and who fills it; anything design-specific is set for the new product |
+| Shopify's docs don't say all that copying a product keeps (manual collections, stock levels) | Checked on the dev store at step 1; the app sets what isn't kept |
 | The chat model's tags put a product in the wrong automated collection | Its tags only if your collections allow it (part 2) |
 | The text says something wrong | It gets only facts the app knows and is told not to add others; it's a draft, checked before Active |
 | kie.ai's chat models fail (as 3.6 Flash did on 11 Dec) | Models tried in order; Drive is saved anyway, and Save again finishes Shopify |
@@ -136,4 +141,6 @@ About 3½ days in all, after your parts 1 and 2.
 - Single-store custom apps since 1 Jan 2026 (community): https://community.shopify.dev/t/is-it-still-possible-to-create-a-custom-app-for-a-single-store-admin-storefront-access-without-partner-dashboard-cli/28387
 - `productDuplicate`: https://shopify.dev/docs/api/admin-graphql/latest/mutations/productDuplicate
 - `stagedUploadsCreate`: https://shopify.dev/docs/api/admin-graphql/latest/mutations/stageduploadscreate
+- `productReorderMedia`: https://shopify.dev/docs/api/admin-graphql/latest/mutations/productReorderMedia
+- Product media (WebP supported; `productSet` replaces a product's files): https://shopify.dev/docs/apps/build/online-store/product-media
 - Products made through the API are on no sales channel until published (community): https://community.shopify.dev/t/graphql-api-productcreate-does-not-publish-product-to-channel/11052
