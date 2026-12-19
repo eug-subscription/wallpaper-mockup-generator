@@ -18,6 +18,7 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from api import alt_tails
 from api.choose import describe_room, find_subjects
 from api.db import session
 from api.models import DEFAULT_SETTINGS, Mockup, Setting, now
@@ -278,9 +279,10 @@ def make_thumbnail(mockup_id: int, *, drive, data_dir: Path) -> bool:
     return True
 
 
-def _describe_room(descriptor: dict, ai, sam, directory: Path) -> None:
-    """The room descriptor for choosing the 10 (api/choose.py), from the new plate, and the boxes of its people and
-    pets for the crops. If a model fails, that part is done when the mockup is first chosen from."""
+def _describe_room(descriptor: dict, ai, sam, directory: Path, copy_ai: Callable | None) -> None:
+    """The room descriptor for choosing the 10 (api/choose.py), from the new plate, the boxes of its people and pets
+    for the crops, and then what its Shopify squares show, for their alt texts (api/alt_tails.py; `copy_ai` makes the
+    provider for those). If a model fails, that part is done when the mockup is first chosen from, or at Save."""
     try:
         if room := describe_room(ai, directory):
             descriptor["room"] = room
@@ -292,14 +294,28 @@ def _describe_room(descriptor: dict, ai, sam, directory: Path) -> None:
             descriptor["subjects"] = find_subjects(sam, directory, room)
         except SegmentError:
             log.exception("finding people and pets failed for %s", directory.name)
+    if room and copy_ai is not None:
+        try:
+            descriptor["shopify_crops"] = alt_tails.describe_room(copy_ai(), directory, descriptor)
+        except AIError, OSError, ValueError:
+            log.exception("describing the Shopify squares failed for %s", directory.name)
 
 
 def prepare_one(
-    mockup_id: int, *, drive, sam, ai, data_dir: Path, new_plate: bool = False, will_retry: bool = False
+    mockup_id: int,
+    *,
+    drive,
+    sam,
+    ai,
+    data_dir: Path,
+    new_plate: bool = False,
+    will_retry: bool = False,
+    copy_ai: Callable | None = None,
 ) -> str:
     """Prepare one mockup into its template (RENDER_ENGINE §3), replaying the admin's fix. Returns the new state.
     `new_plate`: forget the recorded plate and have the image model clean the photo again (a paid call).
-    `will_retry`: the caller tries again later if the AI service is down, so the mockup stays "preparing" then."""
+    `will_retry`: the caller tries again later if the AI service is down, so the mockup stays "preparing" then.
+    `copy_ai`: makes the provider that writes the alt-text endings (_describe_room); without it, none are written."""
     t0 = time.perf_counter()
     with session() as db:
         m = db.get(Mockup, mockup_id)
@@ -325,7 +341,7 @@ def prepare_one(
         )
         review = _write_outputs(directory, original, p, review_designs(data_dir), mockup_id)
         if p.template is not None and ai is not None:
-            _describe_room(p.descriptor, ai, sam, directory)
+            _describe_room(p.descriptor, ai, sam, directory, copy_ai)
     except Exception as e:
         down = isinstance(e, AIUnavailable)
         if down and will_retry:

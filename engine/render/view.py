@@ -97,3 +97,10 @@ def load_view(
         plane_map=plane_map,
     )
     return _crop(plate, box, size), tpl
+
+
+def whole_alpha(directory: Path, size: tuple[int, int]) -> np.ndarray:
+    """The wall mask of the whole view alone, as load_view gives it: for what only needs that (the default crops), at
+    a fraction of the memory of a 4K template's lighting."""
+    with np.load(Path(directory) / "template.npz") as t:
+        return np.clip(_crop(t["alpha"].astype(np.float32) / 255.0, WHOLE, size), 0, 1)

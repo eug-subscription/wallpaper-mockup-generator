@@ -4,6 +4,8 @@ model. The listing rules are in tests/test_shopify_text.py. Nothing here reaches
 
 import json
 import logging
+import re
+from itertools import count
 from types import SimpleNamespace
 
 import httpx
@@ -11,9 +13,9 @@ import pytest
 from cryptography.fernet import Fernet
 
 from api import db as dbmod
-from api import products, shopify_connection, shopify_draft
+from api import products, queue, shopify_connection, shopify_draft
 from api import shopify as shopify_mod
-from api.models import Product, ShopifyConnection
+from api.models import Mockup, Product, Render, ShopifyConnection
 from api.settings import get_settings
 from api.shopify import Shopify, ShopifyError, ShopifyUnavailable, ShopifyUnknown, store_domain
 from api.shopify_draft import DESIGN, GUIDE, MATERIALS, fixed_blocks, placement, sequence
@@ -22,7 +24,7 @@ from engine.ai import AIUnavailable
 from tests.fake_shopify import FIXED, LOCATION, PUBLICATIONS, STORE, FakeShop
 from tests.test_library import env  # noqa: F401 - a fixture
 from tests.test_products import FakeDrive, app_env, connect_drive, new_product  # noqa: F401 - app_env is a fixture
-from tests.test_shopify_text import good_answer
+from tests.test_shopify_text import NAMES, good_answer
 from worker import jobs
 
 SHOP_WIDE = ["Mural", "New", "Peel and Stick", "Pre-pasted", "Wallpaper"]
@@ -162,19 +164,26 @@ def test_the_description():
 
 
 class CopyAI:
-    """Stands in for the chat model that writes the text: `answer` changes what it says, `down` makes it fail."""
+    """Stands in for the chat model that writes the text and the photos' endings: `changes` changes what the text says,
+    `down` makes it fail. `squares` has the pictures it was asked to describe, each given a number of its own."""
 
     def __init__(self):
         self.prompts, self.sides, self.asked, self.changes, self.down = [], [], [], {}, False
+        self.squares, self.number = [], count(1)
 
-    def describe(self, image, prompt, schema):
+    def describe(self, image, prompt, schema, reasoning_effort=None):
+        assert reasoning_effort == "low"
         if self.down:
             raise AIUnavailable("The AI service is temporarily unavailable")
+        if "alt_tail" in schema["properties"]:
+            self.squares.append(image)
+            room = re.search(r"down as a (.+?)\. Its plain", prompt)[1]
+            return {"alt_tail": f"behind sofa {next(self.number)} in a {room}"}
         self.prompts.append(prompt)
         self.sides.append(max(image.shape[:2]))
-        return good_answer(list(schema["properties"]["alts"]["properties"])) | self.changes
+        return good_answer() | self.changes
 
-    def ask(self, prompt, schema):
+    def ask(self, prompt, schema, reasoning_effort=None):
         keys = list(schema["properties"]["alts"]["properties"])
         self.asked.append(keys)
         return {"alts": {k: f"Blue wave mural in a later room, number {k}." for k in keys}}
@@ -246,7 +255,7 @@ def test_first_save_makes_a_draft(shop):
     assert [d["title"] for d in shop.fake.drafts()] == [TITLE]
     d = shop.fake.drafts()[0]
     assert d["handle"] == "blue-wave-mural-wallpaper-red-sun" == sj(pid)["handle"]  # the title's keywords, no SKU
-    body, said = d["descriptionHtml"], good_answer([])
+    body, said = d["descriptionHtml"], good_answer()
     assert (
         body.endswith("</p>" + FIXED) and body.count("<p>") == 4 and "The model's" not in body
     )  # its fixed blocks kept
@@ -293,7 +302,9 @@ def test_first_save_makes_a_draft(shop):
     ]
     assert all(f["key"] for f in shop.fake.upload_fields)  # every parameter Shopify gave sent with the file
     alts = {k: shop.fake.files[m]["alt"] for k, m in media.items()}
-    assert alts["01"] == "Blue wave mural in a room, number 01" and alts[DESIGN].endswith("design")
+    joined = [re.fullmatch(r"(.+) (behind sofa \d+ in a .+)", alts[k]) for k in ("01", "03", "05")]
+    assert [m[1] for m in joined] == NAMES[:3] and len({m[2] for m in joined}) == 3  # each room's own ending
+    assert joined[0][2].endswith("in a living room") and alts[DESIGN] == said["design_alt"]
     assert alts[GUIDE] == GUIDE_ALT and alts[MATERIALS] == "The materials guide"  # fixed; the file's own
     # one call, and never the full design
     assert len(shop.ai.prompts) == 1 and not shop.ai.asked and shop.ai.sides[0] <= 1024
@@ -306,6 +317,199 @@ def test_first_save_makes_a_draft(shop):
     }
     assert len(shop.fake.done("CopyModel")) == 1
     assert shop.client.post(f"/products/{pid}/save").status_code == 409  # nothing left to save
+
+
+def endings(pid) -> dict[int, dict]:
+    """Each image's Shopify square and the endings stored for its room and for itself."""
+    with dbmod.session() as s:
+        out = {}
+        for r in s.query(Render).filter_by(product_id=pid):
+            room = s.get(Mockup, r.mockup_id) if r.mockup_id else None
+            out[r.slot] = {
+                "id": r.id,
+                "box": products.crops_of(r, False)[1].get("shopify"),
+                "room": (room.descriptor_json.get("shopify_crops") or {}) if room else {},
+                "detail": r.crop is not None,
+                "own": r.params_json.get("shopify_alt_tail"),
+            }
+        return out
+
+
+def test_the_text_is_written_before_save(shop):
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    # once the rooms are picked, before anything is approved: kept in the app only, and no store set (non-negotiable 3)
+    assert sj(pid)["text"]["title"] == TITLE and list(sj(pid)) == ["text"] and p["shopify"] is None
+    assert {name for name, _ in shop.fake.calls} == {"ShopTags", "ShopEntries", "ShopTexts"}  # read, never written
+    assert len(shop.ai.prompts) == 1 and not shop.drive.folders
+
+    approve(shop, p, (1, 3))
+    asked = len(shop.ai.squares)
+    p = save(shop, pid)
+    assert p["error"] is None and shop.fake.drafts()[0]["title"] == TITLE
+    assert len(shop.ai.prompts) == 1 and len(shop.ai.squares) == asked  # Save asked the chat model for nothing
+    assert sj(pid)["store"] == STORE
+
+
+def test_the_first_save_keeps_a_text_written_meanwhile(shop, monkeypatch):
+    # the background finishes while Save is making the Drive folder: the store is added to it, not put in its place
+    connect_shopify(shop.key, shop.fake)
+    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: None)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    assert sj(pid) == {}
+    approve(shop, p, (1,))
+    make = shop.drive.create_folder
+
+    def create_folder(name, parent):
+        if not sj(pid):
+            jobs.write_text(pid)
+        return make(name, parent)
+
+    monkeypatch.setattr(shop.drive, "create_folder", create_folder)
+    p = save(shop, pid)
+    assert p["error"] is None and len(shop.ai.prompts) == 1
+    assert sj(pid)["store"] == STORE and sj(pid)["text"]["title"] == TITLE
+
+
+def test_no_text_without_a_draft_to_come(shop):
+    p = new_product(shop.client, shop.run)  # Shopify isn't connected
+    approve(shop, p, (1,))
+    save(shop, p["id"])
+    connect_shopify(shop.key, shop.fake)
+    assert jobs.write_text(p["id"]) is False  # saved to Drive before Shopify was connected: it gets no draft
+    assert sj(p["id"]) == {} and not shop.ai.prompts and not shop.ai.squares and not shop.fake.calls
+
+
+def test_two_unsaved_products_get_different_titles(shop):
+    connect_shopify(shop.key, shop.fake)
+    new_product(shop.client, shop.run)
+    other = new_product(shop.client, shop.run, sku="EM2")
+    # the first one's title isn't in the shop yet, but it's taken: the second is told so
+    assert len(shop.ai.prompts) == 3
+    for field in ("title", "seo_title", "meta_sentence"):
+        assert f"{field}: another product in the shop has this one" in shop.ai.prompts[2]
+    assert sj(other["id"])["text"]["unfixed"]
+
+
+def test_a_title_taken_since_is_put_right_at_save(shop):
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    assert sj(pid)["text"]["unfixed"] == [] and len(shop.ai.prompts) == 1
+    shop.fake.products[shop.fake.pattern]["title"] = TITLE.upper()  # the shop has it by now
+    approve(shop, p, (1,))
+    asked = shop.ai.describe
+
+    def describe(image, prompt, schema, reasoning_effort=None):
+        if "another product in the shop has this one" in prompt:
+            shop.ai.changes = {"title": "Rolling Blue Wave Mural Wallpaper in Blue and Red"}
+        return asked(image, prompt, schema, reasoning_effort)
+
+    shop.ai.describe = describe
+    p = save(shop, pid)
+    assert p["error"] is None and len(shop.ai.prompts) == 3  # asked again, and told why
+    assert [d["title"] for d in shop.fake.drafts()] == ["Rolling Blue Wave Mural Wallpaper in Blue and Red"]
+    assert sj(pid)["text"]["unfixed"] == []
+    # once the draft is made its text never changes, whatever the shop's other products are called
+    shop.fake.products[shop.fake.mural]["title"] = "Rolling Blue Wave Mural Wallpaper in Blue and Red"
+    approve(shop, p, (2,))
+    assert save(shop, pid)["error"] is None and len(shop.ai.prompts) == 3
+
+
+@pytest.mark.parametrize("finishes", [True, False])
+def test_save_waits_for_the_background_text(shop, monkeypatch, finishes):
+    # running when Save gets to it: its text is used; failed, or not started (settle_text takes it off the queue): Save
+    # writes it itself
+    connect_shopify(shop.key, shop.fake)
+    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: None)
+    p = new_product(shop.client, shop.run)
+    settled = []
+
+    def settle(pid, sleep):
+        settled.append((pid, len(shop.ai.prompts)))
+        if finishes:
+            jobs.write_text(pid)
+
+    monkeypatch.setattr(queue, "settle_text", settle)
+    approve(shop, p, (1,))
+    q = save(shop, p["id"])
+    assert settled == [(p["id"], 0)]  # before Save asked the chat model for anything
+    assert q["error"] is None and len(shop.ai.prompts) == 1 and shop.fake.drafts()[0]["title"] == TITLE
+
+
+def test_each_room_is_described_once(shop):
+    connect_shopify(shop.key, shop.fake)
+    first = new_product(shop.client, shop.run)["id"]
+    for slot, e in endings(first).items():
+        if e["box"] is None:
+            continue  # an empty slot
+        # the squares the code works out from the room alone are the ones the renders were framed with
+        mine = e["room"]["detail" if e["detail"] else "default"]
+        assert mine["box"] == pytest.approx(e["box"], abs=1e-6), slot
+        assert e["own"] is None
+    rooms = len({json.dumps(e["room"], sort_keys=True) for e in endings(first).values() if e["room"]})
+    assert len(shop.ai.squares) == 2 * rooms  # the whole room's square and its close-up's
+    grey = {int(image[0, image.shape[1] // 2].mean()) for image in shop.ai.squares}
+    assert all(image.shape[0] == image.shape[1] for image in shop.ai.squares) and len(grey) > 1  # bare walls
+    new_product(shop.client, shop.run, sku="EM2")
+    assert len(shop.ai.squares) == 2 * rooms  # another product, the same rooms
+
+
+def test_a_square_of_its_own_gets_its_own_ending(shop):
+    """Moved by hand, or framed before the room's default changed: never the room's stored ending, which may name what
+    this square cuts out."""
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    approve(shop, p, (1, 2))
+    before, asked = endings(pid), len(shop.ai.squares)
+    x, y, w, h = before[1]["box"]
+    move = {"crop": {"platform": "shopify", "x": 0.0 if x > 0.1 else x + 0.1, "y": y}}
+    assert shop.client.post(f"/renders/{before[1]['id']}/adjust", json=move).status_code == 200
+    shop.run()  # described straight away, in the background
+    now = endings(pid)
+    assert now[1]["own"]["box"] == now[1]["box"] != before[1]["box"] and len(shop.ai.squares) == asked + 1
+    etsy = {"crop": {"platform": "etsy", "x": 0.0, "y": 0.0}}
+    assert shop.client.post(f"/renders/{before[1]['id']}/adjust", json=etsy).status_code == 200
+    shop.run()
+    assert len(shop.ai.squares) == asked + 1  # only the Shopify square counts
+
+    with dbmod.session() as s:  # slot 2's room was described again once its dog was found, so its default square moved
+        room = s.get(Mockup, s.get(Render, before[2]["id"]).mockup_id)
+        dog = {"kind": "dog", "box": [0.8, 0.8, 0.15, 0.15]}
+        rest = {k: v for k, v in room.descriptor_json.items() if k != "shopify_crops"}
+        room.descriptor_json = rest | {"subjects": [dog]}
+    p = save(shop, pid)
+    now, media = endings(pid), sj(pid)["media"]
+    assert p["error"] is None
+    assert now[2]["room"]["default"]["box"] != pytest.approx(now[2]["box"], abs=0.01)  # with the dog; slot 2 without
+    assert now[2]["own"]["box"] == now[2]["box"]
+    stored = {c["alt_tail"] for e in now.values() for c in e["room"].values()}
+    for slot in (1, 2):
+        alt = shop.fake.files[media[f"{slot:02d}"]]["alt"]
+        assert alt.endswith(now[slot]["own"]["alt_tail"]) and not any(alt.endswith(t) for t in stored)
+
+
+def test_a_text_without_names_gets_its_new_alts_from_a_small_call(shop):
+    # LW555 and the others drafted before 19 Dec 2026's change: a room added later
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    approve(shop, p, (1,))
+    save(shop, pid)
+    with dbmod.session() as s:
+        row = s.get(Product, pid)
+        text = {k: v for k, v in row.shopify_json["text"].items() if k != "alt_names"}
+        row.shopify_json = row.shopify_json | {"text": text}
+    first = shop.fake.files[sj(pid)["media"]["01"]]["alt"]
+    approve(shop, p, (2, 4))
+    p = save(shop, pid)
+    media = sj(pid)["media"]
+    assert p["error"] is None and shop.ai.asked == [["02", "04"]] and len(shop.ai.prompts) == 1
+    assert shop.fake.files[media["02"]]["alt"] == "Blue wave mural in a later room, number 02"
+    assert shop.fake.files[media["01"]]["alt"] == first == sj(pid)["text"]["alts"]["01"]
 
 
 def test_a_later_save_adds_its_images(shop):
@@ -327,16 +531,17 @@ def test_a_later_save_adds_its_images(shop):
     assert p["status"] == "saved" and p["error"] is None and len(shop.fake.drafts()) == 1
     assert d["media"] == [media[k] for k in ("05", "01", DESIGN, MATERIALS, GUIDE, "02", "04")]  # 03 not back
     assert len(shop.fake.done("UpdateDraft")) == updates  # title, text and SEO untouched
-    assert len(shop.ai.prompts) == 1 and shop.ai.asked == [["02", "04"]]  # a small call, for the new rooms only
-    assert shop.fake.files[media["02"]]["alt"] == "Blue wave mural in a later room, number 02"
+    assert len(shop.ai.prompts) == 1 and not shop.ai.asked  # joined from the names and the rooms' endings
+    alts = {k: shop.fake.files[media[k]]["alt"] for k in ("01", "02", "03", "04", "05")}
+    assert len(set(alts.values())) == 5 and alts["02"].startswith(NAMES[3]) and alts["04"].startswith(NAMES[0])
 
 
 def test_save_again_finishes_a_draft_without_a_second_copy(shop):
     connect_shopify(shop.key, shop.fake)
+    shop.ai.changes = {"themes": []}
     p = new_product(shop.client, shop.run)
     pid = p["id"]
     approve(shop, p, (1, 2))
-    shop.ai.changes = {"themes": []}
     shop.fake.fail["UpdateDraft"] = ["down"]  # Shopify fails right after the copy
     p = save(shop, pid)
     assert p["status"] == "saved" and "Shopify draft isn't finished" in p["error"]  # Drive saved all the same
@@ -465,7 +670,7 @@ def test_kept_text_is_checked_against_the_shop_again(shop):
         row = s.get(Product, pid)
         text = row.shopify_json["text"] | {"colours": ["Gold"], "themes": ["Modern"], "tags": ["Blue", "Floral"]}
         text["title"] = "Another Mural Wallpaper"
-        row.shopify_json = {"store": STORE, "text": text}
+        row.shopify_json = {"store": STORE, "text": text, "remade_at": "2026-12-19T12:00:00+00:00"}
     colours = shop.fake.entries["shopify--color-pattern"]
     del colours[next(k for k, v in colours.items() if v == "Gold")]
     shop.fake.tags.remove("Floral")
@@ -544,8 +749,9 @@ def test_a_product_saved_before_shopify_gets_no_draft(shop):
     assert p["status"] == "saved" and p["shopify"] is None and not shop.fake.calls
 
 
-def test_the_chat_model_down_leaves_drive_saved(shop):
+def test_the_chat_model_down_leaves_drive_saved(shop, monkeypatch):
     connect_shopify(shop.key, shop.fake)
+    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: None)  # its job failed too
     p = new_product(shop.client, shop.run)
     pid = p["id"]
     approve(shop, p, (1,))
@@ -561,6 +767,7 @@ def test_the_chat_model_down_leaves_drive_saved(shop):
 def test_a_missing_ai_key_leaves_drive_saved(shop, monkeypatch):
     # the provider is made only once there's something to write: without a key it can't be made at all
     connect_shopify(shop.key, shop.fake)
+    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: None)  # its job failed too
     monkeypatch.setattr(jobs, "copy_provider", copy_provider)
     monkeypatch.setenv("KIE_API_KEY", "")
     get_settings.cache_clear()
@@ -587,7 +794,9 @@ def test_a_title_the_shop_has_is_asked_for_again(shop):
     p = new_product(shop.client, shop.run)
     approve(shop, p, (1,))
     p = save(shop, p["id"])
-    assert len(shop.ai.prompts) == 2 and "title: another product in the shop has this one" in shop.ai.prompts[1]
+    asked = shop.ai.prompts
+    assert "title: another product in the shop has this one" in asked[1]
+    assert asked[2:] == asked[:2]  # Save checks again and asks the same, which the provider's cache answers for free
     assert p["error"] is None and sj(p["id"])["text"]["unfixed"]  # made all the same: the draft is checked by hand
 
 

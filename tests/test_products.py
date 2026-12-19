@@ -109,6 +109,10 @@ def app_env(env, monkeypatch):  # noqa: F811
     )
     monkeypatch.setattr(queue, "enqueue_save", lambda pid: jobs_queued.append(("save", pid)))
     monkeypatch.setattr(queue, "enqueue_try", lambda rid, mid: jobs_queued.append(("try", rid, mid)))
+    for module in (queue, jobs):
+        monkeypatch.setattr(module, "enqueue_squares", lambda pid: jobs_queued.append(("squares", pid)))
+    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: jobs_queued.append(("text", pid)))
+    monkeypatch.setattr(queue, "settle_text", lambda pid, sleep: None)
     monkeypatch.setattr(jobs, "enqueue_render", lambda rid, v, full=False: jobs_queued.append(("render", rid, v, full)))
     ai = FakeAI()
     monkeypatch.setattr(jobs, "ai_provider", lambda meter=None: ai)
@@ -148,6 +152,10 @@ def app_env(env, monkeypatch):  # noqa: F811
                 jobs.render_slot(*job[1:])
             elif job[0] == "try":
                 jobs.try_room(*job[1:])
+            elif job[0] == "text":
+                jobs.write_text(job[1])
+            elif job[0] == "squares":
+                jobs.describe_squares(job[1])
             else:
                 jobs.save_product(job[1])
 

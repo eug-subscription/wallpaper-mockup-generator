@@ -1,23 +1,33 @@
 """Background jobs on RQ (HANDOVER §4.6): Drive sync, mockup preparation, and a product's picks, renders and Save.
 
-Started with: rq worker-pool -n $WORKERS default prepare   (sync every 15 min: rq cron worker/cron.py)
+Started with: rq worker-pool -n $WORKERS default prepare, and rq worker ai   (sync every 15 min: rq cron worker/cron.py)
 """
 
 import logging
 import shutil
+from functools import partial
 from types import SimpleNamespace
 
 from rq import Retry, get_current_job
 from sqlalchemy import select, update
 
-from api import alerts, cleanup, products, shopify_connection
+from api import alerts, alt_tails, cleanup, products, shopify_connection
 from api.choose import ai_provider
 from api.costs import meter
 from api.db import session
 from api.drive import DriveReader, load_service_account
 from api.library import get_setting, make_thumbnail, prepare_one, reap_stale, sync_listing
 from api.models import Mockup, Product, Render
-from api.queue import enqueue_prepare, enqueue_render, enqueue_thumbnails, job_status, prepare_job_id, redis
+from api.queue import (
+    enqueue_prepare,
+    enqueue_render,
+    enqueue_squares,
+    enqueue_text,
+    enqueue_thumbnails,
+    job_status,
+    prepare_job_id,
+    redis,
+)
 from api.settings import get_settings
 from api.shopify_text import copy_provider
 from api.storage import cache_dir, mockup_dir, thumb_name
@@ -123,7 +133,14 @@ def prepare(mockup_id: int, new_plate: bool = False) -> str | Retry:
     )
     try:
         return prepare_one(
-            mockup_id, drive=drive, sam=sam, ai=ai, data_dir=s.data_dir, new_plate=new_plate, will_retry=will_retry
+            mockup_id,
+            drive=drive,
+            sam=sam,
+            ai=ai,
+            data_dir=s.data_dir,
+            new_plate=new_plate,
+            will_retry=will_retry,
+            copy_ai=lambda: copy_provider(paid),
         )
     except AIUnavailable:
         if not will_retry:
@@ -150,7 +167,7 @@ def on_prepare_failure(job, connection, exc_type, exc_value, tb) -> None:
 
 
 def select_product(product_id: int) -> int:
-    """Describe the design (a copy at most 1024 px), pick the 10, and queue their renders."""
+    """Describe the design (a copy at most 1024 px), pick the 10, and queue their renders and the Shopify text."""
     s = get_settings()
     key = s.fal_key.get_secret_value()
     paid = meter("product", product_id=product_id)
@@ -159,7 +176,31 @@ def select_product(product_id: int) -> int:
     jobs = products.select_product(product_id, ai_provider(paid), s.data_dir, sam)
     for render_id, version in jobs:
         enqueue_render(render_id, version)
+    if jobs:
+        enqueue_text(product_id)
     return len(jobs)
+
+
+def write_text(product_id: int) -> bool:
+    """The product's Shopify text, written while its rooms render and are reviewed (queue `ai`), then whatever of its
+    photos has no alt-text ending yet. Nothing reaches Shopify before Save."""
+    ai = partial(copy_provider, meter("product", product_id=product_id))
+    wrote = products.write_text(product_id, get_settings().data_dir, shopify_connection.client_for, ai)
+    if wrote:
+        enqueue_squares(product_id)
+    return wrote
+
+
+def describe_squares(product_id: int) -> int:
+    """The alt-text endings the product's Shopify squares still need: one moved by hand, or framed before the room's
+    default changed (queue `ai`)."""
+    ai = partial(copy_provider, meter("product", product_id=product_id))
+    return len(alt_tails.tails(product_id, get_settings().data_dir, ai))
+
+
+def describe_rooms() -> int:
+    """The alt-text endings of approved rooms prepared before they existed (queue `ai`; asked for as the API starts)."""
+    return alt_tails.backfill(get_settings().data_dir, partial(copy_provider, meter("prepare")))
 
 
 def on_select_failure(job, connection, exc_type, exc_value, tb) -> None:

@@ -16,11 +16,17 @@ LISTS = {
     "methods": {},
 }
 NOTHING_TAKEN = {"title": set(), "seo_title": set(), "meta": set()}
+NAMES = [
+    "Blue wave mural",
+    "Blue and red wave wallpaper",
+    "Abstract blue sea mural",
+    "Rolling blue wave wallpaper",
+]
 WORDS = "tall crests roll under the sun while pale foam curls along each deep line of the painted water and fades away"
 
 
-def good_answer(alts: list[str]) -> dict:
-    """A mural's answer that passes every check, with alt texts for these images."""
+def good_answer() -> dict:
+    """A mural's answer that passes every check."""
     filler = " ".join([WORDS] * 2).split()
 
     def paragraph(start: str, n: int) -> str:
@@ -44,31 +50,25 @@ def good_answer(alts: list[str]) -> dict:
         "colors": ["Blue", "Red"],
         "themes": ["Modern"],
         "tags": ["Abstract", "Bathroom"],
-        "alts": {k: f"Blue wave mural in a room, number {k}" for k in alts},
+        "design_alt": "Tall blue waves with pale foam under a small red sun",
+        "alt_names": list(NAMES),
     }
 
 
-def facts(kind="mural", audience="any", images=("01", "03")) -> dict:
-    room = {
-        "room_type": "living",
-        "summary": "A cosy living room with a beige sofa.",
-        "detail": False,
-        "close_up": False,
-    }
+def facts(kind="mural", audience="any") -> dict:
     return {
         "id": 1,
         "sku": "EV200",
         "name": "2 EV200 waves",
         "kind": kind,
         "design": {"subject": "waves", "style": ["abstract"], "audience": audience, "palette_hex": ["#0000ff"]},
-        "images": {k: dict(room) for k in images},
     }
 
 
 def check(changes: dict | None = None, f: dict | None = None, taken=NOTHING_TAKEN) -> list[str]:
     f = f or facts()
-    raw = good_answer([*f["images"], st.DESIGN]) | (changes or {})
-    return st.problems(st.tidy(raw, f), f, st.offered(LISTS, f), taken)
+    raw = good_answer() | (changes or {})
+    return st.problems(st.tidy(raw), f, st.offered(LISTS, f), taken)
 
 
 # --- what code puts right by itself --------------------------------------------------------------------------------
@@ -96,27 +96,27 @@ def test_us_spelling_in_html_leaves_tags_alone():
 
 
 def test_tidy_puts_small_things_right():
-    f = facts(images=("01",))
     t = st.tidy(
         {
             "title": " Grey  Waves & Sun Mural Wallpaper. ",
             "seo_title": "Grey Waves Wall Mural Wallpaper | Sun and Sea",
             "meta_sentence": "Grey waves",
             "subtitle": "A cosy mural.",
-            "alts": {"01": "A cosy room…", "99": "not asked for"},
-        },
-        f,
+            "design_alt": "Grey waves…",
+            "alt_names": ["grey wave  mural.", "", "A cosy wallpaper"],
+        }
     )
     assert t["title"] == "Gray Waves and Sun Mural Wallpaper"
     assert t["seo_title"].endswith("| Sun & Sea") and t["meta_sentence"] == "Gray waves."
-    assert t["subtitle"] == "A cozy mural" and t["alts"] == {"01": "A cozy room", "design": ""}
-    assert st.tidy(t, f) == t  # again changes nothing
+    assert t["subtitle"] == "A cozy mural" and t["design_alt"] == "Gray waves"
+    assert t["alt_names"] == ["Gray wave mural", "A cozy wallpaper"]
+    assert st.tidy(t) == t  # again changes nothing
     bold = ["**Wave mural** and **sun**", "a **wave  mural**, **sea**, **sky**, **foam**"]  # a repeat, and a fifth
-    assert st.tidy({"paragraphs": bold}, f)["paragraphs"] == [
+    assert st.tidy({"paragraphs": bold})["paragraphs"] == [
         "**Wave mural** and **sun**",
         "a wave mural, **sea**, **sky**, foam",
     ]
-    assert st.tidy(["not an object"], f)["title"] == ""  # an answer out of shape fails the checks, not the Save
+    assert st.tidy(["not an object"])["title"] == ""  # an answer out of shape fails the checks, not the Save
 
 
 # --- the checks ------------------------------------------------------------------------------------------------------
@@ -135,18 +135,21 @@ def test_a_good_answer_passes():
         ({"title": "Blue Wave Mural Wallpaper – Small Red Sun"}, 'title: no "|" or dashes'),
         ({"seo_title": "Blue Wave Mural Wallpaper | Abstract Red Sun & Calm Sea"}, '"Wall Mural Wallpaper"'),
         ({"seo_title": "Blue Wave Wall Mural Wallpaper | Abstract Wave & Sun"}, "no word twice (wave)"),
-        ({"meta_sentence": "Bring " + good_answer([])["meta_sentence"][:-8]}, 'not "Bring"'),
+        ({"meta_sentence": "Bring " + good_answer()["meta_sentence"][:-8]}, 'not "Bring"'),
         ({"subtitle": "Rolling blue wave mural wallpaper with a small red sun"}, "exactly once"),
-        ({"paragraphs": good_answer([])["paragraphs"][:3]}, "paragraphs: 3, there must be 4"),
-        ({"paragraphs": [p.replace("**", "") for p in good_answer([])["paragraphs"]]}, "0 phrases in **bold**"),
+        ({"paragraphs": good_answer()["paragraphs"][:3]}, "paragraphs: 3, there must be 4"),
+        ({"paragraphs": [p.replace("**", "") for p in good_answer()["paragraphs"]]}, "0 phrases in **bold**"),
         ({"metallic": ["gold", "silver"]}, "The gold and silver effects are part of the printed artwork."),
         ({"colors": ["Blue", "Purple"]}, "colors: not on the list: Purple"),
         ({"colors": []}, "colors: pick one to three"),
         ({"tags": ["Sale"]}, "tags: not on the list: Sale"),
-        ({"alts": {"01": "Same", "03": "same", "design": "Waves"}}, "alts 03: the same as another"),
-        ({"alts": {"01": "Image of a room", "03": "x" * 126, "design": ""}}, "alts design: it's missing"),
-        ({"alts": {"01": "Image of a room", "03": "x" * 126, "design": ""}}, 'alts 01: take out "Image of"'),
-        ({"alts": {"01": "Image of a room", "03": "x" * 126, "design": ""}}, "alts 03: 126 characters"),
+        ({"design_alt": ""}, "design_alt: it's missing"),
+        ({"design_alt": "Image of blue waves"}, 'design_alt: take out "Image of"'),
+        ({"design_alt": "x" * 126}, "design_alt: 126 characters"),
+        ({"alt_names": NAMES[:3]}, "alt_names: 3, there must be 4 or 5"),
+        ({"alt_names": [*NAMES, "blue  wave mural"]}, "alt_names: two are the same"),
+        ({"alt_names": [*NAMES, "Tall blue waves"]}, '"Tall blue waves": it must say "mural" or "wallpaper"'),
+        ({"alt_names": [*NAMES, "Blue wave mural " + "with foam " * 5]}, "characters, at most 60"),
     ],
 )
 def test_a_rule_broken_is_named(changes, said):
@@ -158,6 +161,7 @@ def test_a_pattern_ends_in_wallpaper():
     ok = {
         "title": "Blue Wave and Red Sun Coastal Wallpaper",
         "seo_title": "Blue Wave Wallpaper | Abstract Red Sun & Calm Sea",
+        "alt_names": [n.replace("mural", "wallpaper") for n in NAMES],
     }
     assert check(ok, f) == []
     assert any(
@@ -185,6 +189,10 @@ def test_a_pattern_ends_in_wallpaper():
         "lovely 🌊",
         "a BOLD look",
         "our EV200 design",
+        "a subtle, luminous finish",
+        "a Glossy finish",
+        "shimmering rose gold finish",
+        "metallic finishes",
     ],
 )
 def test_banned_words(text):
@@ -201,6 +209,9 @@ def test_banned_words(text):
         "a funky 70s look, a funky design",
         "a 3D look in the US",
         "three waves in blue",
+        "luminous gold veins, a metallic shine",
+        "shimmering edges and a finish line",
+        "a matte finish",
     ],
 )
 def test_words_that_are_fine(text):
@@ -209,10 +220,10 @@ def test_words_that_are_fine(text):
 
 def test_every_metal_is_said_to_be_printed():
     """Another texture's "part of the printed artwork" doesn't cover the gold."""
-    f, body = facts(), good_answer([])["paragraphs"]
+    f, body = facts(), good_answer()["paragraphs"]
 
     def said(line: str, *metals: str) -> tuple[list[str], str]:
-        raw = good_answer(["01", "03", st.DESIGN]) | {"metallic": list(metals)}
+        raw = good_answer() | {"metallic": list(metals)}
         raw["paragraphs"] = [body[0], f"{body[1]} {line}", *body[2:]]
         asked = [p for p in check(raw) if "printed artwork" in p]
         return asked, st.clean_text(raw, LISTS, f)["paragraphs"][1].removeprefix(f"{body[1]} ")
@@ -230,7 +241,7 @@ def test_every_metal_is_said_to_be_printed():
 
 
 def test_texts_the_shop_already_has():
-    good = good_answer([])
+    good = good_answer()
     taken = st.taken_by(
         [
             {"title": "Blue  wave mural wallpaper WITH red sun", "seo": {"title": None, "description": None}},
@@ -247,7 +258,7 @@ def test_texts_the_shop_already_has():
 
 def test_the_draft_is_made_whatever_failed():
     f = facts()
-    raw = good_answer(["01", "03", st.DESIGN]) | {
+    raw = good_answer() | {
         "title": "Blue Wave Mural Wallpaper with a Small Red Sun over the Sea and a Golden Evening Sky",
         "seo_title": "Blue Wave Wall Mural Wallpaper | Abstract Small Red Sun over Sea and Sky",
         "meta_sentence": "Blue wave mural " + "with rolling crests " * 8,
@@ -257,7 +268,8 @@ def test_the_draft_is_made_whatever_failed():
         "colors": ["blue", "Purple", "Red", "Yellow", "Gold", "Geometric"],
         "themes": ["Other", "modern"],
         "tags": ["abstract", "Sale", "Bestseller", "Brand new", "Mural", "Nursery"],
-        "alts": {"01": "Same room", "03": "Same room", "design": "wave " * 40},
+        "design_alt": "wave " * 40,
+        "alt_names": ["Photo of blue waves", "Blue waves", *NAMES[:2], NAMES[0], "Blue wave mural " * 5],
     }
     t = st.clean_text(raw, LISTS, f)
     assert (
@@ -270,9 +282,10 @@ def test_the_draft_is_made_whatever_failed():
     # the rooms and colours the shop has a tag for; never a status tag, a new one or a children's one
     assert t["tags"] == ["Abstract", "Bedroom", "Livingroom", "Office", "Blue", "Red"]
     assert "The gold effect is part of the printed artwork." in t["paragraphs"][1]
-    assert t["alts"]["01"] == t["alts"]["03"] == "Same room"  # kept: without one, the theme shows the product's title
-    assert len(t["alts"]["design"]) <= 125
-    assert st.clean_text({}, LISTS, f | {"name": "2 EV200 grey waves"})["title"] == "2 EV200 gray waves"  # no answer
+    assert list(t["alts"]) == ["design"] and len(t["alts"]["design"]) <= 125  # the rooms' are joined at Save
+    assert t["alt_names"] == NAMES[:2]  # the good ones, once each
+    empty = st.clean_text({}, LISTS, f | {"name": "2 EV200 grey waves"})  # no answer
+    assert empty["title"] == "2 EV200 gray waves" and empty["alt_names"] == ["2 EV200 gray waves"]
 
 
 def test_cut_leaves_no_dots():
@@ -283,7 +296,7 @@ def test_a_childrens_design():
     f = facts(audience="kids")
     offer = st.offered(LISTS, f)
     assert {"Nursery", "Kids Room"} <= set(offer["tags"]) and not {"Sale", "Office", "Mural"} & set(offer["tags"])
-    t = st.clean_text(good_answer(["01"]) | {"tags": ["Nursery"]}, LISTS, f)
+    t = st.clean_text(good_answer() | {"tags": ["Nursery"]}, LISTS, f)
     assert "Nursery" in t["tags"] and "Office" not in t["tags"]
     assert not {"Nursery", "Kids Room"} & set(st.offered(LISTS, facts())["tags"])
 
@@ -300,12 +313,12 @@ def test_the_url():
 
 def test_the_prompt_has_the_facts():
     f = facts()
-    f["images"]["03"] |= {"close_up": True}
     p = st.prompt(f, st.offered(LISTS, f))
-    assert "- 01: a photo of a living room: A cosy living room with a beige sofa." in p
-    assert (
-        "- 03: a close-up of the wall in a living room. Name the room only" in p
-    )  # its description is the whole room's
+    assert '"subject": "waves"' in p and "The photos in the listing" not in p  # nothing about the rooms picked
+    # "for children": false led to "designed for adult spaces" (19 Dec 2026)
+    assert "for children" not in p and '"for children": true' in st.prompt(facts(audience="kids"), st.offered(LISTS, f))
+    assert 'says "mural" or "wallpaper"' in p
+    assert 'says "wallpaper", never "mural"' in st.prompt(facts("pattern"), st.offered(LISTS, f))
     assert "only from: Blue, Red, Yellow, Gold." in p and "Geometric," not in p.split("- colors:")[1].split("\n")[0]
     assert "Wall Mural Wallpaper" in p and "Wall Mural Wallpaper" not in st.prompt(
         facts("pattern"), st.offered(LISTS, f)
@@ -317,17 +330,18 @@ class Model:
     """Answers in turn from `answers`; an exception is raised."""
 
     def __init__(self, *answers):
-        self.answers, self.prompts = list(answers), []
+        self.answers, self.prompts, self.efforts = list(answers), [], []
 
-    def describe(self, image, prompt, schema):
+    def describe(self, image, prompt, schema, reasoning_effort=None):
         self.prompts.append(prompt)
+        self.efforts.append(reasoning_effort)
         got = self.answers.pop(0)
         if isinstance(got, Exception):
             raise got
         return got
 
-    def ask(self, prompt, schema):
-        return self.describe(None, prompt, schema)
+    def ask(self, prompt, schema, reasoning_effort=None):
+        return self.describe(None, prompt, schema, reasoning_effort)
 
 
 def write(*answers) -> tuple[dict, Model]:
@@ -337,12 +351,12 @@ def write(*answers) -> tuple[dict, Model]:
 
 
 def test_asked_once_more_when_a_check_fails():
-    good = good_answer(["01", "03", st.DESIGN])
+    good = good_answer()
     short = good | {"title": "Blue Mural"}
     worse = good | {"title": "Blue", "subtitle": "Blue"}
 
     text, model = write(good)
-    assert len(model.prompts) == 1 and text["unfixed"] == []
+    assert len(model.prompts) == 1 and text["unfixed"] == [] and model.efforts == ["low"]
     text, model = write(short, good)
     assert text["title"] == good["title"] and text["unfixed"] == []
     assert "- title: 10 characters, it must have 35 to 60: make it longer" in model.prompts[1]
@@ -352,12 +366,59 @@ def test_asked_once_more_when_a_check_fails():
     assert text["title"] == "Blue Mural" and text["unfixed"]
 
 
-def test_alt_texts_for_a_later_saves_rooms():
+def test_alt_texts_for_a_text_without_names():
+    # a draft whose text was written before the names (LW555): a small call, told what each new photo shows
     model = Model({"alts": {"04": "Waves in a hall."}}, {"alts": {"04": "Blue waves in a grey hall."}})
     writer = st.CopyWriter(lambda: model, None)
     text = {"title": "Blue Wave Mural Wallpaper", "alts": {"01": "Waves in a hall", "design": "Blue waves"}}
-    assert writer.alts(facts(images=("01", "04")), text, ["04"]) == {"04": "Blue waves in a gray hall"}
+    tails = {"04": "behind a brass sconce in a hallway"}
+    assert writer.alts(facts(), text, tails) == {"04": "Blue waves in a gray hall"}
+    assert "- 04: behind a brass sconce in a hallway" in model.prompts[0] and model.efforts == ["low", "low"]
     assert "alts 04: the same as another photo's" in model.prompts[1] and "- 01:" not in model.prompts[0]
+
+
+# --- the rooms' alt texts --------------------------------------------------------------------------------------------
+
+
+def test_a_rooms_alt_text_is_a_name_and_the_rooms_ending():
+    tails = {f"{n:02d}": f"behind sofa {n} in a living room" for n in (1, 3, 5, 6, 7)}
+    alts = st.room_alts(NAMES, tails, {st.DESIGN: "Blue waves"})
+    assert alts["01"] == "Blue wave mural behind sofa 1 in a living room"
+    assert [a.split(" behind")[0] for a in alts.values()] == [*NAMES, NAMES[0]]  # in turn, so neighbours differ
+    later = st.room_alts(NAMES, {"02": tails["01"]}, {st.DESIGN: "Blue waves", **alts})
+    assert later == {"02": f"{NAMES[1]} behind sofa 1 in a living room"}  # the turn carries on from the fifth
+
+
+def test_room_alt_texts_are_all_different_and_fit():
+    same = dict.fromkeys(("01", "02", "03"), "in a room")
+    assert len(set(st.room_alts(NAMES[:2], same, {"05": f"{NAMES[0]} in a room"}).values())) == 2  # two names, no more
+    assert len(set(st.room_alts(NAMES, same, {}).values())) == 3
+    # a name that makes it too long gives way to the next; when none fits, it's cut at a whole word
+    long, tail = "Blue " + "wave " * 11 + "mural", "behind " + "a sofa and " * 6 + "a bed"
+    assert st.room_alts([long, "Blue wave mural"], {"01": tail}, {}) == {"01": f"Blue wave mural {tail}"}
+    assert len(st.room_alts([long], {"01": tail}, {})["01"]) <= 125
+
+
+def test_a_patterns_names_never_say_mural():
+    f = facts("pattern")
+    names = [n.replace("mural", "wallpaper") for n in NAMES]
+    failed = check({"alt_names": [*names, "Blue wave mural wallpaper"]}, f)
+    assert 'alt_names, "Blue wave mural wallpaper": it must say "wallpaper", never "mural"' in failed
+    raw = good_answer() | {"title": "Blue Wave and Red Sun Coastal Wallpaper", "alt_names": [*NAMES, names[0]]}
+    assert st.clean_text(raw, LISTS, f)["alt_names"] == [NAMES[1], NAMES[3], names[0]]
+    assert st.clean_text(raw | {"alt_names": ["Blue mural"]}, LISTS, f)["alt_names"] == [raw["title"]]
+
+
+def test_a_rooms_ending():
+    image = np.zeros((8, 8, 3), np.uint8)
+    model = Model({"alt_tail": "Behind a grey sofa in a living room."})
+    assert st.alt_tail(model, image, "living") == "behind a gray sofa in a living room"
+    assert "down as a living room." in model.prompts[0] and model.efforts == ["low"]
+    model = Model({"alt_tail": "A photo of blank wallpaper"}, {"alt_tail": "in a kids' room"})
+    assert st.alt_tail(model, image, "kids") == "in a kids' room"
+    for said in ('take out "photo of"', 'take out "wallpaper"', "start with behind"):
+        assert said in model.prompts[1]
+    assert st.alt_tail(Model({}, {}), image, "hall") == "in a hallway"  # nothing usable: the room alone
 
 
 def test_the_models_that_write_it(monkeypatch):

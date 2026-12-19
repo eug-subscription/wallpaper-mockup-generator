@@ -638,6 +638,8 @@ def adjust(render_id: int, body: Adjust, db: Db, user: User) -> dict:
     db.commit()
     if job:
         queue.enqueue_render(*job)
+    if body.crop and body.crop.platform == "shopify" and products.square_to_describe(db, render_id):
+        queue.enqueue_squares(_render_product(db, render_id))
     return products.product_view(db, _render_product(db, render_id))
 
 

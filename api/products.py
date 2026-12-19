@@ -27,7 +27,7 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import choose, shopify_draft, shopify_text
+from api import alt_tails, choose, shopify_draft, shopify_text
 from api.db import session
 from api.drive_write import DriveWriteError, DriveWriter, decrypt
 from api.models import DEFAULT_SETTINGS, AuditLog, DriveConnection, Mockup, Product, Render, Setting, now
@@ -838,6 +838,14 @@ def adjust(db: Session, render_id: int, body: dict, user: str) -> tuple[int, int
     return None
 
 
+def square_to_describe(db: Session, render_id: int) -> bool:
+    """Whether the slot's Shopify square, just moved, will need an alt-text ending and has none (api/alt_tails.py)."""
+    r = db.get(Render, render_id)
+    if not shopify_draft.gets_draft(db.get(Product, r.product_id), shopify_draft.connection(db)):
+        return False
+    return alt_tails.known(r, db.get(Mockup, r.mockup_id) if r.mockup_id is not None else None) is None
+
+
 def request_full(db: Session, render_id: int) -> tuple[int, int] | None:
     """Queue the slot's full-size view, unless it's already made for this version. One that failed (full_failed) can
     be asked for again."""
@@ -1030,7 +1038,7 @@ def start_save(db: Session, product_id: int, user: str) -> tuple[bool, list[tupl
         jobs = []
         for r, why in back:
             if why == ROOM_PREPARED:  # framed again from the new mask: the close-up and any crops moved by hand go
-                jobs.append(rerender(r, close_up=None, crops=None))
+                jobs.append(rerender(r, close_up=None, crops=None, shopify_alt_tail=None))
             else:
                 r.decision, r.status, r.error = (
                     "pending",
@@ -1061,6 +1069,29 @@ def export_image(
     if result["fidelity"] < qa.MIN_FIDELITY:
         raise ProductError(f"the design fidelity check failed on an export ({result['fidelity']})")
     return r.image
+
+
+def copy_writer(copy_ai: Callable, design: np.ndarray) -> shopify_text.CopyWriter:
+    """The writer of the Shopify text, which sees the design at most MAX_DESIGN_SIDE on the long side."""
+    return shopify_text.CopyWriter(copy_ai, resize_long_side(design, choose.MAX_DESIGN_SIDE))
+
+
+def write_text(product_id: int, data_dir: Path, shopify_for: Callable, copy_ai: Callable) -> bool:
+    """The worker's background job once the rooms are picked: the product's Shopify text, so Save needn't wait for it.
+    Returns whether there was any to write: not without Shopify connected, or for a product that gets no draft."""
+    with session() as db:
+        p = db.get(Product, product_id)
+        if p is None or not shopify_draft.gets_draft(p, shopify_draft.connection(db)):
+            return False
+        if (p.shopify_json or {}).get("text"):
+            return False
+        design = load_design(data_dir, p)
+    log.info(
+        "text of product %s: %s",
+        product_id,
+        shopify_draft.write_text(product_id, shopify_for, copy_writer(copy_ai, design)),
+    )
+    return True
 
 
 def save_product(
@@ -1181,8 +1212,9 @@ def save_product(
                 # a new product: it gets a Shopify draft when Shopify is connected now (products saved to Drive
                 # before then get none, as with the measuring guides)
                 shop = shopify_draft.connection(db)
+                db.refresh(p, ["shopify_json"], with_for_update=True)  # the background may have written the text since
                 if shop is not None and not (p.shopify_json or {}).get("store"):
-                    p.shopify_json = {"store": shop.store}
+                    p.shopify_json = {**(p.shopify_json or {}), "store": shop.store}
         for sub in ("etsy", "shopify"):
             if not drive.get(sub):
                 drive[sub] = writer.create_folder("Etsy" if sub == "etsy" else "Shopify", drive["folder_id"])
@@ -1228,8 +1260,7 @@ def save_product(
         db.get(Product, product_id).saved_at = now()  # in Drive: Shopify's step can't undo that
     note = None
     if shopify_for:
-        writer = shopify_text.CopyWriter(copy_ai, resize_long_side(design, choose.MAX_DESIGN_SIDE))
-        note = shopify_draft.run(product_id, data_dir, shopify_for, writer)
+        note = shopify_draft.run(product_id, data_dir, shopify_for, copy_writer(copy_ai, design))
     with session() as db:
         p = db.get(Product, product_id)
         p.status = "saved"

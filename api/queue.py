@@ -1,9 +1,13 @@
-"""Background jobs on RQ (HANDOVER §4.6). Two queues: `default` for short jobs (Drive sync; a product's picks,
-renders and Save) and `prepare` for mockup preparation (minutes each), so a long library run never holds up a render.
+"""Background jobs on RQ (HANDOVER §4.6). Three queues: `default` for short jobs (Drive sync; a product's picks,
+renders and Save), `prepare` for mockup preparation (minutes each), so a long library run never holds up a render, and
+`ai` for the Shopify text and the photos' alt texts, with a worker of its own: Save waits for the text, so on one shared
+worker it would wait for a job that can't start until Save ends.
 Jobs are named by import path, so the API needn't load the engine to queue them."""
 
+import sys
 import time
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
 from redis import Redis
@@ -17,6 +21,9 @@ from api.settings import get_settings
 
 PREPARE_TIMEOUT = 45 * 60  # a slow kie.ai queue can take 10+ minutes per image task, and there are two or three
 LIVE = ("queued", "started", "deferred", "scheduled")
+TEXT_TIMEOUT = 10 * 60  # an answer takes 43-138 s (19 Dec 2026), and a text that fails a check is asked for twice
+TEXT_POLL = 1.0
+LOST_AFTER = timedelta(minutes=2)  # a worker says every 30 s that its job is alive: one silent for longer was killed
 
 
 @lru_cache
@@ -134,8 +141,60 @@ def enqueue_try(render_id: int, mockup_id: int) -> None:
     )
 
 
+def text_job_id(product_id: int) -> str:
+    return f"shopify-text-{product_id}"
+
+
+def enqueue_text(product_id: int) -> None:
+    """Write a product's Shopify text before Save needs it (worker.jobs.write_text)."""
+    if job_status(text_job_id(product_id)) in LIVE:
+        return
+    Queue("ai", connection=redis()).enqueue(
+        "worker.jobs.write_text", product_id, job_id=text_job_id(product_id), job_timeout=TEXT_TIMEOUT
+    )
+
+
+def settle_text(product_id: int, sleep: Callable[[float], None] = time.sleep) -> None:
+    """Before Save writes a product's text itself: wait for the background job if it's running, for as long as it can
+    take, or take it out of the queue if it hasn't started (the `ai` worker is busy or down), so it's never written
+    twice. Returns at once when there's no job, or it has finished or failed."""
+    job_id, waited = text_job_id(product_id), 0.0
+    while waited < TEXT_TIMEOUT:
+        try:
+            job = Job.fetch(job_id, connection=redis())
+        except NoSuchJobError:
+            return
+        status = job.get_status(refresh=False)
+        if status not in LIVE:
+            return
+        # removing says whether it was still there: the worker may have taken it this moment
+        if status == "queued" and Queue("ai", connection=redis()).remove(job_id):
+            job.delete()
+            return
+        if status == "started" and job.last_heartbeat and datetime.now(UTC) - job.last_heartbeat > LOST_AFTER:
+            return
+        sleep(TEXT_POLL)
+        waited += TEXT_POLL
+
+
+def enqueue_squares(product_id: int) -> None:
+    """Describe the product's Shopify squares that have no alt-text ending yet (worker.jobs.describe_squares)."""
+    Queue("ai", connection=redis()).enqueue("worker.jobs.describe_squares", product_id, job_timeout=15 * 60)
+
+
+def enqueue_rooms() -> None:
+    """Describe the approved rooms that have no alt-text endings yet (worker.jobs.describe_rooms)."""
+    Queue("ai", connection=redis()).enqueue("worker.jobs.describe_rooms", job_timeout=2 * 3600)
+
+
 def enqueue_save(product_id: int) -> None:
     """Export the approved renders and upload them to Drive (worker.jobs.save_product)."""
     Queue("default", connection=redis()).enqueue(
         "worker.jobs.save_product", product_id, job_timeout=60 * 60, on_failure=Callback("worker.jobs.on_save_failure")
     )
+
+
+if __name__ == "__main__":  # `python -m api.queue rooms`, run by the API container as it starts (Dockerfile)
+    if sys.argv[1:] != ["rooms"]:
+        sys.exit("usage: python -m api.queue rooms")
+    enqueue_rooms()

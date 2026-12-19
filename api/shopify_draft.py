@@ -5,7 +5,9 @@ It runs after Drive, never before, and a Shopify failure never undoes Drive. Eac
 `shopify_json` as soon as it's done, so Save again does only what's missing and never makes a second draft:
 
 1. the text, written once by the chat model (api/shopify_text.py) and kept, so a draft deleted in Shopify is made again
-   with the same text;
+   with the same text. It's written in the background once the rooms are picked (`write_text`), which reads the shop but
+   changes nothing there; Save waits for it if it's still running, writes it itself if it never ran, and has it
+   corrected if another product has taken its title since;
 2. the copy: the model product duplicated without its images, as a draft, with the final title (which names its URL);
 3. the model's values replaced: description (the text's paragraphs before the model's fixed blocks), tags, SEO and the
    URL handle;
@@ -14,9 +16,9 @@ It runs after Drive, never before, and a Shopify failure never undoes Drive. Eac
    collection; 999 in stock a variant at the model's location; on the model's sales channels;
 4. the images: rooms, the design on its own and the measuring guide uploaded from the server, the materials guide
    attached from the shop's Files, then moved into place (the first room, the design, the materials guide, the
-   measuring guide, the other rooms). A later Save adds its new images to the same draft, with alt texts from a small
-   call for them only, each after the image of the nearest earlier one still there, and leaves alone what's been moved
-   or removed by hand.
+   measuring guide, the other rooms). A room's alt text is one of the design's names and the room's own ending
+   (api/alt_tails.py). A later Save adds its new images to the same draft, each after the image of the nearest earlier
+   one still there, and leaves alone what's been moved or removed by hand.
 
 Only drafts it made are touched: once a draft is made Active or archived in Shopify, the app no longer adds to it. The
 app never deletes or overwrites anything in Shopify but the model's values on a draft it has just copied (CLAUDE.md
@@ -35,10 +37,22 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from api import alt_tails, queue
 from api.db import session
-from api.models import Mockup, Product, Render, ShopifyConnection, now
+from api.models import Product, Render, ShopifyConnection, now
 from api.shopify import Shopify, ShopifyError, ShopifyUnavailable
-from api.shopify_text import DESIGN, GUIDE_ALT, SHOP_WIDE_TAGS, clean_text, handle, picks, taken_by, us_spelling_html
+from api.shopify_text import (
+    DESIGN,
+    GUIDE_ALT,
+    SHOP_WIDE_TAGS,
+    clean_text,
+    handle,
+    picks,
+    repeated,
+    room_alts,
+    taken_by,
+    us_spelling_html,
+)
 from api.storage import export_dir
 from engine.ai import AIError
 
@@ -193,28 +207,43 @@ def view(p: Product, renders: list[Render], conn: ShopifyConnection | None) -> d
     }
 
 
-def facts_of(db, p: Product, renders: list[Render]) -> dict:
+def gets_draft(p: Product, conn: ShopifyConnection | None) -> bool:
+    """Whether Save makes a draft of the product, or adds to its own: not one saved to Drive before Shopify was
+    connected, one whose draft is in another store, or one left alone (not a draft any more)."""
+    sj = p.shopify_json or {}
+    if conn is None or sj.get("left_alone"):
+        return False
+    return sj["store"] == conn.store if sj.get("store") else not (p.drive_json or {}).get("folder_id")
+
+
+def facts_of(p: Product) -> dict:
     """What the text is written from: only what the app knows (SHOPIFY_PLAN.md, "How it works" 1)."""
-    ids = {r.mockup_id for r in renders if r.mockup_id}
-    rooms = {m.id: m for m in db.scalars(select(Mockup).where(Mockup.id.in_(ids)))} if ids else {}
-    images = {}
-    for r in renders:
-        if (r.exports_json or {}).get("shopify", {}).get("drive_file_id"):
-            room = (rooms.get(r.mockup_id).descriptor_json or {}).get("room", {}) if r.mockup_id in rooms else {}
-            images[slot_key(r.slot)] = {
-                "room_type": r.room_type,
-                "summary": room.get("summary", ""),
-                "detail": r.need == "detail",
-                "close_up": r.crop is not None,  # cut from a wide photo: the summary is of the whole room
-            }
-    return {
-        "id": p.id,
-        "sku": p.sku,
-        "name": p.name,
-        "kind": p.kind,
-        "design": p.design_json or {},
-        "images": images,
+    return {"id": p.id, "sku": p.sku, "name": p.name, "kind": p.kind, "design": p.design_json or {}}
+
+
+def shop_lists(shop: Shopify) -> dict:
+    """The shop's tags and its entries for the category fields (ENTRY_TYPES; labels -> IDs)."""
+    tags = shop.pages(TAGS, {}, ["productTags"])
+    entries = {
+        name: {n["displayName"]: n["id"] for n in shop.pages(ENTRIES, {"type": t}, ["metaobjects"])}
+        for name, t in ENTRY_TYPES.items()
     }
+    return {"tags": tags, **entries}
+
+
+def texts_taken(shop: Shopify, product_id: int) -> dict[str, set[str]]:
+    """The titles, SEO titles and meta descriptions this product's must differ from: the shop's products', and those
+    written for the app's other products that have no draft in the shop yet (two designs uploaded close together)."""
+    with session() as db:
+        rows = db.execute(
+            select(Product.shopify_json).where(Product.id != product_id, Product.cleared_at.is_(None))
+        ).scalars()
+        texts = [sj["text"] for sj in rows if sj and sj.get("text") and not sj.get("product_id")]
+    unsaved = [
+        {"title": t["title"], "seo": {"title": t.get("seo_title"), "description": t.get("seo_description")}}
+        for t in texts
+    ]
+    return taken_by(shop.pages(TEXTS, {}, ["products"]) + unsaved)
 
 
 # --- the description -----------------------------------------------------------------------------------------------
@@ -272,6 +301,26 @@ def placement(current: list[str], order: list[str], media: dict[str, str], new: 
     return [{"id": m, "newPosition": str(out.index(m))} for m in moved]
 
 
+# --- the text, before Save ---------------------------------------------------------------------------------------
+
+
+def write_text(product_id: int, client_for: Callable[[ShopifyConnection], Shopify], writer) -> str:
+    """Write the product's text in the background and keep it in the app only (non-negotiable 3: the shop is read, for
+    its lists and titles, and nothing is written there). `store` stays unset: Save sets it."""
+    with session() as db:
+        p, conn = db.get(Product, product_id), connection(db)
+        facts = facts_of(p)
+    shop = client_for(conn)
+    lists = shop_lists(shop)
+    text = clean_text(writer.text(facts, lists, texts_taken(shop, product_id)), lists, facts)
+    with session() as db:
+        p = db.get(Product, product_id, with_for_update=True)
+        if (p.shopify_json or {}).get("text"):
+            return "written already"
+        p.shopify_json = {**(p.shopify_json or {}), "text": text}
+    return "written"
+
+
 # --- the step --------------------------------------------------------------------------------------------------------
 
 
@@ -308,12 +357,13 @@ def run(
         step = Step(
             product_id,
             sj,
-            facts_of(db, p, renders),
+            facts_of(p),
             keys,
             files,
             conn.models_json.get(p.kind) or {},
             (conn.materials_json or {}).get("id"),
             writer,
+            lambda slots: alt_tails.tails(product_id, data_dir, writer.provider, slots),
             sleep,
         )
     try:
@@ -342,9 +392,10 @@ def _left_alone_note(sj: dict, keys: list[str]) -> str | None:
 class Step:
     """One run of the Shopify step for one product. `sj` is its shopify_json, written back after every stage."""
 
-    def __init__(self, product_id, sj, facts, keys, files, model, materials_id, writer, sleep):
+    def __init__(self, product_id, sj, facts, keys, files, model, materials_id, writer, tails, sleep):
         self.product_id, self.sj, self.facts, self.keys, self.files = product_id, sj, facts, keys, files
         self.model_ref, self.materials_id, self.writer, self.sleep = model, materials_id, writer, sleep
+        self.tails = tails  # the room photos' alt-text endings, by slot
         self.shop: Shopify | None = None
         self._model: dict | None = None
         self._lists: dict | None = None
@@ -397,14 +448,9 @@ class Step:
 
     @property
     def lists(self) -> dict:
-        """The shop's tags and its entries for the category fields (ENTRY_TYPES), read at each Save (labels -> IDs)."""
+        """The shop's lists (shop_lists), read at each Save."""
         if self._lists is None:
-            tags = self.shop.pages(TAGS, {}, ["productTags"])
-            entries = {
-                name: {n["displayName"]: n["id"] for n in self.shop.pages(ENTRIES, {"type": t}, ["metaobjects"])}
-                for name, t in ENTRY_TYPES.items()
-            }
-            self._lists = {"tags": tags, **entries}
+            self._lists = shop_lists(self.shop)
         return self._lists
 
     def media_ids(self) -> list[str]:
@@ -435,10 +481,7 @@ class Step:
             elif got["status"] != "DRAFT":
                 self.record(status=got["status"], left_alone=True, error=None)
                 return _left_alone_note(self.sj, self.keys)
-        if not self.sj.get("text"):
-            taken = taken_by(self.shop.pages(TEXTS, {}, ["products"]))
-            raw = self.writer.text(self.facts, self.lists, taken)
-            self.record(text=clean_text(raw, self.lists, self.facts))
+        self.write_text()
         if not self.sj.get("product_id"):
             self.copy()
         stages = self.sj.get("stages", {})
@@ -458,6 +501,23 @@ class Step:
         self.place_images()
         self.record(done=True, status="DRAFT", error=None, done_at=now().isoformat())
         return None
+
+    def write_text(self) -> None:
+        """The text, if the background hasn't written it (its job is waited for, or taken over). One it has is checked
+        again before the draft is made: if another product has its title or SEO texts by now, the model is told and
+        asked once more. Never after that: a draft made again keeps the text it had."""
+        if not self.sj.get("text"):
+            queue.settle_text(self.product_id, self.sleep)
+            with session() as db:
+                if text := (db.get(Product, self.product_id).shopify_json or {}).get("text"):
+                    self.sj["text"] = text
+        text = self.sj.get("text")
+        if text and any(self.sj.get(k) for k in ("product_id", "copy", "remade_at")):
+            return
+        taken = texts_taken(self.shop, self.product_id)
+        if not text or repeated(text, taken):
+            raw = self.writer.text(self.facts, self.lists, taken)
+            self.record(text=clean_text(raw, self.lists, self.facts))
 
     def copy(self) -> None:
         """The model duplicated as a draft with the final title, without its images; run by Shopify in the background
@@ -633,12 +693,17 @@ class Step:
             self.shop.mutate(PUBLISH, {"id": self.draft, "input": [{"publicationId": i} for i in pubs]})
 
     def write_new_alts(self) -> None:
-        """Alt texts for rooms saved since the text was written; the text itself stays as it was (owner)."""
+        """Alt texts for the rooms that have none yet; the text itself stays as it was (owner). Joined from the
+        design's names and the rooms' endings; a text from before there were names gets them from a small call."""
         text, media = self.sj["text"], self.sj.get("media") or {}
         alts = text.get("alts") or {}
         new = [k for k in self.keys if k not in FIXED and k not in media and k not in alts]
-        if new:
-            self.record(text=text | {"alts": alts | self.writer.alts(self.facts, text, new)})
+        if not new:
+            return
+        tails = {slot_key(slot): tail for slot, tail in self.tails([int(k) for k in new]).items()}
+        names = text.get("alt_names")
+        made = room_alts(names, tails, alts) if names else self.writer.alts(self.facts, text, tails)
+        self.record(text=text | {"alts": alts | made})
 
     def attach_images(self) -> None:
         """Each saved image not yet on the draft: uploaded from the server and attached with its alt text (never

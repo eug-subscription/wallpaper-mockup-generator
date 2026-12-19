@@ -118,7 +118,8 @@ class Product(Base):
     # drive_file_id (owner, 19 Dec 2026)
     design_export_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
     # the Shopify draft (api/shopify_draft.py): its store and ID, the text it was given, each stage once done, and
-    # each image's media ID by slot; empty for a product that gets none (saved to Drive before Shopify was connected)
+    # each image's media ID by slot; before Save, at most the text; empty for a product that gets none (saved to Drive
+    # before Shopify was connected)
     shopify_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
     created_by: Mapped[str] = mapped_column(String(320), default="")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -149,7 +150,8 @@ class Render(Base):
     alternatives_json: Mapped[list[Any]] = mapped_column(JSON, default=list)  # mockup ids, best first
     status: Mapped[str] = mapped_column(String(16), default="queued")  # RENDER_STATES
     version: Mapped[int] = mapped_column(default=1)
-    # offset_x_in, offset_y_in (mural), repeat_in (pattern), close_up (box), etsy_shape, crops {etsy, shopify}
+    # offset_x_in, offset_y_in (mural), repeat_in (pattern), close_up (box), etsy_shape, crops {etsy, shopify},
+    # shopify_alt_tail {box, alt_tail} (api/alt_tails.py)
     params_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
     placement_json: Mapped[dict[str, Any]] = mapped_column(default=dict)
     qa_json: Mapped[dict[str, Any]] = mapped_column(default=dict)

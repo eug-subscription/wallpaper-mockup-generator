@@ -27,7 +27,7 @@ STUCK_AFTER = timedelta(minutes=30)
 JOBS_SINCE = timedelta(hours=24)  # a failure already in the registry for longer isn't news
 KEEP = timedelta(days=90)
 DISK_LOW_BYTES = 5 * 1024**3
-QUEUES = ("default", "prepare")
+QUEUES = ("default", "prepare", "ai")
 BUSY = {"selecting": "picking rooms", "rendering": "rendering", "saving": "saving to Drive"}
 # RQ's own notes on a failed job for which it ran no failure callback (rq 3.0.1): its process was killed (out of
 # memory, or stuck past its timeout), or it never started. worker.jobs.watch runs the callback then.
@@ -100,10 +100,15 @@ def describe_job(db: Session, func_name: str, args: tuple) -> tuple[str, str | N
     name = func_name.rsplit(".", 1)[-1]
     if name == "prepare" and args:
         return f"Preparing mockup #{args[0]} failed", f"/library/{args[0]}"
-    if name in ("select_product", "save_product") and args:
+    of_a_product = {
+        "select_product": "Picking the rooms",
+        "save_product": "Saving to Drive",
+        "write_text": "Writing the Shopify text",  # Save writes it then
+        "describe_squares": "Describing the photos for Shopify",
+    }
+    if name in of_a_product and args:
         label, link = _product(db, args[0])
-        what = "Picking the rooms" if name == "select_product" else "Saving to Drive"
-        return f"{what} failed for {label}", link
+        return f"{of_a_product[name]} failed for {label}", link
     if name in ("render_slot", "try_room") and args:
         r = db.get(Render, args[0])
         label, link = _product(db, r.product_id if r else None)
@@ -113,6 +118,8 @@ def describe_job(db: Session, func_name: str, args: tuple) -> tuple[str, str | N
         return "The check of Drive for new mockups failed", "/library"
     if name == "thumbnails":
         return "Making the library's thumbnails failed", "/library"
+    if name == "describe_rooms":
+        return "Describing the rooms for Shopify failed", "/library"
     if name == "clean_up":
         return "The daily clean-up of old products failed", "/products"
     return f"A background job failed ({name})", None

@@ -69,6 +69,7 @@ def test_job_titles_name_what_failed():
             f"/products/{p.id}",
         )
         assert alerts.describe_job(db, "worker.jobs.sync_drive", ())[1] == "/library"
+        assert alerts.describe_job(db, "worker.jobs.describe_rooms", ())[1] == "/library"
         assert alerts.describe_job(db, "worker.jobs.clean_up", ())[1] == "/products"
         assert alerts.describe_job(db, "worker.jobs.select_product", (999,)) == (
             "Picking the rooms failed for a product",
@@ -122,6 +123,23 @@ def test_failed_jobs_become_alerts_once(tmp_path, monkeypatch):
     assert rows[prepare].message == "httpx.ReadTimeout: timed out"
     assert rows[prepare].detail == TRACE and rows[prepare].link == "/library/7"
     assert rows[sync].message == "Stopped"
+
+
+def test_failures_on_the_ai_queue_are_told(monkeypatch):
+    with dbmod.session() as db:
+        pid = product(db).id
+    failed = [
+        job("t", "worker.jobs.write_text", (pid,), TRACE),
+        job("s", "worker.jobs.describe_squares", (pid,), TRACE),
+    ]
+    fake_rq(monkeypatch, {"ai": failed})
+    with dbmod.session() as db:
+        assert alerts.failed_jobs(db, None) == (2, [])
+        told = {a.title: a.link for a in db.scalars(select(Alert))}
+    assert told == {
+        "Writing the Shopify text failed for TESY-1": f"/products/{pid}",
+        "Describing the photos for Shopify failed for TESY-1": f"/products/{pid}",
+    }
 
 
 def test_a_job_that_fails_again_is_told_again(monkeypatch):

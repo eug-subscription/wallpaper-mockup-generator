@@ -75,12 +75,22 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    healthcheck:
+    healthcheck: &worker-health
       # healthy once this container's workers are registered in Redis
       test: ["CMD", "python", "-c", "import os, socket, sys; from redis import Redis; from rq import Worker; ws = Worker.all(connection=Redis.from_url(os.environ['REDIS_URL'])); sys.exit(0 if any(w.hostname == socket.gethostname() for w in ws) else 1)"]
       interval: 10s
       timeout: 5s
       retries: 6
+
+  ai:
+    <<: *python
+    # The Shopify text and the photos' alt texts (api/queue.py). Its own worker, as Save waits for the text; one job at
+    # a time, so two designs uploaded together can't be given the same title
+    command: ["sh", "-c", "exec rq worker --url \"$$REDIS_URL\" ai"]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck: *worker-health
 
   cron:
     <<: *python
