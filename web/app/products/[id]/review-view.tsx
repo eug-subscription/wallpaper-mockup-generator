@@ -58,12 +58,15 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   // an image with one of its two files in Drive (a Save that failed between them) is still to save
   const saved = p.renders.filter((r) => r.saved && !r.to_save).length;
   const toSave = p.renders.filter((r) => r.to_save).length;
+  // the Shopify draft isn't finished (a Save that failed in Shopify), or images saved since aren't on it
+  const shopifyTodo = !!p.shopify?.pending;
+  const draftUrl = p.shopify?.url ?? null;
   const driveReady = drive.connected && !!drive.folder_id;
   const saveBlocker = !driveReady
     ? "Set up Drive in Settings first"
     : busy
       ? "Wait until every slot has rendered"
-      : toSave === 0
+      : toSave === 0 && !shopifyTodo
         ? saved
           ? "Approve another image to save it"
           : "Approve at least one image first"
@@ -215,14 +218,25 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
       >
         {p.status === "saving" ? (
           <ActionBar.Prefix>
-            <Working text={`Saving ${toSave} to “${drive.folder_name ?? "Drive"}”`} />
+            <Working
+              text={
+                toSave
+                  ? `Saving ${toSave} to “${drive.folder_name ?? "Drive"}”${p.shopify ? ", then Shopify" : ""}`
+                  : "Finishing the Shopify draft"
+              }
+            />
           </ActionBar.Prefix>
-        ) : p.status === "saved" && toApprove === 0 && toSave === 0 ? (
+        ) : p.status === "saved" && toApprove === 0 && toSave === 0 && !shopifyTodo ? (
           <>
             <ActionBar.Prefix>
               <span className="px-2 text-sm">Saved to “{p.drive_folder}”</span>
             </ActionBar.Prefix>
             <ActionBar.Content>
+              {draftUrl && (
+                <Button size="sm" variant="secondary" onPress={() => window.open(draftUrl, "_blank", "noopener")}>
+                  Draft in Shopify
+                </Button>
+              )}
               <Button size="sm" onPress={() => p.drive_url && window.open(p.drive_url, "_blank", "noopener")}>
                 Open in Drive
               </Button>
@@ -232,7 +246,12 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
           <>
             <ActionBar.Prefix>
               <span className="px-2 text-sm text-muted tabular-nums">
-                {saveBlocker ?? (saved ? `${saved} saved, ${toSave} to save` : `${approved} of ${rooms} approved`)}
+                {saveBlocker ??
+                  (toSave === 0
+                    ? "The Shopify draft isn’t finished"
+                    : saved
+                      ? `${saved} saved, ${toSave} to save`
+                      : `${approved} of ${rooms} approved`)}
               </span>
             </ActionBar.Prefix>
             <Separator />
@@ -247,6 +266,17 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                   {/* an icon on phones, where the bar is full */}
                   <ArrowUpRightFromSquare className="sm:hidden" />
                   <span className="hidden sm:inline">Open in Drive</span>
+                </Button>
+              )}
+              {draftUrl && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Draft in Shopify"
+                  className="max-sm:hidden"
+                  onPress={() => window.open(draftUrl, "_blank", "noopener")}
+                >
+                  Draft in Shopify
                 </Button>
               )}
               <Button
@@ -267,7 +297,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                 {/* on phones the counts give way, so the note beside them stays readable */}
                 Save
                 <span className="hidden sm:inline">
-                  &nbsp;{toSave || ""} {saved ? "more" : "to Drive"}
+                  &nbsp;{toSave === 0 && shopifyTodo ? "to Shopify" : `${toSave || ""} ${saved ? "more" : "to Drive"}`}
                 </span>
               </Button>
             </ActionBar.Content>
@@ -298,6 +328,11 @@ function Cleared({ p }: { p: ProductDetail }) {
               : "The images and the design file were cleared from the app 30 days after this product was last changed. Nothing was saved to Drive: to make it again, start a new product with the design file."}
           </Alert.Description>
         </Alert.Content>
+        {p.shopify?.url && (
+          <Button size="sm" variant="secondary" onPress={() => window.open(p.shopify?.url ?? "", "_blank", "noopener")}>
+            Draft in Shopify
+          </Button>
+        )}
         {p.drive_url && (
           <Button size="sm" onPress={() => p.drive_url && window.open(p.drive_url, "_blank", "noopener")}>
             Open in Drive

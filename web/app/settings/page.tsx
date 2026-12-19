@@ -1,12 +1,13 @@
-// Settings (HANDOVER §7.2 screen 8): the Drive connection, the defaults, and how the app is set up. The library-gaps
+// Settings (HANDOVER §7.2 screen 8): the Drive and Shopify connections, the defaults, and how the app is set up. The library-gaps
 // report moved to the Library's Gaps tab (owner, 10 Dec 2026).
 import { Spinner } from "@heroui/react";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { api } from "@/lib/api";
-import type { About, AppSettings, DriveStatus } from "@/lib/types";
+import type { About, AppSettings, DriveStatus, ShopifyStatus } from "@/lib/types";
 import { DriveSection } from "./drive-section";
 import { SettingsView } from "./settings-view";
+import { ShopifySection } from "./shopify-section";
 
 export default function SettingsPage({ searchParams }: PageProps<"/settings">) {
   return (
@@ -30,9 +31,10 @@ const DRIVE_ERRORS: Record<string, string> = {
 
 async function SettingsData({ searchParams }: Pick<PageProps<"/settings">, "searchParams">) {
   await connection();
-  const [query, drive, settings, about] = await Promise.all([
+  const [query, drive, shopify, settings, about] = await Promise.all([
     searchParams,
     api<DriveStatus>("/drive"),
+    api<ShopifyStatus>("/shopify"),
     api<AppSettings>("/settings"),
     api<About>("/about"),
   ]);
@@ -47,6 +49,7 @@ async function SettingsData({ searchParams }: Pick<PageProps<"/settings">, "sear
         justConnected={query.pick === "1"}
         error={err ? (DRIVE_ERRORS[err] ?? err) : null}
       />
+      <ShopifySection shopify={shopify} />
       <SettingsView settings={settings} about={about} />
     </>
   );

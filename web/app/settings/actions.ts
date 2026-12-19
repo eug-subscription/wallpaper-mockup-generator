@@ -2,7 +2,7 @@
 // Settings actions: the Drive connection (HANDOVER §9) and the defaults, run on the server with the internal API token.
 import { refresh } from "next/cache";
 import { api, ApiError } from "@/lib/api";
-import type { ActionResult, ExportFormat } from "@/lib/types";
+import type { ActionResult, ExportFormat, ShopifySetup } from "@/lib/types";
 
 function failed(e: unknown): { ok: false; error: string } {
   return { ok: false, error: e instanceof ApiError ? e.message : "The API isn't reachable." };
@@ -55,5 +55,37 @@ export async function setExportFormat(format: ExportFormat): Promise<ActionResul
   } catch (e) {
     return failed(e);
   }
+  return { ok: true };
+}
+
+// Settings › Shopify (SHOPIFY_PLAN.md): saved only once the API's Check reaches the store and finds both model
+// products and the materials guide. The secret goes to the API and is never sent back.
+export async function saveShopify(setup: ShopifySetup): Promise<ActionResult> {
+  try {
+    await api("/shopify", { method: "PUT", body: JSON.stringify(setup) });
+  } catch (e) {
+    return failed(e);
+  }
+  refresh();
+  return { ok: true };
+}
+
+export async function checkShopify(): Promise<ActionResult> {
+  try {
+    await api("/shopify/check", { method: "POST" });
+  } catch (e) {
+    return failed(e);
+  }
+  refresh();
+  return { ok: true };
+}
+
+export async function disconnectShopify(): Promise<ActionResult> {
+  try {
+    await api("/shopify", { method: "DELETE" });
+  } catch (e) {
+    return failed(e);
+  }
+  refresh();
   return { ok: true };
 }

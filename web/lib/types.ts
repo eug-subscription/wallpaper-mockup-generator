@@ -155,6 +155,16 @@ export type ProductDetail = ProductSummary & {
   // the "How to measure your wall" images: whether each is in Drive; null for a product saved before they existed
   guides: { etsy: boolean; shopify: boolean } | null;
   renders: RenderView[];
+  // the Shopify draft (api/shopify_draft.py); null for a product that gets none (saved before Shopify was connected)
+  shopify: ProductShopify | null;
+};
+
+export type ProductShopify = {
+  url: string | null; // the draft in the Shopify admin, once made
+  status: string | null; // DRAFT, or ACTIVE, ARCHIVED… once it isn't a draft any more
+  error: string | null; // why the last Save couldn't finish it
+  pending: boolean; // Save has Shopify work left
+  left_alone: boolean; // not a draft any more: the app no longer adds to it
 };
 
 export type DriveStatus = {
@@ -166,6 +176,47 @@ export type DriveStatus = {
   folder_name?: string | null;
   connected_by?: string;
   connected_at?: string | null;
+};
+
+// GET /shopify: Settings › Shopify (api/shopify_connection.py). Never the secret.
+export type ShopifyModel = { id: string; title: string; handle: string; sku: string | null; url: string };
+export type ShopifyModelCheck = {
+  ok: boolean;
+  error?: string | null;
+  warnings?: string[];
+  title?: string;
+  sku?: string | null;
+  variants?: number;
+  channels?: number;
+  paragraphs?: number;
+  fixed_starts?: string;
+};
+export type ShopifyStatus = {
+  configured: boolean;
+  connected: boolean;
+  store?: string;
+  shop_name?: string;
+  client_id?: string;
+  models?: Partial<Record<"mural" | "pattern", ShopifyModel>>;
+  materials?: { id: string; name: string; url: string };
+  check?: {
+    ok: boolean;
+    error?: string;
+    missing_scopes?: string[];
+    models?: Partial<Record<"mural" | "pattern", ShopifyModelCheck>>;
+    materials?: { ok: boolean; error?: string | null };
+  };
+  checked_at?: string | null;
+  connected_by?: string;
+  connected_at?: string | null;
+};
+export type ShopifySetup = {
+  store: string;
+  client_id: string;
+  client_secret: string;
+  mural_model: string;
+  pattern_model: string;
+  materials: string;
 };
 
 export type ExportFormat = "webp" | "jpg";
