@@ -101,7 +101,8 @@ Reasons are marked by where they come from: **Google** and **Shopify** (their ow
 | Application method | All four, and Requires paste, Shopify's own term for traditional (owner, 19 Dec 2026) | Code |
 | Material | Polyester, Vinyl, Paper | Code (changed 19 Dec 2026; was the model product) |
 | Sustainability | Responsibly sourced (owner, 19 Dec 2026: the supplier can back it) | Code (changed 19 Dec 2026; was the model product) |
-| Finish, removal type, pattern match, washability | Empty | Model product |
+| Removal type | Removable: peel and stick is (owner, 19 Dec 2026; was empty) | Model product |
+| Finish, pattern match, washability | Empty | Model product |
 | Product category | Wallpaper, for murals too | Model product |
 
 *Google: one main colour and up to two others, and no general terms like "multicolor". Shopify does allow patterns in this field; leaving them out is my judgement, as tags and theme already carry them. No limit is published for themes: 10 of your 13 have three or fewer.*
@@ -133,7 +134,7 @@ A later Save's new rooms follow the same alt text rules.
 | **SKU in the URL** | ~~Keep it, on new products~~ **Dropped** (owner, 19 Dec 2026) | It neither helps nor hurts in Google, and none of the 18 competitor pages has one. But all 13 recent products do, it makes every address unique, and support can tell the product from the link. Don't change existing addresses: each change needs a redirect, for no proven gain |
 | **Text lengths** | Title 35–60 · SEO title 45–60 · meta 140–155 · short 130–190 · subtitle 45–65 · description 140–200 words · alt text up to 125 | Close to what you write now; the hard limits are in section 2 |
 | **Material** | **Fill:** Polyester, Vinyl, Paper | All three are in your own product text. EV181 has Vinyl and Paper; Polyester needs adding once. Little benefit today: I found no channel documented as reading it |
-| **Removal type** | **Leave empty** until you confirm it | Your pages say "Removable" of the two peel and stick materials and nothing of the two papers, and the field covers the whole product. EV181 has it set: clear it, or every mural draft copies it |
+| **Removal type** | ~~Leave empty until you confirm it~~ **Removable** (owner, 19 Dec 2026) | Your pages say "Removable" of the two peel and stick materials and nothing of the two papers, and the field covers the whole product. EV181 has it set: clear it, or every mural draft copies it |
 | **Finish** | **Leave empty** | Two materials are matte and two semi-glossy, and Shopify's list has no semi-gloss. Your fixed blocks already say it for each material |
 | **Pattern match** | **Leave empty** | It depends on how the rolls are printed, which your pages don't say |
 | **Washability** | **Leave empty** | Only one material of the four, the vinyl, is described as wipeable, and not which of Shopify's grades that is |

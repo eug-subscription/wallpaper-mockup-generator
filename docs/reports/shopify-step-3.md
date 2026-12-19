@@ -24,10 +24,12 @@ The chat model writes them from the description of the whole room photo, but Sho
 
 **I recommend letting the chat model see the finished room pictures,** small, all in one image of at most 1024 px. I'd expect about a cent and up to a minute more per Save. It needs your OK, because the rules only let it see the design itself, and these pictures show the design on the wall. Until then, check the alt texts on each draft.
 
+**The design's own picture is never cropped** (you asked, 19 Dec 2026). It's the whole uploaded file, only resized to 2048 px on the long side: checked on all three drafts against the files. The crop above is of the room photos.
+
 ## What I need from you
-1. **EV181, in the live shop, before the first mural is saved.** Under Category metafields: add **Polyester** to Material, add **Requires paste** to Wallpaper application method, and clear **Removal type**. All three were still open when I looked on 19 Dec 2026. Until then, every mural draft says "Removable", and no draft gets the two new values.
+1. ~~EV181's Category metafields.~~ Done, 19 Dec 2026: Polyester and Requires paste are in the shop, and every draft now gets them. Removal type stays Removable (your call, the same day). **Add Removable to EV164 too,** so pattern drafts have it.
 2. **The materials guide's alt text** (Content › Files, `FunkyDesignsmaterials.jpg`, the one from 5 Nov 2026), still empty: `Wallpaper material guide: peel and stick polyester, peel and stick vinyl, pre-pasted paper and traditional paper`
-3. **EV181 and EV164, Google & YouTube app:** tick "This is a custom product". The API can't show me whether it's done.
+3. ~~"This is a custom product" in Google & YouTube.~~ Dropped, 19 Dec 2026: Shopify's help pages no longer mention it, and none of your 556 products has it.
 4. **Once it's live, Settings › Shopify.** These values passed the app's Check on the live shop from this Mac:
    - Store: `ae2fac.myshopify.com`
    - Client ID and secret: the two in `secrets/shopify.env`
