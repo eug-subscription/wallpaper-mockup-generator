@@ -1,7 +1,7 @@
 # Shopify drafts, step 3: dev store, then live (19 Dec 2026)
 
 ## Result
-**The dev-store run passed: three products went through Save and came out as finished drafts. Not pushed yet.** Plan: [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md).
+**The dev-store run passed, and the Shopify step is on the live app since 19 Dec 2026 (61a8b58). Left: connect your live shop, and your first real Save.** Plan: [SHOPIFY_PLAN.md](../SHOPIFY_PLAN.md).
 
 - **The app's real Save ran, with only Drive faked,** so the exports, guides, text and draft were tested together and nothing reached your Drive.
 - **Read back from Shopify, all three are right:** draft, SKU on every variant, the model's variants and prices, 999 in stock, sales channels, image order, an alt text on every image but the materials guide (its file has none yet), fixed text blocks, and a URL without the SKU.
@@ -30,7 +30,7 @@ The chat model writes them from the description of the whole room photo, but Sho
 1. ~~EV181's Category metafields.~~ Done, 19 Dec 2026: Polyester and Requires paste are in the shop, and every draft now gets them. Removal type stays Removable (your call, the same day). **Add Removable to EV164 too,** so pattern drafts have it.
 2. **The materials guide's alt text** (Content › Files, `FunkyDesignsmaterials.jpg`, the one from 5 Nov 2026), still empty: `Wallpaper material guide: peel and stick polyester, peel and stick vinyl, pre-pasted paper and traditional paper`
 3. ~~"This is a custom product" in Google & YouTube.~~ Dropped, 19 Dec 2026: Shopify's help pages no longer mention it, and none of your 556 products has it.
-4. **Once it's live, Settings › Shopify.** These values passed the app's Check on the live shop from this Mac:
+4. **On the live app, Settings › Shopify.** These values passed the app's Check on the live shop from this Mac:
    - Store: `ae2fac.myshopify.com`
    - Client ID and secret: the two in `secrets/shopify.env`
    - Mural model product: `https://admin.shopify.com/store/ae2fac/products/16137690874196`
@@ -41,7 +41,7 @@ The chat model writes them from the description of the whole room photo, but Sho
 ## Risks
 - **Colour, theme and tags are only lightly tested.** The dev store has 2 colours and 2 themes; the live shop has 24 and 31. Your first real draft is the first full test, so look at those fields closely.
 - **Save takes 2 to 5 minutes** with Shopify connected. The live server runs two jobs at a time, so two Saves together hold up other products' images until one finishes.
-- **Once pushed, every Save also adds `00-design.webp` to Drive,** even before Shopify is connected.
+- **Every Save now also adds `00-design.webp` to Drive,** even before Shopify is connected.
 
 ## Clean-up
 - The three local products are back exactly as they were (compared with a copy taken before the run), and the test's files and log entries are gone.
