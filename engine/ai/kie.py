@@ -4,7 +4,8 @@ What kie.ai's API does, as tested on 7 Dec 2026:
 - Errors come back as HTTP 200 with the real code in the JSON body (`code`), so retries read the body.
 - Chat models are synchronous and OpenAI-compatible, take base64 data URIs as images, and honour a JSON-schema
   `response_format`. `gemini-3-8-flash` often answers code 503 "channel_paused", so several models can be listed
-  and are tried in order.
+  and are tried in order. They think at `reasoning_effort` "high" unless told otherwise, and the thinking is charged
+  for: "low" cost half as much on the listing text (19 Dec 2026).
 - Image models only take input images by URL: the photo is first uploaded to kie.ai's file host (kept 24 hours).
   They run as tasks: createTask, then poll recordInfo until `success` or `fail`. Results are deleted after 14 days,
   so they're downloaded straight away. Failed tasks aren't charged.
@@ -135,17 +136,19 @@ class KieProvider:
             (self.cache_dir / f"{key}{suffix}").write_bytes(data)
 
     # ---------- describe, ask ----------
-    def describe(self, image: np.ndarray, prompt: str, schema: dict) -> dict:
+    def describe(self, image: np.ndarray, prompt: str, schema: dict, reasoning_effort: str | None = None) -> dict:
         jpg = encode(resize_long_side(image, DESCRIBE_MAX_SIDE), ".jpg", 90)
-        key = content_hash("describe", ",".join(self.vision_models), prompt, json.dumps(schema, sort_keys=True), jpg)
+        asked = (",".join(self.vision_models), prompt, json.dumps(schema, sort_keys=True), jpg)
+        key = content_hash("describe", *asked, *_effort(reasoning_effort))
         content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": data_uri(jpg)}}]
-        return self._chat(key, content, schema)
+        return self._chat(key, content, schema, reasoning_effort)
 
-    def ask(self, prompt: str, schema: dict) -> dict:
-        key = content_hash("ask", ",".join(self.vision_models), prompt, json.dumps(schema, sort_keys=True))
-        return self._chat(key, [{"type": "text", "text": prompt}], schema)
+    def ask(self, prompt: str, schema: dict, reasoning_effort: str | None = None) -> dict:
+        asked = (",".join(self.vision_models), prompt, json.dumps(schema, sort_keys=True))
+        key = content_hash("ask", *asked, *_effort(reasoning_effort))
+        return self._chat(key, [{"type": "text", "text": prompt}], schema, reasoning_effort)
 
-    def _chat(self, key: str, content: list[dict], schema: dict) -> dict:
+    def _chat(self, key: str, content: list[dict], schema: dict, reasoning_effort: str | None = None) -> dict:
         """One chat completion answering as JSON, cached under `key`; the vision models are tried in order. When
         every one fails with a temporary error, AIUnavailable says so in plain words, with what each answered as its
         cause."""
@@ -159,6 +162,8 @@ class KieProvider:
                 "json_schema": {"name": "answer", "strict": True, "schema": schema},
             },
         }
+        if reasoning_effort is not None:
+            body["reasoning_effort"] = reasoning_effort
         errors = []
         temporary = bool(self.vision_models)
         for model in self.vision_models:
@@ -251,6 +256,11 @@ class KieProvider:
             return decode(r.content)
         except ValueError as e:
             raise AIError("result is not an image") from e
+
+
+def _effort(reasoning_effort: str | None) -> tuple[str, ...]:
+    """Its part of the cache key: none when it isn't set, so the answers cached before it existed still count."""
+    return () if reasoning_effort is None else (f"reasoning_effort={reasoning_effort}",)
 
 
 def _strip_fences(text: str) -> str:

@@ -4,6 +4,7 @@ Rules (CLAUDE.md non-negotiable 1): `edit_image` only ever receives room photos,
 `describe` may receive a design, downscaled to at most 1024 px on the long side, for description only.
 `ask` is text only: rating rooms against a design's description (engine/choose.py). `generate_image` (gap-filling
 rooms, §6.5) arrives when it's used.
+`reasoning_effort` ("low") asks the chat model to think less; without it, it thinks as much as the provider has it do.
 """
 
 from typing import Protocol
@@ -22,11 +23,11 @@ class AIUnavailable(AIError):
 
 
 class AIProvider(Protocol):
-    def describe(self, image: np.ndarray, prompt: str, schema: dict) -> dict:
+    def describe(self, image: np.ndarray, prompt: str, schema: dict, reasoning_effort: str | None = None) -> dict:
         """Answer `prompt` about a BGR image as JSON matching `schema`."""
         ...
 
-    def ask(self, prompt: str, schema: dict) -> dict:
+    def ask(self, prompt: str, schema: dict, reasoning_effort: str | None = None) -> dict:
         """Answer a text-only `prompt` as JSON matching `schema`."""
         ...
 

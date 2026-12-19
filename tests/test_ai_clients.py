@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from engine.ai import AIError, AIUnavailable, KieProvider
-from engine.imaging import data_uri, encode
+from engine.imaging import content_hash, data_uri, encode
 from engine.prep.segment import FalSam3
 
 KEY = "kie-secret-key"
@@ -90,6 +90,32 @@ def test_describe_is_not_temporary_unless_every_model_is_down(second):
     with pytest.raises(AIError, match="every model") as e:
         kie(handler).describe(IMG, "q", SCHEMA)
     assert not isinstance(e.value, AIUnavailable)
+
+
+def test_reasoning_effort_is_sent_and_keeps_old_answers_cached(tmp_path):
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return chat_reply('{"room": "hall"}')
+
+    p = kie(handler, cache_dir=tmp_path)
+    # an answer cached before there was an effort to set, under the key it had then: still found
+    schema = json.dumps(SCHEMA, sort_keys=True)
+    old = {
+        "describe": content_hash("describe", "gemini-a,gemini-b", "q", schema, encode(IMG, ".jpg", 90)),
+        "ask": content_hash("ask", "gemini-a,gemini-b", "q", schema),
+    }
+    for key in old.values():
+        (tmp_path / f"{key}.json").write_text('{"room": "cached"}')
+    assert p.describe(IMG, "q", SCHEMA) == p.ask("q", SCHEMA) == {"room": "cached"} and not bodies
+    # with an effort it's another question, sent with it and cached on its own
+    assert p.describe(IMG, "q", SCHEMA, reasoning_effort="low") == {"room": "hall"}
+    assert p.ask("q", SCHEMA, reasoning_effort="low") == {"room": "hall"}
+    p.ask("q", SCHEMA, reasoning_effort="low")
+    assert [b["reasoning_effort"] for b in bodies] == ["low", "low"]
+    p.ask("another", SCHEMA)
+    assert "reasoning_effort" not in bodies[2]  # as before: kie.ai's own setting
 
 
 def test_describe_caches_by_content(tmp_path):
