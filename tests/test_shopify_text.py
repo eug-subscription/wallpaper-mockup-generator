@@ -1,12 +1,15 @@
 """The listing rules in code (api/shopify_text.py): US spelling, the checks, what's cut or dropped when they fail twice,
 and what the chat model is told. No paid calls."""
 
+import json
+
+import httpx
 import numpy as np
 import pytest
 
 from api import shopify_text as st
 from api.settings import get_settings
-from engine.ai import AIError
+from engine.ai import AIError, KieProvider
 
 LISTS = {
     "tags": "Abstract Art Bathroom Bedroom Bestseller Blue Livingroom Mural New Nursery Office Red Sale".split()
@@ -366,6 +369,29 @@ def test_asked_once_more_when_a_check_fails():
     assert text["title"] == "Blue Mural" and text["unfixed"]
 
 
+def test_a_title_taken_since_is_asked_for_afresh(tmp_path):
+    # the provider keeps its answers: a text that took two tries got the same two again, and kept its title (review R4)
+    sent, good = [], good_answer()
+    titles = ["Rolling Blue Wave Mural Wallpaper in Red", "Blue Sea Crest Mural Wallpaper with Red Sun"]
+    answers = [good | {"subtitle": "Too short"}, good | {"title": titles[0]}, good | {"title": titles[1]}]
+
+    def handler(request):
+        sent.append(json.loads(request.content)["messages"][0]["content"][0]["text"])
+        answer = {"message": {"content": json.dumps(answers[len(sent) - 1])}}
+        return httpx.Response(200, json={"id": "c", "choices": [answer], "credits_consumed": 1})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    ai = KieProvider("key", ["m"], "i", cache_dir=tmp_path, client=http)
+    writer = st.CopyWriter(lambda: ai, np.zeros((8, 8, 3), np.uint8))
+    first = st.clean_text(writer.text(facts(), LISTS, NOTHING_TAKEN), LISTS, facts())
+    assert first["title"] == titles[0] and len(sent) == 2
+    taken = NOTHING_TAKEN | {"title": {st.norm(titles[0])}}
+    assert st.repeated(first, taken) == [titles[0]]
+    again = writer.text(facts(), LISTS, taken, instead_of=st.repeated(first, taken))
+    assert again["title"] == titles[1] and again["unfixed"] == [] and len(sent) == 3
+    assert "Another product in the shop already has these." in sent[2] and f"- {titles[0]}" in sent[2]
+
+
 def test_alt_texts_for_a_text_without_names():
     # a draft whose text was written before the names (LW555): a small call, told what each new photo shows
     model = Model({"alts": {"04": "Waves in a hall."}}, {"alts": {"04": "Blue waves in a grey hall."}})
@@ -424,6 +450,25 @@ def test_a_rooms_ending():
     fine = "above white wall molding and wall sconces in a hallway"
     assert st.alt_tail(Model({"alt_tail": fine}), image, "hall") == fine
     assert st.alt_tail(Model({}, {}), image, "hall") == "in a hallway"  # nothing usable: the room alone
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "in a bathroom with subtle wall texture",
+        "behind a bathtub with wallpaper in a bathroom",
+        "photo of a bathtub in a bathroom",
+        "a white bathtub in a bathroom",
+    ],
+)
+def test_a_rooms_ending_wrong_twice_is_never_kept(bad):
+    # it's stored with the room and used on every product after (review R1)
+    image = np.zeros((8, 8, 3), np.uint8)
+    assert st.alt_tail(Model({"alt_tail": bad}, {"alt_tail": bad}), image, "bathroom") == "in a bathroom"
+    assert st.alt_tail(Model({"alt_tail": bad}, AIError("down")), image, "bathroom") == "in a bathroom"
+    long = {"alt_tail": "behind a white bathtub, " + "a tall potted plant, " * 4 + "in a bathroom"}
+    kept = st.alt_tail(Model(long, long), image, "bathroom")  # only too long: cut, not dropped
+    assert kept.startswith("behind a white bathtub") and len(kept) <= 80
 
 
 def test_the_models_that_write_it(monkeypatch):

@@ -507,6 +507,11 @@ or in. Then one to three things in the picture, and the room.
 - Never the wallpaper, the wall's color or that it's plain or empty.
 - US English (gray, cozy, paneling). No full stop at the end. Never "image of", "photo of" or "mockup"."""
 
+TAKEN = """
+
+Another product in the shop already has these. Write different ones, with another true detail of this design:
+{texts}"""
+
 AGAIN = """
 
 You answered this before:
@@ -699,10 +704,10 @@ def problems(t: dict, facts: dict, offer: dict, taken: dict[str, set[str]]) -> l
     return out + _alt_problems({"design_alt": t["design_alt"]}, facts["sku"])
 
 
-def repeated(text: dict, taken: dict[str, set[str]]) -> bool:
-    """Whether a finished text (clean_text) has a title, SEO title or meta description another product has by now."""
+def repeated(text: dict, taken: dict[str, set[str]]) -> list[str]:
+    """Which of a finished text's (clean_text) title, SEO title and meta description another product has by now."""
     fields = (("title", "title"), ("seo_title", "seo_title"), ("meta", "seo_description"))
-    return any(norm(text.get(field)) in taken[key] for key, field in fields)
+    return [text[field] for key, field in fields if norm(text.get(field)) in taken[key]]
 
 
 def unprinted(metals: list[str], paragraphs: list[str]) -> list[str]:
@@ -768,7 +773,9 @@ def copy_provider(meter=None):
 
 
 def alt_tail(ai, image: np.ndarray, room_type: str | None) -> str:
-    """The ending of a room photo's alt text, from its bare wall as cropped for the shop: never the design on it."""
+    """The ending of a room photo's alt text, from its bare wall as cropped for the shop: never the design on it. It's
+    kept with the room and used on every product, so one that still breaks a rule after two tries gives way to the room
+    alone."""
 
     def answer(question: str) -> dict:
         got = ai.describe(image, question, TAIL_SCHEMA, reasoning_effort=EFFORT)
@@ -789,8 +796,8 @@ def alt_tail(ai, image: np.ndarray, room_type: str | None) -> str:
         return out
 
     question = TAIL_PROMPT.format(room=ROOMS.get(room_type, room_type or "room"))
-    tail = CopyWriter._ask_twice("a room photo", question, answer, check)["alt_tail"]
-    return cut(tail, ALT_TAIL_MAX) or plain_tail(room_type)
+    tail = cut(CopyWriter._ask_twice("a room photo", question, answer, check)["alt_tail"], ALT_TAIL_MAX)
+    return plain_tail(room_type) if check({"alt_tail": tail}) else tail
 
 
 def plain_tail(room_type: str | None) -> str:
@@ -805,13 +812,16 @@ class CopyWriter:
     def __init__(self, provider: Callable, design: np.ndarray):
         self.provider, self.design = provider, design
 
-    def text(self, facts: dict, lists: dict, taken: dict[str, set[str]]) -> dict:
-        """Everything but what the code adds. `unfixed` lists the checks that failed twice."""
+    def text(self, facts: dict, lists: dict, taken: dict[str, set[str]], instead_of: Iterable[str] = ()) -> dict:
+        """Everything but what the code adds. `unfixed` lists the checks that failed twice. `instead_of`: what an
+        earlier text of this product had that another product has taken since. It's put in the question, as the same
+        question again would get the same answers from the provider's cache."""
         offer, ai = offered(lists, facts), self.provider()
         wanted = schema(offer)
+        gone = "\n".join(f"- {t}" for t in instead_of)
         return self._ask_twice(
             facts["sku"],
-            prompt(facts, offer),
+            prompt(facts, offer) + (TAKEN.format(texts=gone) if gone else ""),
             lambda p: tidy(ai.describe(self.design, p, wanted, reasoning_effort=EFFORT)),
             lambda t: problems(t, facts, offer, taken),
         )

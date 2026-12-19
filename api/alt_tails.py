@@ -14,12 +14,13 @@ default changed (once its dog was found, say), is described by itself and kept w
 
 import json
 import logging
+import zlib
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
+from zipfile import BadZipFile
 
-import cv2
 from sqlalchemy import select
 
 from api.db import session
@@ -28,7 +29,7 @@ from api.shopify_text import TAIL_PROMPT, alt_tail, plain_tail
 from api.storage import PREVIEW_SIDE, mockup_dir
 from engine.ai import AIError
 from engine.exports import SHOPIFY, close_up_box, default_crop
-from engine.imaging import content_hash
+from engine.imaging import content_hash, decode
 from engine.prep.record import Record
 from engine.render.view import WHOLE, view_size, whole_alpha
 
@@ -36,6 +37,8 @@ log = logging.getLogger(__name__)
 
 AT_ONCE = 8  # an ending takes the chat model 18-88 s, and 8 at a time went through without a refusal (19 Dec 2026)
 SAME = 0.002  # boxes this close, in shares of the photo, show the same picture
+# what reading a room's files raises when one is missing or damaged (meta.json, template.npz, preview_plate.jpg)
+UNREADABLE = (OSError, ValueError, KeyError, EOFError, BadZipFile, zlib.error)
 
 
 def same(a: Iterable[float], b: Iterable[float]) -> bool:
@@ -56,7 +59,7 @@ def default_squares(directory: Path, subjects: list[dict]) -> dict[str, list[flo
 
 def describe_square(ai, directory: Path, box: list[float], room_type: str | None) -> str:
     """The ending for one square of the room's bare wall, replayed from the mockup's record when asked before."""
-    plate = cv2.imread(str(directory / "preview_plate.jpg"), cv2.IMREAD_COLOR)
+    plate = decode((directory / "preview_plate.jpg").read_bytes())
     h, w = plate.shape[:2]
     x0, y0, x1, y1 = (round(v) for v in (box[0] * w, box[1] * h, (box[0] + box[2]) * w, (box[1] + box[3]) * h))
     square = plate[y0:y1, x0:x1]
@@ -118,18 +121,29 @@ def known(r: Render, m: Mockup | None) -> str | None:
 
 
 def _describe_render(ai, data_dir: Path, r: Render, m: Mockup | None) -> str:
-    """The ending for a square that isn't its room's, kept with the render."""
-    if m is None or not (mockup_dir(data_dir, m.id) / "preview_plate.jpg").is_file():
-        return plain_tail(r.room_type)  # the room has left the library since
-    box = square_of(r)
-    tail = describe_square(
-        ai, mockup_dir(data_dir, m.id), box, (m.descriptor_json or {}).get("room", {}).get("room_type")
-    )
+    """The ending for a square that isn't its room's, kept with the render. The room alone, not kept, when there's no
+    picture to describe: it has left the library since, or its file is damaged. Save again wouldn't change that."""
+    if m is None:
+        return plain_tail(r.room_type)
+    box, room_type = square_of(r), (m.descriptor_json or {}).get("room", {}).get("room_type")
+    try:
+        tail = describe_square(ai, mockup_dir(data_dir, m.id), box, room_type)
+    except UNREADABLE as e:
+        log.warning("room %s can't be described (%s: %s)", m.id, type(e).__name__, e)
+        return plain_tail(r.room_type)
     with session() as db:
         row = db.get(Render, r.id, with_for_update=True)  # so a square moved by hand this moment isn't lost
         if row is not None and row.mockup_id == m.id:
             row.params_json = row.params_json | {"shopify_alt_tail": {"box": box, "alt_tail": tail}}
     return tail
+
+
+def _describe_if_readable(ai, data_dir: Path, m: Mockup) -> None:
+    """describe_and_keep, where a room with a damaged file is left to _describe_render."""
+    try:
+        describe_and_keep(ai, data_dir, m)
+    except UNREADABLE as e:
+        log.warning("the Shopify squares of room %s can't be worked out (%s: %s)", m.id, type(e).__name__, e)
 
 
 def tails(product_id: int, data_dir: Path, provider: Callable, slots: Iterable[int] | None = None) -> dict[int, str]:
@@ -145,9 +159,8 @@ def tails(product_id: int, data_dir: Path, provider: Callable, slots: Iterable[i
     if missing:
         ai = provider()
         stale = {r.mockup_id for r in missing if r.mockup_id in rooms and not moved_to(r)}
-        stale = [rooms[i] for i in sorted(stale) if (mockup_dir(data_dir, i) / "template.npz").is_file()]
         with ThreadPoolExecutor(AT_ONCE // 2) as ex:  # two squares each
-            list(ex.map(partial(describe_and_keep, ai, data_dir), stale))
+            list(ex.map(partial(_describe_if_readable, ai, data_dir), [rooms[i] for i in sorted(stale)]))
         left = [r for r in missing if known(r, rooms.get(r.mockup_id)) is None]
         with ThreadPoolExecutor(AT_ONCE) as ex:
             own = dict(ex.map(lambda r: (r.id, _describe_render(ai, data_dir, r, rooms.get(r.mockup_id))), left))
@@ -169,7 +182,7 @@ def backfill(data_dir: Path, provider: Callable) -> int:
     def one(m: Mockup) -> None:
         try:
             describe_and_keep(ai, data_dir, m)
-        except (AIError, OSError, ValueError) as e:
+        except (AIError, *UNREADABLE) as e:
             log.warning("describing the Shopify squares of room %s failed: %s", m.id, e)
             failed.append(m.id)
 

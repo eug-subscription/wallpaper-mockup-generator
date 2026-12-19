@@ -408,7 +408,10 @@ class Step:
             else:
                 self.sj[k] = v
         with session() as db:
-            db.get(Product, self.product_id).shopify_json = dict(self.sj)
+            p = db.get(Product, self.product_id, with_for_update=True)
+            if "text" not in self.sj and (text := (p.shopify_json or {}).get("text")):
+                self.sj["text"] = text  # the background wrote it after this run read the rest
+            p.shopify_json = dict(self.sj)
 
     def done_stage(self, name: str) -> None:
         self.record(stages={**self.sj.get("stages", {}), name: True})
@@ -515,8 +518,9 @@ class Step:
         if text and any(self.sj.get(k) for k in ("product_id", "copy", "remade_at")):
             return
         taken = texts_taken(self.shop, self.product_id)
-        if not text or repeated(text, taken):
-            raw = self.writer.text(self.facts, self.lists, taken)
+        clash = repeated(text, taken) if text else []
+        if not text or clash:
+            raw = self.writer.text(self.facts, self.lists, taken, instead_of=clash)
             self.record(text=clean_text(raw, self.lists, self.facts))
 
     def copy(self) -> None:

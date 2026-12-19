@@ -99,10 +99,41 @@ def test_the_backfill_does_the_approved_rooms_that_lack_them(env):  # noqa: F811
     assert alt_tails.backfill(data_dir, lambda: pytest.fail("nothing to ask")) == 0  # run again as the app starts
 
 
-def test_the_backfill_says_which_rooms_failed(env):  # noqa: F811
+def test_a_damaged_room_never_stops_the_backfill(env):  # noqa: F811
+    # a missing or damaged picture stopped it with an error nobody expected (review R2)
     data_dir = env / "data"
-    good, gone = a_room(data_dir, drive_file_id="a"), a_room(data_dir, drive_file_id="b")
-    (data_dir / "mockups" / str(gone) / "template.npz").unlink()
-    with pytest.raises(AIError, match=rf"1 of 2 rooms: \[{gone}\]"):
+    broken = []
+    for k, (name, data) in enumerate(
+        [
+            ("preview_plate.jpg", None),
+            ("preview_plate.jpg", b"not a picture"),
+            ("template.npz", None),
+            ("template.npz", b"PK not a template"),
+            ("meta.json", b"{"),
+        ]
+    ):
+        mid = a_room(data_dir, drive_file_id=f"b{k}")
+        path = data_dir / "mockups" / str(mid) / name
+        path.unlink()
+        if data is not None:
+            path.write_bytes(data)
+        broken.append(mid)
+    good = a_room(data_dir, drive_file_id="good")  # after them all
+    with pytest.raises(AIError) as failed:  # at the end, so it shows under the bell
         alt_tails.backfill(data_dir, lambda: Eyes())
-    assert stored(good) and stored(gone) is None
+    assert str(failed.value).endswith(f"5 of 6 rooms: {broken}")
+    assert stored(good) and not any(map(stored, broken))
+
+
+def test_a_new_rooms_damaged_picture_doesnt_fail_its_preparation(env):  # noqa: F811
+    directory = env / "data" / "mockups" / "1"
+    synthetic_room(directory, 200)
+
+    class Describer:
+        def describe(self, image, prompt, schema):
+            (directory / "preview_plate.jpg").unlink()
+            return room()
+
+    descriptor = {}
+    library._describe_room(descriptor, Describer(), None, directory, lambda: Eyes())
+    assert "room" in descriptor and "shopify_crops" not in descriptor

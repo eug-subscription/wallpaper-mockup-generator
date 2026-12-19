@@ -297,7 +297,7 @@ def _describe_room(descriptor: dict, ai, sam, directory: Path, copy_ai: Callable
     if room and copy_ai is not None:
         try:
             descriptor["shopify_crops"] = alt_tails.describe_room(copy_ai(), directory, descriptor)
-        except AIError, OSError, ValueError:
+        except (AIError, *alt_tails.UNREADABLE):
             log.exception("describing the Shopify squares failed for %s", directory.name)
 
 

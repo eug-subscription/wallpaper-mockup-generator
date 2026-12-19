@@ -373,6 +373,54 @@ def test_the_first_save_keeps_a_text_written_meanwhile(shop, monkeypatch):
     assert sj(pid)["store"] == STORE and sj(pid)["text"]["title"] == TITLE
 
 
+def test_shopify_failing_early_keeps_a_text_written_meanwhile(shop, monkeypatch):
+    # the background finishes after Save's Shopify step has read the product, and then the shop doesn't answer: noting
+    # the error wiped the text (review R3)
+    connect_shopify(shop.key, shop.fake)
+    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: None)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    approve(shop, p, (1,))
+    answers = shopify_connection.client_for
+
+    def no_answer(conn):
+        monkeypatch.setattr(shopify_connection, "client_for", answers)
+        assert jobs.write_text(pid)
+        raise ShopifyUnavailable("Shopify isn't answering")
+
+    monkeypatch.setattr(shopify_connection, "client_for", no_answer)
+    p = save(shop, pid)
+    assert "isn't answering" in p["error"] and sj(pid)["text"]["title"] == TITLE and sj(pid)["store"] == STORE
+    p = save(shop, pid)
+    assert p["error"] is None and len(shop.ai.prompts) == 1 and shop.fake.drafts()[0]["title"] == TITLE
+
+
+def test_a_damaged_room_never_blocks_a_draft(shop, monkeypatch):
+    # its image is in Drive already, so Save again couldn't put it right: the alt text names the room alone
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    approve(shop, p, (1, 2, 4))
+    rooms = [r["mockup_id"] for r in p["renders"] if r["slot"] in (1, 2, 4)]
+    with dbmod.session() as s:
+        for mid in rooms:  # never described: prepared before the endings existed
+            m = s.get(Mockup, mid)
+            m.descriptor_json = {k: v for k, v in m.descriptor_json.items() if k != "shopify_crops"}
+    folder, run = shop.data_dir / "mockups", shopify_draft.run
+
+    def damaged(*args):  # once Save has made its exports
+        (folder / str(rooms[0]) / "preview_plate.jpg").write_bytes(b"not a picture")
+        (folder / str(rooms[1]) / "template.npz").write_bytes(b"PK not a template")
+        return run(*args)
+
+    monkeypatch.setattr(shopify_draft, "run", damaged)
+    p = save(shop, pid)
+    media = sj(pid)["media"]
+    alts = {k: shop.fake.files[media[k]]["alt"] for k in ("01", "02", "04")}
+    assert p["error"] is None and alts["01"] == f"{NAMES[0]} in a living room"
+    assert re.search(r" behind sofa \d+ in a ", alts["02"]) and re.search(r" behind sofa \d+ in a ", alts["04"])
+
+
 def test_no_text_without_a_draft_to_come(shop):
     p = new_product(shop.client, shop.run)  # Shopify isn't connected
     approve(shop, p, (1,))
@@ -400,22 +448,15 @@ def test_a_title_taken_since_is_put_right_at_save(shop):
     assert sj(pid)["text"]["unfixed"] == [] and len(shop.ai.prompts) == 1
     shop.fake.products[shop.fake.pattern]["title"] = TITLE.upper()  # the shop has it by now
     approve(shop, p, (1,))
-    asked = shop.ai.describe
-
-    def describe(image, prompt, schema, reasoning_effort=None):
-        if "another product in the shop has this one" in prompt:
-            shop.ai.changes = {"title": "Rolling Blue Wave Mural Wallpaper in Blue and Red"}
-        return asked(image, prompt, schema, reasoning_effort)
-
-    shop.ai.describe = describe
+    shop.ai.changes = {"title": "Rolling Blue Wave Mural Wallpaper in Blue and Red"}
     p = save(shop, pid)
-    assert p["error"] is None and len(shop.ai.prompts) == 3  # asked again, and told why
+    assert p["error"] is None and len(shop.ai.prompts) == 2 and f"- {TITLE}" in shop.ai.prompts[1]  # told why
     assert [d["title"] for d in shop.fake.drafts()] == ["Rolling Blue Wave Mural Wallpaper in Blue and Red"]
     assert sj(pid)["text"]["unfixed"] == []
     # once the draft is made its text never changes, whatever the shop's other products are called
     shop.fake.products[shop.fake.mural]["title"] = "Rolling Blue Wave Mural Wallpaper in Blue and Red"
     approve(shop, p, (2,))
-    assert save(shop, pid)["error"] is None and len(shop.ai.prompts) == 3
+    assert save(shop, pid)["error"] is None and len(shop.ai.prompts) == 2
 
 
 @pytest.mark.parametrize("finishes", [True, False])
@@ -796,7 +837,7 @@ def test_a_title_the_shop_has_is_asked_for_again(shop):
     p = save(shop, p["id"])
     asked = shop.ai.prompts
     assert "title: another product in the shop has this one" in asked[1]
-    assert asked[2:] == asked[:2]  # Save checks again and asks the same, which the provider's cache answers for free
+    assert len(asked) == 4 and f"- {TITLE}" in asked[2]  # Save checks again, and asks for another by name
     assert p["error"] is None and sj(p["id"])["text"]["unfixed"]  # made all the same: the draft is checked by hand
 
 
