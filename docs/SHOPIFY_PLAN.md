@@ -48,9 +48,9 @@ On Save, after the Drive files, which gain one: the design on its own, `Shopify/
 5. **Recorded, stage by stage,** in `shopify_json` on the product: the Shopify product's ID, then each stage as it's done (text and SKUs set, metafields, stock, collections, channels, each image's media ID by slot, the design's and the guides'). A retry does exactly the stages not done. The product page shows "Draft in Shopify" with a link to it in the Shopify admin, also after the 30-day clean-up, beside "Open in Drive".
 
 - **If it fails half-way** (Shopify or the AI down): the product shows it's in Drive and why Shopify failed. **Save again** does only what's missing, and never makes a second draft. Today Save is refused, and its button disabled or hidden, once nothing is left for Drive (`start_save`, `save_product`, the product page), so unfinished Shopify work has to count as something to save. The saved-images count on Costs stays Drive files only.
-- **Saving again later** (more slots approved): new images are added to the same draft, with alt texts from a small call for the new slots only (title, description and SEO untouched). Each is then moved to just after the image of the nearest earlier slot still on the draft, or to the front if there's none (`productReorderMedia`, which moves only the images named). Positions are worked out from the draft's images as Shopify has them then, as some may have been removed or reordered by hand; anything reordered by hand stays put, and an image removed by hand isn't added again (default; owner to confirm). Text and images already there are left alone.
-- **Once the product isn't a draft** (made Active or archived in Shopify): the app doesn't touch it. Save still saves to Drive and says the new images weren't added to Shopify. (Default; owner to confirm.)
-- **If the draft was deleted in Shopify:** the next Save finds it gone and makes a new one, with every image already saved, the design on its own and the guides as well as the new ones, and the text kept from the first. (Default; owner to confirm.)
+- **Saving again later** (more slots approved): new images are added to the same draft, with alt texts from a small call for the new slots only (title, description and SEO untouched). Each is then moved to just after the image of the nearest earlier slot still on the draft, or to the front if there's none (`productReorderMedia`, which moves only the images named). Positions are worked out from the draft's images as Shopify has them then, as some may have been removed or reordered by hand; anything reordered by hand stays put, and an image removed by hand isn't added again (owner, 19 Dec 2026). Text and images already there are left alone.
+- **Once the product isn't a draft** (made Active or archived in Shopify): the app doesn't touch it. Save still saves to Drive and says the new images weren't added to Shopify. (Owner, 19 Dec 2026.)
+- **If the draft was deleted in Shopify:** the next Save finds it gone and makes a new one, with every image already saved, the design on its own and the guides as well as the new ones, and the text kept from the first. (Owner, 19 Dec 2026.)
 
 ## Text model
 The owner suggested Gemini Helium. On 18 Dec 2026 it isn't on kie.ai as far as I can find: kie.ai lists Gemini 4 Hydrogen, Neon, Argon and Carbon, and one other reseller lists Helium as "coming soon". At step 2: if kie.ai has Helium, it's tried; if not, the text for three real products is written with Hydrogen (the vision model now) and Argon (kie.ai's flagship) side by side, and the owner picks. A new setting, `AI_COPY_MODEL`, is a list tried in order like `AI_VISION_MODEL`, so moving to Helium later is one line. Left empty, it uses `AI_VISION_MODEL`'s list, so a deploy without it still works; it's shown with the vision models in Settings (`api/about.py`). About 1 cent a product with Hydrogen; the others measured at step 2. The cost is recorded as the product's, like its picks. With a workspace's spending cap reached, Save still runs, text included ([WORKSPACES_PLAN.md](WORKSPACES_PLAN.md)).
@@ -88,15 +88,15 @@ Keep the client secret to yourself until Settings › Shopify is built: not in c
 - [x] Save the app's client ID and secret in `secrets/shopify.env` (Shopify connection), on both Macs, so the products, collections and the shop's lists are read through the API. No CSV is needed, and the old flow's sheet is gone (owner).
 - [x] The models: the latest of each kind, EV181 for murals and EV164 for patterns (owner).
 - [x] ~~The ListingGen rules and descriptions you like~~: replaced by new listing rules, researched separately before step 2 (Text model).
-- [ ] An app for custom sizes? None seen: sizes are Shopify variants on every product read, and the descriptions say "message us for custom sizes". Tell me if there is one.
+- [x] No app for custom sizes: sizes are Shopify variants on every product read, and custom sizes are asked for by message (owner, 19 Dec 2026).
 - [ ] Optional: in Shopify, set the mural model product's category to Wall Murals (Home & Garden > Decor > Wallpaper > Wall Murals), if its category picker offers it; mural drafts copy it.
 
-### 3. Confirm my defaults (or change them)
+### 3. Confirm my defaults (confirmed, 19 Dec 2026)
 - [x] The app copies a model product, and prices stay in Shopify, where you edit them (owner, 19 Dec 2026: the latest of each kind).
-- [ ] Once a product is Active or archived in Shopify, the app no longer adds to it.
-- [ ] A draft deleted in Shopify: the next Save makes a new one, with all the product's saved images.
-- [ ] An image you remove from the draft by hand isn't added back by a later Save.
-- [ ] You check and edit the text on the draft in Shopify; the app has no text editor.
+- [x] Once a product is Active or archived in Shopify, the app no longer adds to it.
+- [x] A draft deleted in Shopify: the next Save makes a new one, with all the product's saved images.
+- [x] An image you remove from the draft by hand isn't added back by a later Save.
+- [x] You check and edit the text on the draft in Shopify; the app has no text editor.
 - [x] The design on its own is saved to Drive too, as `Shopify/00-design.webp` (owner, 19 Dec 2026).
 - [ ] Text model: Helium if kie.ai has it; otherwise you pick from three samples.
 
@@ -143,7 +143,7 @@ About 5 days in all.
 ## Risks
 | Risk | Mitigation |
 |---|---|
-| Sizes or prices live in an options app, not in Shopify's variants, so copying the product may not bring them | None seen: every product read has its sizes and prices as variants (part 2 asks you to confirm) |
+| Sizes or prices live in an options app, not in Shopify's variants, so copying the product may not bring them | None seen: every product read has its sizes and prices as variants (the owner confirmed there's no options app) |
 | A copied model product brings something of its own | Known from the live shop: text, tags, colour, theme, short description, subtitle, review metafields (Loox) and manual collections (Bestsellers). The app replaces or clears each, and the models are recent products without reviews or manual collections |
 | Shopify's docs don't say all that copying a product keeps (manual collections, category, stock) | Checked on the dev store at step 1; the app sets what isn't kept, and the stock always |
 | The chat model's tags put a product in the wrong collection | Tags only from the shop's own list, never Sale or Bestseller; it's a draft, checked before Active |
