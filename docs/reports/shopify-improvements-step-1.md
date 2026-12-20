@@ -3,7 +3,7 @@
 Plan: [shopify-improvements-2026-12-19.md](shopify-improvements-2026-12-19.md), 1.1 to 1.3.
 
 ## Result
-**Step 1 is built and tested on this Mac. Nothing is pushed or live: it waits for your OK on the texts.**
+**Step 1 is built and tested. You approved the texts as they are, and it was pushed on 20 Dec 2026.**
 
 - **The listing text is written in the background** as soon as the rooms are picked, on `low` thinking. It stays in the app until Save, so nothing reaches Shopify earlier than before.
 - **Alt texts say what's in the picture.** Each is one of the design's 4 or 5 short names plus the room's own ending. The ending is written once per room, from its bare wall cut to the Shopify square.
@@ -31,11 +31,11 @@ Three local products, with the live shop's lists and titles (read only):
 - The page to approve: `scripts/out/shopify-improvements-step-1/index.html` (this Mac only): the three texts, every room's alt text under its finished picture, and all 46 stored endings.
 - Tests: `make test`.
 
-## What I need from you
-1. Your OK on the three texts and the alt texts, or what to change. Two to look at:
+## What I needed from you
+1. ~~Your OK on the three texts and the alt texts, or what to change.~~ Approved as they are, 20 Dec 2026, with these two pointed out:
    - **Room 71's teddy bear:** only its ears show at the bottom of the picture, and the alt text names it.
    - **A clumsy name:** "White line-art banana leaves green wallpaper" (Botanical green, room 02).
-2. Then your go-ahead to push, which puts it live.
+2. ~~Then your go-ahead to push, which puts it live.~~ Given, 20 Dec 2026.
 
 ## When it goes live
 - A new worker starts, `ai`. It's needed: on one shared worker, Save would wait for a text that can't start until Save ends.
@@ -62,6 +62,8 @@ The [review](shopify-improvements-step-1-review-2026-12-19.md) found six points.
 Two are left as they are:
 - **R5, one backfill job at a time:** the proposed guard would stop the backfill. After a restart the interrupted job still says "started" (checked on the local app), so the new one would be skipped until the next restart. An extra job finds nothing to do and ends.
 - **R6, old endings against new rules, and file writes:** all 46 endings pass today's rules, and the live app has none yet. A half-written room record is ignored already; a half-written AI answer needs two jobs on the same entry at the same instant.
+
+The [second round](shopify-improvements-step-1-review-round2-2026-12-19.md) checked the fixes and found nothing new.
 
 ## Next: Step 2, after your OK
 Files made ready as you approve, four Drive uploads at a time, and faster WebP.
