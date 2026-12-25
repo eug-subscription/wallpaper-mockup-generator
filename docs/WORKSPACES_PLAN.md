@@ -2,10 +2,13 @@
 
 Separate from the phases (owner, 18 Dec 2026). Goal: other shops sign in to the same app and make their own mockup library and products, on the same server and the same kie.ai and fal.ai accounts, without seeing anything of each other.
 
-**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. Nothing built. Waiting for the owner's go-ahead and the items in "Needed from the owner".
+**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. Nothing built. Waiting for the owner's go-ahead and the items in "Needed from the owner".
 
 ## Owner's to-do
 Tick each one off here when it's done. Claude reminds the owner of what's open at the start of each step.
+
+**Before step 1 goes live (Claude says when, with the exact clicks):**
+- [ ] **Give Claude a backup of the live database** from Elestio (`mockup-generator-db`). It's restored on your Mac to prove the backups work and to rehearse step 1 on real data, then deleted. It never goes into the repo.
 
 **Any time before the first new shop signs in (step 4):**
 - [ ] **Add your own Google account as a second Owner of the Google Cloud project** (about 2 minutes). Signed in as the shop's account, in the Google Cloud console: IAM & Admin → IAM → **Grant access** → your account → role **Owner** → Save.
@@ -30,6 +33,7 @@ Tick each one off here when it's done. Claude reminds the owner of what's open a
 - **Each workspace sees its own spending and errors**: those its own actions caused. One admin page shows them for all workspaces.
 - **Each workspace picks its own library folder from its own Google Drive.** A new workspace has none until it picks one.
 - **With a workspace's spending cap reached, Save still runs**, including the Shopify draft's text ([SHOPIFY_PLAN.md](SHOPIFY_PLAN.md), about 1 cent a product). The cap is there to stop big spends, like preparing a library.
+- **One of the server's two job slots is kept for short jobs** (owner, 25 Dec 2026): renders, picks, Save and the Drive sync. Preparations run one at a time, so a new library takes twice as long but never holds up anyone's renders or Save.
 - Same server, for now.
 
 ## Words
@@ -60,13 +64,16 @@ Tick each one off here when it's done. Claude reminds the owner of what's open a
 ## How the separation holds
 1. **Every request names its workspace.** The web app sends the signed-in address, as now. The API finds that address's workspace (for an admin, the one they opened) and refuses an address with none. A paused workspace's members are refused too, while an admin can still open it to look.
 2. **Every lookup and list stays inside the workspace.** Another workspace's record answers "not found", never "forbidden", so a shop can't even learn it exists. Files too: a product's images are found through the product, never read from disk by the number in the address alone.
-3. **An automatic filter in the database layer, on reads, updates and deletes.** A query on a workspace's tables that doesn't name the workspace finds or changes nothing, so a missed check fails closed. Tested on 18 Dec 2026: SQLAlchemy's usual recipe filters only reads, and one bulk update then changed both workspaces' rows; covering updates and deletes stopped it. Fetching another workspace's record by its internal number came back empty, unless that record was already loaded earlier in the same database session. So a session never serves two workspaces, and API routes look records up by number, not by internal id. The worker and the admin page opt out explicitly, where they need every workspace.
+3. **An automatic filter in the database layer, on reads, updates and deletes.** A query on a workspace's tables that doesn't name the workspace finds or changes nothing, so a missed check fails closed. Tested on 18 Dec 2026: SQLAlchemy's usual recipe filters only reads, and one bulk update then changed both workspaces' rows; covering updates and deletes stopped it. Fetching another workspace's record by its internal number came back empty, unless that record was already loaded earlier in the same database session. So a session never serves two workspaces, and API routes look records up by number, not by internal id. Run again on 25 Dec 2026 with the app's own queries (lists, counts, totals, bulk changes): nothing leaked. Only raw SQL and queries on bare tables get past it; the app has neither, and CLAUDE.md keeps it so from step 1.
+   - **Only these opt out**, each by name: the admin page, the launchers that start one job per workspace, the errors watch and the daily clean-up.
+   - **Every other background job runs inside its one workspace**, its failure callback included (the errors watch runs that callback for a killed job, in the job's workspace).
 4. **Each workspace numbers its own records.** Every number the browser sees (products, mockups, slots, errors) is counted per workspace from 1, so numbers never jump because someone else was busy. Each comes from a counter on the workspace, so a number is never used twice, even after a mockup leaves Drive or an old alert is pruned. The file names the browser sees use these numbers too, Swap's previews included. Funky's numbers and file names are today's, so every existing link keeps working. Internal numbers (folders on disk, jobs) never leave the server.
 5. **Images are cached per workspace.** The browser keeps images for a year by their address, and two workspaces each have a product 1. Every image address carries a random tag of its workspace (not its number), so switching workspaces in one browser never shows another's cached image. The server checks the tag: an address whose tag isn't the open workspace's answers "not found", and the browser is told not to keep that answer. Otherwise a tab left open on another workspace could fetch the newly open workspace's image under its own address, and the browser would keep it there for a year.
 6. **Each workspace keeps its own saved AI answers.** If two shops uploaded the same file, the second would otherwise get a free, instant answer and could guess someone had used it.
 7. **A library folder only from the workspace's own picker.** The app checks the folder with the workspace's own Drive connection, which only sees folders that workspace's Google account picked, so a typed-in folder ID of someone else's is refused. It checks that it's a folder, not that files can be added: a library folder may be shared with the shop read-only.
 8. **Server-wide figures stay out of a workspace's answers.** kie.ai's balance, disk space and the live version are left out by the API, not only hidden on the screens.
-9. **Two workspaces in the tests.** For every API route: the other workspace's numbers answer "not found", lists leave its records out, and no answer contains an internal number. A route without this test doesn't go in (a rule in CLAUDE.md from step 1).
+9. **Two workspaces in the tests.** For every API route: the other workspace's numbers answer "not found", lists leave its records out, and no answer contains an internal number. For every background job too: run for one workspace, it leaves the other's records and files alone. Picks never take the other's rooms, and Save never uses the other's Drive or Shopify store. A route or job without this test doesn't go in (a rule in CLAUDE.md from step 1).
+   - In the test data, a record's number always differs from its internal one. Funky's are the same on the live app, so a leaked internal number wouldn't show there.
 10. **A check in the browser** as a test second workspace, before each step goes live.
 
 The limit: the separation is in the code, not in separate databases, so it's as strong as points 2–9. That's how most online services do it.
@@ -80,16 +87,17 @@ The limit: the separation is in the code, not in separate databases, so it's as 
 - **Errors no workspace caused** go to the admin page only: low disk, a scheduled job failing for everyone, an error before sign-in, and errors in the web app's own pages (they arrive without the signed-in address).
 - **An admin looking at a workspace's bell** doesn't mark its errors read for its members.
 - **Spending cap (proposed):** an optional monthly limit per workspace, set on the admin page. Empty means no limit. When it's reached:
-  - **Refused**, with "This month's AI budget is used up: ask your admin": preparations (Prepare, Prepare the next, the Failed tab's prepare again, Redo blank wall, a fix that changes where the paper goes) and picks (New product, Try again). Checked when asked and again as each job starts, so a batch stops at the limit; only the jobs already running go over (two preparations, about $0.30).
-  - **Jobs already queued** that find the limit reached as they start stop cleanly, not as failed jobs. The mockup goes back to "Not prepared" with the reason, and there's one alert for the batch, not one per photo (a failed job's alert is keyed by its arguments, so 30 refused preparations would otherwise make 30 alerts).
+  - **Refused**, with "This month's AI budget is used up: ask your admin": preparations (Prepare, Prepare the next, the Failed tab's prepare again, Redo blank wall, a fix that changes where the paper goes) and picks (New product, Try again). Checked when asked and again as each job starts, so a batch stops at the limit; only the jobs already running go over (one preparation, about $0.15, and a pick).
+  - **Jobs already queued** that find the limit reached as they start stop cleanly, not as failed jobs. The mockup goes back to exactly what it was before it was queued (its state, approval, exclusion and fix), with the reason: a new photo to "Not prepared", an approved room to Ready and approved. The check comes before anything is thrown away, such as Redo blank wall's old plate. Queuing overwrites the state today, so the job has to carry the old one. There's one alert for the batch, not one per photo (a failed job's alert is keyed by its arguments, so 30 refused preparations would otherwise make 30 alerts).
   - **Auto-prepare** skips new photos quietly, with one alert rather than one per photo.
+  - **Engine updates** (the sync prepares every prepared room again when the engine's version goes up) aren't checked as they start: they replay the saved AI answers for free. If one needs a new paid answer, such as after a changed prompt, it stops at that call: the room stays as it was, and the sync leaves it alone until there's budget again.
   - **Still allowed:** fixes that reuse the saved AI answers (free), renders, Swap previews, and Save, with the Shopify draft (owner, 18 Dec 2026).
 
 ## Admin page (`/admin`)
 For platform admins only; for anyone else it answers "not found".
 - **Workspaces:** each with how far its setup has got (Drive, folders, photos, approved rooms, products) and this month's spending. Create, rename, add or remove members, set the cap.
-- **Pause:** its members can't sign in, and its library isn't synced or prepared. Jobs already queued check it as they start and stop cleanly, as at the spending cap. An admin can still open a paused workspace.
-- **Open** shows a workspace as its members see it, with a bar saying which workspace is open. Each page remembers the workspace it was opened in, so an action from a tab left open on another workspace is refused with "This tab shows another workspace: reload it", never applied to the wrong one. That covers every action: buttons, New product's upload, and Connect Drive (a plain link today).
+- **Pause:** its members can't sign in, and its library isn't synced or prepared. Jobs already queued check it as they start and stop cleanly, engine updates included, and each room goes back to what it was, as at the spending cap. An admin can still open a paused workspace.
+- **Open** shows a workspace as its members see it, with a bar saying which workspace is open. Each page remembers the workspace it was opened in, so an action from a tab left open on another workspace is refused with "This tab shows another workspace: reload it", never applied to the wrong one. That covers every action: buttons, New product's upload, and Connect Drive (a plain link today). It also covers pages that refresh themselves (the Library, a mockup, a product, the bell): the tab keeps the workspace it was opened in and sends it with each refresh, and on a mismatch it stops refreshing and shows the same message, so it never turns into the other shop's page.
 - **Costs:** every workspace's spending side by side, the total, and kie.ai's balance.
 - **Errors:** every workspace's, each labelled with its workspace and with the full detail, and the server's own.
 - **Server:** live version, AI models, disk space (moved from Settings › System).
@@ -110,9 +118,13 @@ For platform admins only; for anyone else it answers "not found".
 
 Nothing for them to do in Google Cloud. Nothing is written to their Drive until they press Save, as now.
 
-**Changing the library folder later:** every prepared mockup whose photo isn't in the new folder is deleted at the next sync, as when a photo leaves Drive, and preparing it again would cost again. So the app says how many prepared mockups would go and asks first.
+**Changing the library folder later:** every prepared mockup whose photo isn't in the new folder is deleted at the next sync, as when a photo leaves Drive, and preparing it again would cost again. So the app says how many prepared mockups would go and asks first. It can only count them once the robot account can read the new folder, so the order is:
+1. **Pick** the new folder. The old one stays the library, and the 15-minute sync carries on with it.
+2. **Share** the new folder with the robot address.
+3. **Check** reads it: "112 photos; 31 of your 80 prepared mockups aren't in it and would be deleted."
+4. **Confirm.** Only now does the library switch. Until then nothing is deleted, and Cancel forgets the new folder.
 
-**Measuring guides:** off for a new workspace until Claude draws its two templates with its shop names (`scripts/guide_template.py`, on the Mac, about 30 minutes, no cost). It reuses the owner's background from Figma.
+**Measuring guides:** off for a new workspace until Claude draws its two templates with its shop names (`scripts/guide_template.py`, on the Mac, about 30 minutes, no cost). It reuses the owner's background from Figma. The two files get to the server by an upload on the workspace's `/admin` page, which checks them (square, 2500 px, see-through walls). Today they ship inside the code.
 
 ## Google
 - **Shops:** nothing to set up in Google Cloud.
@@ -136,31 +148,40 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
   - A Drive file is unique within a workspace (until now, within the app).
 - **API.**
   - Reads `ADMIN_EMAILS` from this step: until step 2 those addresses work in Funky's workspace and any other is refused, as today.
+  - **Local tools:** `scripts/choose_review.py` and `scripts/library_review.py` send no address today, and the local app has none to send (`ADMIN_EMAILS` is empty in the local `.env`), so this step would refuse them all. The scripts send the first `ADMIN_EMAILS` address, and the local `.env` gets one.
   - The workspace from the signed-in address; every lookup by number within it; the automatic filter on reads, updates and deletes.
   - Numbers, and file names made from them, in every answer. A product's files are found through the product. Image addresses carry the workspace's tag, and the server checks it.
 - **Worker.**
+  - Every job is given its workspace and opens the database inside it, the `ai` queue's too (Shopify text, alt texts). Only the launchers, the errors watch and the clean-up opt out (above). Save uses its own workspace's Drive and Shopify connections, not the newest row as today.
+  - The alt texts of approved rooms (one job for the whole app at each start today): one job per workspace.
+  - A job queued before the deploy, without a workspace, counts as Funky's.
   - One Drive sync job per workspace with a library folder, so one shop's unreadable folder never stops another's sync, and its error goes to that shop. **Sync with Drive** syncs only the shop's own.
   - Thumbnails of photos not prepared yet: one job per workspace (one job for the whole app today).
   - Jobs carry their workspace and numbers, for their errors. AI calls are recorded with their workspace; recording one without it isn't possible.
 - **Files.**
   - Per-workspace things go under `workspaces/<id>/`: saved AI answers, review designs, measuring-guide templates.
-  - Funky's are moved there by a start-up step that runs after the database migration and before the API reports ready (the worker waits for that). It's safe to run twice. No AI call is repeated.
+  - Funky's are copied there, not moved, by a start-up step that runs after the database migration and before the API reports ready (the worker waits for that). It's safe to run twice. No AI call is repeated. The originals stay until step 2 is live, so the old version still finds its files.
   - The one-off estimate of spending before recording began (run at every start, done once) is tied to Funky's workspace and stays done.
   - Measuring guides are looked up per workspace, and a workspace without templates gets none rather than a failed Save.
   - The mockup, design, render and export folders stay as they are.
-- **Rules and docs.** CLAUDE.md gets a non-negotiable: a workspace never sees, or learns of, another's data, and every route has a two-workspace test. HANDOVER §4.4–§4.7 updated.
-- **Done when:** every test passes, the two-workspace tests included, and the live app is unchanged for Funky: same links, library, products and costs.
+- **Before it goes live, a way back.** This step changes nearly every table and goes live by itself once the gate passes, and the gate never goes backwards.
+  - **Rehearsal:** a live backup restored on the Mac into the same Postgres version as the live one, the migration run on it, records and links compared, then the downgrade and the migration again. Only the database: no worker or cron runs on it, as local Drive is real. This is also the restore test still open in HANDOVER's Phase 5.
+  - **Postgres in the build gate:** the migrations and the tests run on Postgres as well as SQLite (only SQLite today).
+  - **A quiet deploy:** pushed when nothing is preparing, rendering or saving, as each deploy stops the running jobs.
+  - **To go back:** the downgrade on the live database first, then the last good version as a new commit. The other way round, the old version doesn't start, as it doesn't know the new migration.
+- **Rules and docs.** CLAUDE.md gets a non-negotiable: a workspace never sees, or learns of, another's data, and every route and background job has a two-workspace test. HANDOVER §4.4–§4.7 updated.
+- **Done when:** the rehearsal has passed, every test passes on SQLite and Postgres, the two-workspace tests included, and the live app is unchanged for Funky: same links, library, products and costs.
 
 ### Step 2: sign-in, members and Settings (about 2 days)
 - **Sign-in:** platform admins and members (kept by the API; the web app still never touches the database). Membership is checked at sign-in and by the API on every request, so an address that's removed gets the sign-in page at its next click, as now. The web app doesn't ask the API again for every image.
 - **The sign-in page when access is refused:** the app sends a refused address to the sign-in page with the reason ("You no longer have access", "This workspace is paused"), and the page always opens, with Sign out and Use another account. Today the web app sends anyone it counts as signed in away from the sign-in page. Once it only sees the session cookie (valid 30 days), a removed member would bounce between the sign-in page and the app for good.
 - **`/admin`, first part:** Workspaces and Members. Create and rename a workspace, add and remove members (an address still in `ADMIN_EMAILS` included, for the switch), and open a workspace. Needed now for the switch in "Owner's to-do" and for this step's test workspace.
-- **Stale tabs:** every action checks the workspace its page was opened in, New product's upload and Connect Drive included (above).
+- **Stale tabs:** every action checks the workspace its page was opened in, New product's upload and Connect Drive included, and so does every page that refreshes itself (above).
 - **Connect Drive** remembers which workspace started it, so switching workspace half-way can't attach Drive to the wrong one.
 - **Top bar:** the workspace's name. For admins: which workspace is open, and a switch.
 - **Settings:**
   - Google Drive per workspace, as now.
-  - Library: pick the folder, the robot address with Copy, and Check, with its warning about photos outside the subfolders; changing the folder asks first (above).
+  - Library: pick the folder, the robot address with Copy, and Check, with its warning about photos outside the subfolders; changing the folder goes pick, share, check, confirm, and only then switches (above).
   - Shop names.
   - Review designs: upload a pattern and a mural.
 - **Funky's names out of the code:**
@@ -172,25 +193,27 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 
 ### Step 3: costs, errors and the rest of the admin page (about 1 day)
 - Costs and the bell per workspace. kie.ai's balance, disk space, the live version, the AI models and errors no workspace caused move to `/admin`, and out of the API's answers to workspaces.
-- `/admin`, the rest: Costs, Errors, Server; Pause and the spending cap on each workspace, with queued jobs that stop cleanly and one alert per batch.
-- **Done when:** each workspace sees only its own spending and errors; `/admin` shows both, labelled; anyone else gets "not found" there.
+- `/admin`, the rest: Costs, Errors, Server; Pause and the spending cap on each workspace, with queued jobs that stop cleanly, rooms that go back to what they were, and one alert per batch. The upload of a workspace's measuring-guide templates.
+- **One slot for short jobs** (owner, 25 Dec 2026): one of the two workers takes only the `default` queue, the other takes both. The grid thumbnails of a new library, one long job in `default` today, go in small batches, so they don't hold that slot.
+- **Done when:** an approved room whose preparation is stopped by the cap or by Pause is still approved; a render starts at once while a library is preparing; each workspace sees only its own spending and errors; `/admin` shows both, labelled; anyone else gets "not found" there.
 
 ### Step 4: the first new workspace (owner and its members; about ½ day of Claude's time)
 - **Owner:** everything in "Owner's to-do" ticked off, then the new workspace and its members created on `/admin`.
 - **Its members:** Settings, steps 1–8 above.
-- **Claude:** its measuring-guide templates; watches its first sync, preparations and errors.
+- **Claude:** draws its measuring-guide templates, for the owner to upload on `/admin`; watches its first sync, preparations and errors.
 - **Optional, owner:** the neutral Google branding and domain (above).
 
-About 5–6 days of build in all (4–5 before the review's points).
+About 5–6 days of build in all (4–5 before the first two reviews' points). Not estimated again since the third, which adds most to step 1.
 
 ## Risks
 | Risk | Mitigation |
 |---|---|
 | A missed check shows one workspace another's data | The layers above: lookups inside the workspace, the automatic filter, per-workspace numbers and image tags, two-workspace tests on every route, a browser check per step |
+| Step 1 goes wrong on the live app | Rehearsed on a restored live backup, Postgres in the gate, files copied rather than moved, a tested downgrade (step 1) |
 | New workspaces spend on the owner's kie.ai and fal.ai accounts (a 200-photo library is about $30) | Costs per workspace on `/admin`; the spending cap, checked as each job starts |
-| A new library's first preparation holds both job slots for hours (200 photos, about 2 hours or more) | Renders, picks and Save are taken first whenever a slot frees, but a preparation under way isn't interrupted, so they can wait a few minutes, more than 10 when kie.ai is slow (a 4K image task alone can take that long). If that bothers anyone: one of the two slots kept for renders, picks and Save, so a new library takes twice as long instead |
+| A new library takes a long time to prepare: about 20 hours for 200 photos, one at a time. That's from Phase 2's average of 6 minutes a photo (one batch of 20, 3 to 14 minutes each, mostly kie.ai's queue) | One slot is kept for short jobs, so renders, picks and Save don't wait for it (owner, 25 Dec 2026); Funky's own remaining photos take twice as long too. Not a third slot: a preparation or a full-size render takes about 2 GB, so three at once would need about 7 of the server's 8 GB |
 | Changing a library folder deletes the prepared mockups not in the new one | The app says how many and asks first |
-| Disk fills faster with more libraries (Funky's local data is about 6 GB; the server has 80 GB) | The low-disk alert (5 GB free) on `/admin` |
+| Disk fills faster with more libraries. A prepared photo takes about 71 MB (Phase 2), and its AI answers are kept a second time in the cache, about 47 MB more (worked out from Phase 2's sizes, not measured on the server): about 24 GB per 200 photos. Funky's 164 photos still to prepare would take about 19 GB. 59 of 80 GB were free on 8 Dec 2026 | Check the real sizes in Settings › System before step 4. If it's tight, the cache's copies can go, as each room replays its own record. The low-disk alert (5 GB free) on `/admin` |
 | Google's screens show Funky's support email and links to a new shop | The support email in "Owner's to-do"; neutral links with a domain (Google, above) before the first new workspace signs in |
 
 ## Needed from the owner
