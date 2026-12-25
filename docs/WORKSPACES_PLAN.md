@@ -9,19 +9,26 @@ Tick each one off here when it's done. Claude reminds the owner of what's open a
 
 **Before step 1 goes live (Claude says when, with the exact clicks):**
 - [ ] **Give Claude a backup of the live database** from Elestio (`mockup-generator-db`). It's restored on your Mac to prove the backups work and to rehearse step 1 on real data, then deleted. It never goes into the repo.
+  - Elestio dashboard → `mockup-generator-db` → **Backups** → **Manual local backups** → **Back up now**, then **Download**. Leave the file in Downloads and tell Claude its name.
+  - Made when Claude asks, not earlier, so it matches the live data. **Back up now** once more right before step 1 goes live, as the way back.
 
 **Any time before the first new shop signs in (step 4):**
-- [ ] **Add your own Google account as a second Owner of the Google Cloud project** (about 2 minutes). Signed in as the shop's account, in the Google Cloud console: IAM & Admin → IAM → **Grant access** → your account → role **Owner** → Save.
+- [ ] **Add your own Google account as a second Owner of the Google Cloud project** (about 2 minutes). Signed in as the shop's account, in the Google Cloud console: IAM & Admin → IAM → **Grant access** → your account → role **Owner** → Save. Google emails your account an invitation: you're an Owner only once you've accepted it.
   - Why: ops sign in as the shop's account every day, and an Owner can change or delete the sign-in setup. Once other shops use the app, a mistake there would lock out every shop, not only Funky.
 - [ ] **Change the support email shown on Google's sign-in screen.** It's the shop's address now, so another shop's people could see it. Signed in as yourself: Google Auth Platform → **Branding** → **User support email** → your own address, or a free Google Group made for it (such as "mockups support") → Save.
   - Google offers only the signed-in Owner's own address or a Google Group that Owner manages, hence signing in as yourself first.
   - Before saving, check the page doesn't say the change needs Google's review. It shouldn't: no logo, only non-sensitive scopes.
 
 **After you've checked you can do everything in Google Cloud as yourself:**
-- [ ] **Reduce the shop's account to Viewer, or remove it from the project:** IAM & Admin → IAM → the shop's account → pencil → role **Viewer** (or the bin to remove it). Nothing in the app needs it there.
+- [ ] **Take the shop's account out of the project, before a second shop joins:** IAM & Admin → IAM → the shop's account → the bin. Changing its role to **Viewer** (the pencil) closes the same risks, if you'd rather keep it there.
+  - Why: besides the sign-in setup, an Owner can make a key for the robot account, which reads every shop's library folder. The shop's account would then not be limited to Funky, whatever the app does.
+  - Nothing in the app needs it there. The project, its keys and the robot account stay as they are, so signing in, Drive and Save carry on.
+  - Check **Billing** first: if a billing account is linked, it's probably the shop's account's, and removing that account from the project doesn't unlink it.
+
+**Any time, needed by step 2:**
+- [ ] **On Elestio, set `ADMIN_EMAILS` to the shop's account and your own** (the one you chose on 25 Dec 2026), comma-separated, the shop's first. Until step 2 both see the same: everything, as the shop's account does today.
 
 **At step 2 (Claude says when):**
-- [ ] **On Elestio, set `ADMIN_EMAILS` to the shop's account and your own**, comma-separated.
 - [ ] **On `/admin`, add the shop's account to Funky's members**, then take it out of `ADMIN_EMAILS` on Elestio.
 
 **Before step 4, optional but recommended:**
@@ -55,6 +62,7 @@ Tick each one off here when it's done. Claude reminds the owner of what's open a
 | Products and their design files | The server and the code |
 | Library: folder, photos, preparations, approvals, fixes | The kie.ai and fal.ai accounts, and kie.ai's balance |
 | Drive connection and output folder | The Google Cloud project (sign-in, Picker) |
+| Shopify connection, if it has one: store, model products, materials guide | |
 | Settings: pattern repeat, export format, auto-prepare | The robot account that reads library folders (the service account) |
 | Shop names and "How to measure your wall" images | Disk space and the live version |
 | Review designs, the pattern and mural each library card shows its room with | |
@@ -86,7 +94,7 @@ The limit: the separation is in the code, not in separate databases, so it's as 
   - The same error is counted per workspace, never merged with another workspace's.
 - **Errors no workspace caused** go to the admin page only: low disk, a scheduled job failing for everyone, an error before sign-in, and errors in the web app's own pages (they arrive without the signed-in address).
 - **An admin looking at a workspace's bell** doesn't mark its errors read for its members.
-- **Spending cap (proposed):** an optional monthly limit per workspace, set on the admin page. Empty means no limit. When it's reached:
+- **Spending cap** (owner, 25 Dec 2026): an optional monthly limit in dollars, a different amount for each workspace, set on the admin page and changed there at any time. Empty means no limit. When it's reached:
   - **Refused**, with "This month's AI budget is used up: ask your admin": preparations (Prepare, Prepare the next, the Failed tab's prepare again, Redo blank wall, a fix that changes where the paper goes) and picks (New product, Try again). Checked when asked and again as each job starts, so a batch stops at the limit; only the jobs already running go over (one preparation, about $0.15, and a pick).
   - **Jobs already queued** that find the limit reached as they start stop cleanly, not as failed jobs. The mockup goes back to exactly what it was before it was queued (its state, approval, exclusion and fix), with the reason: a new photo to "Not prepared", an approved room to Ready and approved. The check comes before anything is thrown away, such as Redo blank wall's old plate. Queuing overwrites the state today, so the job has to carry the old one. There's one alert for the batch, not one per photo (a failed job's alert is keyed by its arguments, so 30 refused preparations would otherwise make 30 alerts).
   - **Auto-prepare** skips new photos quietly, with one alert rather than one per photo.
@@ -95,12 +103,13 @@ The limit: the separation is in the code, not in separate databases, so it's as 
 
 ## Admin page (`/admin`)
 For platform admins only; for anyone else it answers "not found".
-- **Workspaces:** each with how far its setup has got (Drive, folders, photos, approved rooms, products) and this month's spending. Create, rename, add or remove members, set the cap.
+- **Workspaces:** each with how far its setup has got (Drive, folders, photos, approved rooms, products) and this month's spending. Create, rename, add or remove members, set or change its own cap.
 - **Pause:** its members can't sign in, and its library isn't synced or prepared. Jobs already queued check it as they start and stop cleanly, engine updates included, and each room goes back to what it was, as at the spending cap. An admin can still open a paused workspace.
 - **Open** shows a workspace as its members see it, with a bar saying which workspace is open. Each page remembers the workspace it was opened in, so an action from a tab left open on another workspace is refused with "This tab shows another workspace: reload it", never applied to the wrong one. That covers every action: buttons, New product's upload, and Connect Drive (a plain link today). It also covers pages that refresh themselves (the Library, a mockup, a product, the bell): the tab keeps the workspace it was opened in and sends it with each refresh, and on a mismatch it stops refreshing and shows the same message, so it never turns into the other shop's page.
 - **Costs:** every workspace's spending side by side, the total, and kie.ai's balance.
 - **Errors:** every workspace's, each labelled with its workspace and with the full detail, and the server's own.
 - **Server:** live version, AI models, disk space (moved from Settings › System).
+- **What an admin does in a workspace shows there as "Admin"**, never as their address (owner, 25 Dec 2026): on approvals, fixes, exclusions, products, and who connected Drive or Shopify. The API leaves the address out, for records made before step 2 too. The history log keeps it.
 - An admin with no workspace open lands here, rather than on New product.
 
 ## Setting up a new workspace
@@ -113,8 +122,9 @@ For platform admins only; for anyone else it answers "not found".
 4. **Share the library folder with the app's robot address as Viewer.** The page shows the address with a Copy button. Picking alone doesn't let the app read the photos inside (Google's `drive.file` access gives the folder, not what's in it), and the wider access would need a paid Google security review.
 5. **Check.** Using the robot account, the app says what it found ("112 photos in For murals, 80 in For patterns") and starts the first sync. Rooms are only ever picked from those three subfolders, so Check warns about photos anywhere else ("14 photos outside the subfolders won't be used"), and those aren't offered for preparation: they'd cost money and never be picked.
 6. **Shop names** for Etsy and Shopify.
-7. **Review designs:** one pattern and one mural, read like an uploaded design (its turn, 16-bit and transparent files). The library cards show each room with them; until then, with the checkerboard. Set them before preparing: a change later applies to rooms prepared from then on.
-8. **Prepare** photos in the Library, about $0.15 each on the shared accounts.
+7. **Connect Shopify, optional:** its own store, through its own app in Shopify's Dev Dashboard (about 15 minutes, [SHOPIFY_PLAN.md](SHOPIFY_PLAN.md)). Without it, Save puts the files in Drive and makes no draft, as the app does today with no store connected. Connected later, new products get drafts, and those already in Drive don't.
+8. **Review designs:** one pattern and one mural, read like an uploaded design (its turn, 16-bit and transparent files). The library cards show each room with them; until then, with the checkerboard. Set them before preparing: a change later applies to rooms prepared from then on.
+9. **Prepare** photos in the Library, about $0.15 each on the shared accounts.
 
 Nothing for them to do in Google Cloud. Nothing is written to their Drive until they press Save, as now.
 
@@ -134,16 +144,16 @@ Nothing for them to do in Google Cloud. Nothing is written to their Drive until 
 
   Then: the new domain's redirect addresses on the OAuth client, the domain on the Picker key, and `AUTH_URL` on Elestio. Check before saving that the change doesn't send the app to Google's review: it shouldn't, with no logo and only non-sensitive scopes.
 - **The robot account needs nothing.** Its address shows the project's ID, wallpaper-mock-ups-generator, not Funky.
-- **The project stays where it is**, owned by the shop's Google account (owner, 18 Dec 2026, asked). Its owner isn't shown to anyone, and a new project would mean a new OAuth client, Picker key and robot account: Funky's Drive connected again and its library folder shared again. Two small changes instead: the owner's own account as a second Owner, and a support email that isn't the shop's (Owner's to-do, at the top).
+- **The project stays where it is**, owned by the shop's Google account (owner, 18 Dec 2026, asked). Its owner isn't shown to anyone, and a new project would mean a new OAuth client, Picker key and robot account: Funky's Drive connected again and its library folder shared again. Three small changes instead: the owner's own account as an Owner, a support email that isn't the shop's, and then the shop's account taken out (Owner's to-do, at the top).
 
 ## Build, step by step
 Each step goes live on its own. Funky sees no change until step 2, and then only the sign-in switch above and its workspace's name in the top bar.
 
 ### Step 1: workspaces underneath (about 2½ days)
-- **Migration**, at the next free number: the Shopify plan's may land first, and then its connection gets a `workspace_id` here too, as [SHOPIFY_PLAN.md](SHOPIFY_PLAN.md) says.
+- **Migration**, at the next free number (Shopify's took 0008).
   - A `workspaces` table: name, library folder, shop names, spending cap, paused, a random tag (for image addresses), and a number counter for each kind of record. Funky is workspace 1, with its settings, Drive connection and library folder (copied once from `MOCKUPS_FOLDER_ID`).
-  - `workspace_id` on mockups, products, renders, settings, the Drive connection, users (members), the history log, AI calls and alerts. Empty on an alert means the admin's.
-  - Settings are kept per workspace and name; one Drive connection per workspace.
+  - `workspace_id` on mockups, products, renders, settings, the Drive and Shopify connections, users (members), the history log, AI calls and alerts. Empty on an alert means the admin's.
+  - Settings are kept per workspace and name; one Drive connection and at most one Shopify connection per workspace.
   - A per-workspace `number` on mockups, products, renders and alerts; Funky's are today's ids.
   - A Drive file is unique within a workspace (until now, within the app).
 - **API.**
@@ -180,7 +190,7 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 - **Connect Drive** remembers which workspace started it, so switching workspace half-way can't attach Drive to the wrong one.
 - **Top bar:** the workspace's name. For admins: which workspace is open, and a switch.
 - **Settings:**
-  - Google Drive per workspace, as now.
+  - Google Drive and Shopify per workspace, as now.
   - Library: pick the folder, the robot address with Copy, and Check, with its warning about photos outside the subfolders; changing the folder goes pick, share, check, confirm, and only then switches (above).
   - Shop names.
   - Review designs: upload a pattern and a mural.
@@ -199,7 +209,7 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 
 ### Step 4: the first new workspace (owner and its members; about ½ day of Claude's time)
 - **Owner:** everything in "Owner's to-do" ticked off, then the new workspace and its members created on `/admin`.
-- **Its members:** Settings, steps 1–8 above.
+- **Its members:** Settings, steps 1–9 above.
 - **Claude:** draws its measuring-guide templates, for the owner to upload on `/admin`; watches its first sync, preparations and errors.
 - **Optional, owner:** the neutral Google branding and domain (above).
 
@@ -217,8 +227,8 @@ About 5–6 days of build in all (4–5 before the first two reviews' points). N
 | Google's screens show Funky's support email and links to a new shop | The support email in "Owner's to-do"; neutral links with a domain (Google, above) before the first new workspace signs in |
 
 ## Needed from the owner
-1. **Your own Google account** for `ADMIN_EMAILS`, set by you on Elestio at step 2. Not the shop's.
-2. **The spending cap:** wanted or not, and how much a month. Save goes through either way (owner, 18 Dec 2026).
+1. ~~Your own Google account for `ADMIN_EMAILS`~~: chosen, 25 Dec 2026. Setting it on Elestio is in "Owner's to-do".
+2. **The spending cap's amounts:** how much a month for each workspace, or none, set on `/admin` once step 3 is live. Save goes through either way (owner, 18 Dec 2026).
 3. **The first new workspace:** its name, its members' Google addresses, its Etsy and Shopify shop names, and whether it wants the measuring guides. Selling on only one of Etsy and Shopify isn't in this plan; it's a small addition if they need it.
 4. **A domain not tied to Funky,** if the Google screens should be neutral before the new shop signs in (recommended).
 
