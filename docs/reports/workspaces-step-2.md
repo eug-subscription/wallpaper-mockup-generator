@@ -39,7 +39,7 @@ You can try both parts once it's live: **Settings › Library › Check** on Fun
 
 ## What I need from you
 1. ~~Your OK to put it live~~: given, 27 Dec 2026.
-2. **The switch, now that it's live:**
+2. **The switch** (done, 27 Dec 2026):
    - Sign in as yourself and open `/admin`. Under Funky Designs › Members, type the shop's account and press **Add**.
    - On Elestio, set `ADMIN_EMAILS` to your own address only, and restart.
 

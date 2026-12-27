@@ -2,7 +2,7 @@
 
 Separate from the phases (owner, 18 Dec 2026). Goal: other shops sign in to the same app and make their own mockup library and products, on the same server and the same kie.ai and fal.ai accounts, without seeing anything of each other.
 
-**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. **27 Dec 2026: step 1 is live since 20:06 (0155cf2; [report](reports/workspaces-step-1.md)), after a rehearsal on a live backup.** **Step 2 is live since 22:52 the same day (d364ace; [report](reports/workspaces-step-2.md)); the owner's sign-in switch is next ("Owner's to-do").**
+**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. **27 Dec 2026: step 1 is live since 20:06 (0155cf2; [report](reports/workspaces-step-1.md)), after a rehearsal on a live backup.** **Step 2 is live since 22:52 the same day (d364ace; [report](reports/workspaces-step-2.md)), and the owner's sign-in switch is done.**
 
 ## Owner's to-do
 Tick each one off here when it's done. Claude reminds the owner of what's open at the start of each step.
@@ -29,7 +29,7 @@ Tick each one off here when it's done. Claude reminds the owner of what's open a
 - [x] (Done by the owner, 27 Dec 2026.) **On Elestio, set `ADMIN_EMAILS` to the shop's account and your own** (the one you chose on 25 Dec 2026), comma-separated, the shop's first. Until step 2 both see the same: everything, as the shop's account does today.
 
 **At step 2, straight after it goes live (Claude says when):**
-- [ ] **On `/admin`, add the shop's account to Funky's members**, then take it out of `ADMIN_EMAILS` on Elestio.
+- [x] (Done by the owner, 27 Dec 2026: the shop's account opens Funky Designs, has no workspace menu, and `/admin` isn't there for it.) **On `/admin`, add the shop's account to Funky's members**, then take it out of `ADMIN_EMAILS` on Elestio.
   - Sign in as yourself, open the app's address with `/admin` at the end, type the shop's account under Funky Designs › Members, and press **Add**. From then on the shop's account opens Funky by itself. Until then ops land on the Workspaces page, and press **Open** on Funky Designs.
   - Then on Elestio, `ADMIN_EMAILS` = your own address only, and restart. From then on the shop's account sees Funky's workspace and nothing else.
 
