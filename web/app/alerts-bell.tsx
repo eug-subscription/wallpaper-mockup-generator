@@ -6,17 +6,22 @@ import { Badge, Button, Drawer, Spinner, Tooltip } from "@heroui/react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { markStale, useStale } from "@/lib/tab";
-import type { AlertItem, AlertList } from "@/lib/types";
+import type { AlertItem, AlertList, Failed } from "@/lib/types";
 
 const POLL_MS = 60_000;
 const TIME = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 const DAY_TIME = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-async function load(tab: string, limit: number): Promise<AlertList | null> {
+// `asked`: by opening the panel, not the count's own look every minute. Only then is someone whose access has ended taken
+// to the sign-in page, as with any other press.
+async function load(tab: string, limit: number, asked = false): Promise<AlertList | null> {
   try {
     const res = await fetch(`/api/alerts?limit=${limit}&w=${encodeURIComponent(tab)}`, { cache: "no-store" });
     if (res.status === 409) markStale(); // another workspace is open now: its errors aren't this tab's
-    return res.ok ? ((await res.json()) as AlertList) : null;
+    if (res.ok) return (await res.json()) as AlertList;
+    const { to } = (await res.json()) as Partial<Failed>;
+    if (asked && to) window.location.assign(to);
+    return null;
   } catch {
     return null;
   }
@@ -58,7 +63,7 @@ export function AlertsBell({ tab }: { tab: string }) {
     setOpen(next);
     if (!next) return;
     setItems(null);
-    const list = await load(tab, Math.min(200, Math.max(50, unread))); // every unread one, up to 200
+    const list = await load(tab, Math.min(200, Math.max(50, unread)), true); // every unread one, up to 200
     if (!list) return setItems("failed");
     setItems(list.alerts); // the unread keep their dot while the panel is open
     const shown = list.alerts.filter((a) => !a.seen).map((a) => a.id);

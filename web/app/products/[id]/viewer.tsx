@@ -223,8 +223,10 @@ function SlotView({
   useEffect(() => {
     if (!swapOn) return;
     let live = true;
-    void slotChoices(tab, r.id, all).then((c) => {
-      if (!live || !c) return;
+    void settle(slotChoices(tab, r.id, all)).then((res) => {
+      if (!live) return;
+      if (!res.ok) return setTryError(res.error);
+      const c = res.data;
       setChoices(c);
       if (all) return;
       const best = c.choices.filter((x) => !x.try && !x.failed).map((x) => x.mockup_id);
@@ -248,7 +250,10 @@ function SlotView({
         giveUp("all", "The previews are taking too long. Pick a room to ask again.");
         return;
       }
-      void slotChoices(tab, r.id, all).then((c) => c && setChoices(c));
+      void settle(slotChoices(tab, r.id, all)).then((res) => {
+        if (res.ok) setChoices(res.data);
+        else if (res.stale || res.to) giveUp("all", res.error); // refused: it would be each time
+      });
     }, 1500);
     return () => clearInterval(t);
   }, [swapOn, all, waiting, r.id, tab]);

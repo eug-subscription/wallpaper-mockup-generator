@@ -19,8 +19,8 @@
 ## Numbers
 | Check | Result |
 |---|---|
-| All Python tests, on SQLite | 630 of 630 (536 before) |
-| Those that use a database, on Postgres 18 | 349 of 349 |
+| All Python tests, on SQLite | 632 of 632 (536 before) |
+| Those that use a database, on Postgres 18 | 349 of 349, before the review's two new ones |
 | API routes with a two-workspace test | 67 of 67 |
 | Routes that change something in a workspace, asked from a tab on another | 36 of 36 refused, nothing changed |
 | Type check, lint, production build | clean |
@@ -28,6 +28,8 @@
 AI spend: none. Nothing reached your Drive, Shopify, kie.ai or fal.ai.
 
 **Tried in a real browser, on this Mac:** a made-up shop went from an empty workspace, through Settings, to approved rooms and a product in review. Nothing of Funky's was in any page or data it was sent. Also tried: the switch below, stale tabs, a member taken out, a paused workspace, changing the library folder, dark theme and a phone.
+
+**Reviewed the same day** ([review](workspaces-step-2-review-2026-12-27.md)): six points, all fixed, and each one on a screen tried in the browser. The main one: a claim your store has no entry for left the model product's own on the draft. It's now left out.
 
 ## Not tried
 - **Google, Shopify and the AI were stand-ins** in that run. The new parts that talk to the real Google are picking a library folder, and Check reading it. They follow Google's documentation, and Funky's own library doesn't depend on them.

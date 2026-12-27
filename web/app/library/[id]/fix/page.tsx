@@ -20,12 +20,14 @@ async function FixData({ params, searchParams }: PageProps<"/library/[id]/fix">)
   await connection();
   const { id } = await params;
   const m = await loadMockup(id);
-  if (!m.files.includes("preview_plate.jpg") || !m.files.includes("preview_mask.png")) {
-    return <p className="m-12 text-muted">This mockup has no template to fix yet. Prepare it first.</p>;
-  }
+  const prepared = m.files.includes("preview_plate.jpg") && m.files.includes("preview_mask.png");
   return (
     <InWorkspace>
-      <Fixer m={m} back={mockupHref(m.id, await searchParams)} />
+      {prepared ? (
+        <Fixer m={m} back={mockupHref(m.id, await searchParams)} />
+      ) : (
+        <p className="m-12 text-muted">This mockup has no template to fix yet. Prepare it first.</p>
+      )}
     </InWorkspace>
   );
 }

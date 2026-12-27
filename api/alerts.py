@@ -26,7 +26,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from api.db import every_workspace
-from api.models import Alert, Mockup, Product, Render, now
+from api.models import FUNKY, Alert, Mockup, Product, Render, now
 from api.settings import get_settings
 from api.storage import without_folders
 
@@ -209,7 +209,9 @@ def failed_jobs(db: Session, connection: Redis) -> tuple[int, list[tuple[str, tu
     added, uncalled = 0, []
     for ended, jid, func_name, args, ws, meta, exc in sorted(failures, key=lambda f: f[0]):
         key = job_key(func_name, args, exc)
-        if any((ws, k) in told and ended <= told[ws, k] for k in (key, f"job:{jid}")):
+        # one from before workspaces (27 Dec 2026) has none, and was told as Funky's
+        whose = (ws, FUNKY) if ws is None else (ws,)
+        if any((w, k) in told and ended <= told[w, k] for w in whose for k in (key, f"job:{jid}")):
             continue
         title, link = describe_job(db, func_name, args, meta)
         record(db, ws, "job", key, title, job_message(exc), exc, link, at=ended)

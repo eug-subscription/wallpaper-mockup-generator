@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { type ChangeEvent, useRef, useState, useTransition } from "react";
 import { settle } from "@/lib/settle";
 import { useTab } from "@/lib/tab";
-import type { ActionResult, ReviewDesigns } from "@/lib/types";
+import type { ActionResult, Failed, ReviewDesigns } from "@/lib/types";
 import { removeReviewDesign } from "./actions";
 import { Row, rows } from "./row";
 import { Section } from "./section";
@@ -19,8 +19,9 @@ async function upload(tab: string, kind: Kind, file: File): Promise<ActionResult
   if (file.size > MAX_BYTES) return { ok: false, error: "The design is over 200 MB, the largest file the app takes." };
   const query = new URLSearchParams({ w: tab, kind, filename: file.name });
   const res = await fetch(`/api/review-designs?${query}`, { method: "POST", body: file });
-  const body = (await res.json().catch(() => ({}))) as { error?: string; stale?: boolean };
-  return res.ok ? { ok: true } : { ok: false, error: body.error ?? `Upload failed (${res.status}).`, stale: body.stale };
+  if (res.ok) return { ok: true };
+  const body = (await res.json().catch(() => ({}))) as Partial<Failed>;
+  return { ok: false, error: body.error ?? `Upload failed (${res.status}).`, stale: body.stale, to: body.to };
 }
 
 export function ReviewDesignsSection({ designs }: { designs: ReviewDesigns }) {

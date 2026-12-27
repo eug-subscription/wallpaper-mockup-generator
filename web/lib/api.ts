@@ -10,7 +10,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 import { auth, googleSignIn } from "@/auth";
 import { API_URL, tokenHeader } from "./api-base";
-import type { Me } from "./types";
+import type { Failed, Me } from "./types";
 
 export const OPEN_COOKIE = "workspace"; // the tag of the workspace a platform admin has open
 
@@ -59,6 +59,13 @@ export function wayOut(why: Refusal | null): string | null {
 export async function detailOf(res: Response): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
   return typeof body.detail === "string" ? body.detail : res.statusText || `The API answered ${res.status}.`;
+}
+
+// What went wrong, for the browser: `stale` stops the page's own refreshing, and `to` takes someone whose access has
+// ended to the sign-in page (lib/settle.ts).
+export async function failedOf(res: Response): Promise<Failed> {
+  const why = refusalOf(res);
+  return { ok: false, error: await detailOf(res), stale: why === "other-open", to: wayOut(why) ?? undefined };
 }
 
 // For pages: the answer, or the way out for someone refused.

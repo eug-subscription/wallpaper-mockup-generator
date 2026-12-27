@@ -1,12 +1,13 @@
 // The bell in the top bar (app/alerts-bell.tsx) reads the errors through here: GET ?limit= lists them (0: the unread
 // count alone), POST { ids } marks those read (the ones the panel showed). ?w= is the workspace its page was opened in:
-// 409 once another is open.
+// 409 once another is open; `to` is where someone whose access has ended goes.
 import { connection, NextResponse, type NextRequest } from "next/server";
-import { apiRaw } from "@/lib/api";
+import { apiRaw, failedOf } from "@/lib/api";
 
 async function answer(asked: Promise<Response>) {
   const res = await asked.catch(() => null);
-  if (!res?.ok) return NextResponse.json({}, { status: res?.status ?? 503 });
+  if (!res) return NextResponse.json({}, { status: 503 });
+  if (!res.ok) return NextResponse.json(await failedOf(res), { status: res.status });
   return NextResponse.json(await res.json());
 }
 

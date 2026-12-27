@@ -717,7 +717,7 @@ class Step:
     def set_metafields(self) -> None:
         """Short description, subtitle, colour and theme from the text (removed when it has none, so the model's don't
         stay), the application methods, materials and sustainability the shop has on every product, none where it has
-        set none, and review metafields removed."""
+        set none or its store has none of those set, and review metafields removed."""
         text, lists = self.sj["text"], self.lists
         present = {
             (m["namespace"], m["key"])
@@ -740,10 +740,7 @@ class Step:
         value(COLOUR, refs(text.get("colours"), lists["colours"]))
         value(THEME, refs(text.get("themes"), lists["themes"]))
         for name, spec in ON_EVERY_PRODUCT.items():
-            labels = getattr(self.claims, name)
-            ids = refs(labels, lists[name])
-            if ids or not labels:  # with none of those set in the shop, the copy keeps the model's
-                value(spec, ids)
+            value(spec, refs(getattr(self.claims, name), lists[name]))
         drop += [{"ownerId": self.draft, "namespace": ns, "key": key} for ns, key in present if ns in REVIEW_NAMESPACES]
         for i in range(0, len(put), 25):
             self.shop.mutate(METAFIELDS_SET, {"m": put[i : i + 25]})

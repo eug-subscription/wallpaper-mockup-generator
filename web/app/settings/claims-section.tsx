@@ -6,6 +6,7 @@ import {
   Button,
   Chip,
   Description,
+  FieldError,
   Form,
   Input,
   Label,
@@ -26,6 +27,11 @@ import { Row, rows } from "./row";
 import { Section } from "./section";
 
 const ENDING_MAX = 49; // api/shopify_claims.py ENDING_MAX, its full stop included
+// as long as it will be: the API adds the full stop where there's none, and drops spare spaces
+function endingLength(text: string): number {
+  const kept = text.trim().replace(/\s+/g, " ");
+  return kept.length + (kept && !/[.!]$/.test(kept) ? 1 : 0);
+}
 const SPELLING = { us: "US (color, gray)", uk: "UK (colour, grey)" };
 
 export function ClaimsSection({ claims: c }: { claims: ShopifyClaimsView }) {
@@ -85,7 +91,7 @@ export function ClaimsSection({ claims: c }: { claims: ShopifyClaimsView }) {
   );
 }
 
-type Lists = Pick<ShopifyClaims, "methods" | "materials" | "sustainability" | "tags" | "tags_not_kids">;
+type Lists = Pick<ShopifyClaims, "methods" | "materials" | "sustainability" | "tags">;
 
 function ClaimsDialog({ claims: c, onClose }: { claims: ShopifyClaimsView; onClose: () => void }) {
   const tab = useTab();
@@ -154,20 +160,27 @@ function ClaimsDialog({ claims: c, onClose }: { claims: ShopifyClaimsView; onClo
                       value={v.meta_ending}
                       onChange={(x) => set({ meta_ending: x })}
                       maxLength={ENDING_MAX}
+                      isInvalid={endingLength(v.meta_ending) > ENDING_MAX}
                     >
                       <Label>End of the search description</Label>
                       <Input placeholder="Paste the wall, hang and trim." />
                       <Description>
                         Closes each draft’s description in search results, after a sentence about the design.{" "}
-                        {v.meta_ending.length} of {ENDING_MAX} characters.
+                        {endingLength(v.meta_ending)} of {ENDING_MAX} characters, with its full stop.
                       </Description>
+                      {/* in the description's place, which is hidden meanwhile */}
+                      <FieldError>
+                        {endingLength(v.meta_ending)} characters with its full stop, and it can have {ENDING_MAX}.
+                      </FieldError>
                     </TextField>
                     {choose("tags", "Tags on every draft", store.tags, "Only tags your store already has.")}
-                    {choose(
-                      "tags_not_kids",
-                      "Tags on every draft but children’s designs",
-                      store.tags.filter((t) => !v.tags.includes(t)),
-                    )}
+                    {/* one chosen above too is on every draft, and is saved there alone (api/shopify_claims.py) */}
+                    <Choose
+                      label="Tags on every draft but children’s designs"
+                      options={store.tags.filter((t) => !v.tags.includes(t))}
+                      value={v.tags_not_kids.filter((t) => !v.tags.includes(t))}
+                      onChange={(x) => set({ tags_not_kids: x })}
+                    />
                     <NumberField
                       variant="secondary"
                       minValue={0}

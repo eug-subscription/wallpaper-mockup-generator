@@ -2,7 +2,7 @@
 // Review actions, run on the server with the internal API token. `tab`: the workspace the page was opened in
 // (lib/tab.tsx).
 import { act } from "@/lib/act";
-import type { ActionResult, Box, Decision, EtsyShape, SlotChoices } from "@/lib/types";
+import type { ActionResult, Box, Decision, EtsyShape, Failed, SlotChoices } from "@/lib/types";
 
 async function post(tab: string, path: string, body?: unknown): Promise<ActionResult> {
   return act(path, { tab, body });
@@ -16,11 +16,14 @@ export async function swap(tab: string, renderId: number, mockupId: number) {
   return post(tab, `/renders/${renderId}/swap`, { mockup_id: mockupId });
 }
 
-// Swap's candidate rooms for a slot: the best 5, or every one (Show more). Null when the API can't answer.
-export async function slotChoices(tab: string, renderId: number, all: boolean): Promise<SlotChoices | null> {
+// Swap's candidate rooms for a slot: the best 5, or every one (Show more).
+export async function slotChoices(
+  tab: string,
+  renderId: number,
+  all: boolean,
+): Promise<{ ok: true; data: SlotChoices } | Failed> {
   const path = `/renders/${renderId}/choices${all ? "?all=true" : ""}`;
-  const r = await act<SlotChoices>(path, { method: "GET", tab, refreshes: false });
-  return r.ok ? r.data : null;
+  return act<SlotChoices>(path, { method: "GET", tab, refreshes: false });
 }
 
 // Make candidate rooms' previews with the design (the slot doesn't change, so the page needn't refresh).

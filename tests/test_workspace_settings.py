@@ -503,6 +503,15 @@ def test_each_shops_drafts_claim_what_it_set(two):  # noqa: F811
     assert alts["guide"].startswith("How to measure your wall for wallpaper: standard, multiple and sloped walls")
 
 
+def test_a_claim_the_store_has_no_entry_for_is_left_out(two):  # noqa: F811
+    """With none of a field's in the store, the copy kept the model product's, which the shop hadn't claimed."""
+    shop = SHOPS[OTHER]
+    assert {("shopify", FIELDS[k]) for k in ("methods", "materials")} <= set(shop.products[shop.mural]["metafields"])
+    two.member.put("/shopify/claims", json={"methods": ["Magnetic"], "materials": ["Silk"], "spelling": "us"})
+    draft, _ = saved_draft(two, OTHER)
+    assert claimed(shop, draft) == {}
+
+
 def test_claims_are_those_set_at_save(two):  # noqa: F811
     """A text written before a claim was taken back doesn't carry it to the draft."""
     claims = {"meta_ending": "Peel and stick.", "tags": ["New"], "spelling": "us"}

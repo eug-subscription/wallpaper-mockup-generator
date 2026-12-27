@@ -1,8 +1,8 @@
 // New product upload: the browser posts the form here; the design file goes to the API as uploaded (raw bytes),
 // with the other fields in the query. ?w= is the workspace the page was opened in: refused (`stale`) once another is
-// open. Large files need proxyClientMaxBodySize in next.config.ts.
+// open; `to` is where someone whose access has ended goes. Large files need proxyClientMaxBodySize in next.config.ts.
 import { NextResponse } from "next/server";
-import { apiRaw, detailOf, refusalOf } from "@/lib/api";
+import { apiRaw, failedOf } from "@/lib/api";
 
 export async function POST(request: Request) {
   let form: FormData;
@@ -32,11 +32,9 @@ export async function POST(request: Request) {
     tab: new URL(request.url).searchParams.get("w") ?? "",
     body: await file.arrayBuffer(),
     headers: { "Content-Type": "application/octet-stream" },
-  });
-  if (!res.ok) {
-    const stale = refusalOf(res) === "other-open";
-    return NextResponse.json({ error: await detailOf(res), stale }, { status: res.status });
-  }
+  }).catch(() => null);
+  if (!res) return NextResponse.json({ error: "The API isn't reachable." }, { status: 503 });
+  if (!res.ok) return NextResponse.json(await failedOf(res), { status: res.status });
   const body = (await res.json().catch(() => ({}))) as { id?: number };
   return NextResponse.json({ id: body.id });
 }

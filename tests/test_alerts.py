@@ -164,6 +164,16 @@ def test_a_job_that_fails_again_is_told_again(monkeypatch):
         assert alerts.failed_jobs(db, None) == (0, [])  # told once
 
 
+def test_a_failure_from_before_workspaces_is_not_told_twice(monkeypatch):
+    # it has no workspace, and was told as Funky's: read again within its 24 hours, it isn't the platform admin's news
+    old = job("prepare-7", "worker.jobs.prepare", (7,), KILLED)
+    fake_rq(monkeypatch, {"prepare": [old]})
+    with dbmod.every_workspace("watch") as db:
+        assert alerts.failed_jobs(db, None) == (1, [("prepare", (7,), 1)])
+        old.kwargs = {}
+        assert alerts.failed_jobs(db, None) == (0, [])
+
+
 @pytest.mark.parametrize("since", [Result.Type.SUCCESSFUL, Result.Type.RETRIED])
 def test_a_job_that_failed_before_but_not_this_time_is_not_told(monkeypatch, since):
     # RQ keeps prepare-7 among the failed after a later run succeeds or waits for a retry: that isn't a new failure

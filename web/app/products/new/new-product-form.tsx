@@ -5,6 +5,7 @@ import { Alert, Button, Card, Description, Input, Label, NumberField, TextField,
 import { useRouter } from "next/navigation";
 import { type ComponentProps, startTransition, useLayoutEffect, useRef, useState } from "react";
 import { markStale, useTab } from "@/lib/tab";
+import type { Failed } from "@/lib/types";
 import { inCm, numberOr, resolutionWarning } from "@/lib/units";
 
 type Kind = "pattern" | "mural";
@@ -129,8 +130,9 @@ function Form({ defaultRepeat, onUploaded }: { defaultRepeat: number; onUploaded
     if (rotation) form.set("rotation", String(rotation));
     try {
       const res = await fetch(`/api/products?w=${encodeURIComponent(tab)}`, { method: "POST", body: form });
-      const body = (await res.json().catch(() => ({}))) as { id?: number; error?: string; stale?: boolean };
+      const body = (await res.json().catch(() => ({}))) as { id?: number } & Partial<Failed>;
       if (body.stale) markStale(); // another workspace is open now: refused, and the form stays as it is
+      if (body.to) window.location.assign(body.to); // access has ended: to the sign-in page, which says why
       if (!res.ok || !body.id) throw new Error(body.error ?? uploadFailed(res.status));
       startTransition(() => {
         router.push(`/products/${body.id}`);

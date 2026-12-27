@@ -192,7 +192,7 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 - **Done when:** the rehearsal has passed, every test passes on SQLite and Postgres, the two-workspace tests included, and the live app is unchanged for Funky: same links, library, products and costs.
 
 ### Step 2: sign-in, members and Settings (about 2 days)
-**Built and tested, 27 Dec 2026** ([report](reports/workspaces-step-2.md)); not live yet. Where it differs from the text below, or adds to it:
+**Built and tested, 27 Dec 2026** ([report](reports/workspaces-step-2.md); [review](reports/workspaces-step-2-review-2026-12-27.md), every point fixed); not live yet. Where it differs from the text below, or adds to it:
 - **A platform admin who is also a member** has their own workspace open by default, so the shop's account goes on as before between the two halves of the switch.
 - **"Admin" instead of an address** (Admin page, below) is in this step, as platform admins open other workspaces from now on: anyone who was never a member of the workspace shows as "Admin". So is leaving a workspace's errors unread when a platform admin looks at its bell.
 - **Photos outside the subfolders aren't taken in** by the sync at all, rather than listed and not offered. One not prepared yet leaves the list when it's moved out; a prepared one stays.

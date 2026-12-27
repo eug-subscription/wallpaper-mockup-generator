@@ -24,4 +24,10 @@ def test_every_page_knows_its_workspace():
     web = ROOT / "web"
     pages = {str(p.relative_to(web)): p.read_text() for p in (web / "app").rglob("page.tsx")}
     assert outside <= set(pages)
-    assert not [name for name, source in pages.items() if name not in outside and "<InWorkspace" not in source]
+    # whatever the part that reads the data returns: an early return outside it was missed (review, 27 Dec 2026)
+    shown = {
+        name: re.findall(r"\breturn\s*\(?\s*<(\w+)", source.partition("\nasync function ")[2])
+        for name, source in pages.items()
+        if name not in outside
+    }
+    assert not {name: tags for name, tags in shown.items() if set(tags) != {"InWorkspace"}}

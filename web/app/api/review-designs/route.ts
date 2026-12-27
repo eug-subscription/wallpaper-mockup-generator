@@ -1,7 +1,8 @@
 // Settings › Review designs: a design added (POST ?w=&kind=&filename=, the file as the body), sent on as uploaded. ?w= is
-// the workspace the page was opened in: refused (`stale`) once another is open.
+// the workspace the page was opened in: refused (`stale`) once another is open; `to` is where someone whose access has
+// ended goes.
 import { NextResponse } from "next/server";
-import { apiRaw, detailOf, refusalOf } from "@/lib/api";
+import { apiRaw, failedOf } from "@/lib/api";
 
 export async function POST(request: Request) {
   const params = new URL(request.url).searchParams;
@@ -14,6 +15,5 @@ export async function POST(request: Request) {
   }).catch(() => null);
   if (res?.ok) return NextResponse.json({ ok: true });
   if (!res) return NextResponse.json({ error: "The API isn't reachable." }, { status: 503 });
-  const stale = refusalOf(res) === "other-open";
-  return NextResponse.json({ error: await detailOf(res), stale }, { status: res.status });
+  return NextResponse.json(await failedOf(res), { status: res.status });
 }
