@@ -32,6 +32,9 @@ BUSY = {"selecting": "picking rooms", "rendering": "rendering", "saving": "savin
 # RQ's own notes on a failed job for which it ran no failure callback (rq 3.0.1): its process was killed (out of
 # memory, or stuck past its timeout), or it never started. worker.jobs.watch runs the callback then.
 NO_CALLBACK = ("Work-horse terminated unexpectedly", "Job was stuck in intermediate queue")
+# how psycopg words a connection lost while in use, and one it couldn't make
+DB_DROPPED = ("server closed the connection", "terminating connection", "connection is lost", "SSL SYSCALL error")
+DB_NO_CONNECTION = ("connection failed", "failed to resolve host", "connection timeout expired")
 
 
 def record(
@@ -86,6 +89,21 @@ def _utc(t: datetime) -> datetime:
 def last_line(text: str) -> str:
     lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
     return lines[-1] if lines else ""
+
+
+def job_message(exc: str) -> str:
+    """What the bell says went wrong: the error's last line, in plain words where it has them. SQLAlchemy ends every
+    database error with a link to its docs, so there it's the line that names the error (27 Dec 2026)."""
+    line = last_line(exc)
+    if line.startswith("(Background on this error at:"):
+        named = [s.strip() for s in exc.splitlines() if s.startswith("sqlalchemy.exc.")]
+        line = named[-1].removeprefix("sqlalchemy.exc.") if named else line
+        if line.startswith("OperationalError:"):
+            if any(words in line for words in DB_NO_CONNECTION):
+                return "Couldn't connect to the database"
+            if any(words in line for words in DB_DROPPED):
+                return "The database connection dropped"
+    return line.removeprefix("engine.ai.base.AIUnavailable: ") or "Stopped"  # already plain words
 
 
 def _product(db: Session, product_id: int | None) -> tuple[str, str | None]:
@@ -165,8 +183,7 @@ def failed_jobs(db: Session, connection: Redis) -> tuple[int, list[tuple[str, tu
         if any(k in told and ended <= told[k] for k in (key, f"job:{jid}")):
             continue
         title, link = describe_job(db, func_name, args)
-        message = last_line(exc).removeprefix("engine.ai.base.AIUnavailable: ") or "Stopped"  # already plain words
-        record(db, "job", key, title, message, exc, link, at=ended)
+        record(db, "job", key, title, job_message(exc), exc, link, at=ended)
         added += 1
         if exc.startswith(NO_CALLBACK):
             uncalled.append((func_name, args))

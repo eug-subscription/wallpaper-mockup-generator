@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from rq.results import Result
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from api import about, alerts
 from api import db as dbmod
@@ -172,6 +173,86 @@ def test_the_ai_service_being_down_is_told_in_plain_words(monkeypatch):
         assert alerts.failed_jobs(db, None) == (1, [])
         a = db.scalars(select(Alert)).one()
         assert a.message == "The AI service is temporarily unavailable" and "code 500" in a.detail
+
+
+LINK = "(Background on this error at: https://sqlalche.me/e/21/e3q8)"
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (
+            "OperationalError: (psycopg.OperationalError) consuming input failed: server closed the connection "
+            "unexpectedly\n\tThis probably means the server terminated abnormally\n[SQL: SELECT 1]",
+            "The database connection dropped",
+        ),
+        (
+            "OperationalError: (psycopg.errors.AdminShutdown) terminating connection due to administrator command",
+            "The database connection dropped",
+        ),
+        (
+            'OperationalError: (psycopg.OperationalError) connection failed: connection to server at "db", port 1 '
+            "failed: Connection refused\n\tIs the server running on that host?",
+            "Couldn't connect to the database",
+        ),
+        (
+            "IntegrityError: (psycopg.errors.UniqueViolation) duplicate key value\n[SQL: INSERT]",
+            "IntegrityError: (psycopg.errors.UniqueViolation) duplicate key value",
+        ),
+    ],
+)
+def test_a_database_error_is_named_not_linked(monkeypatch, error, message):
+    # SQLAlchemy ends its errors with a link to its docs, which was all the bell said (27 Dec 2026)
+    trace = f"Traceback (most recent call last):\nsqlalchemy.exc.{error}\n{LINK}\n"
+    fake_rq(monkeypatch, {"default": [job("w1", "worker.jobs.watch", (), trace)]})
+    with dbmod.session() as db:
+        assert alerts.failed_jobs(db, None) == (1, [])
+        a = db.scalars(select(Alert)).one()
+        assert a.message == message and a.detail == trace
+        assert a.key == f"job:watch():{LINK}"  # as before, so one told already isn't told again on deploy
+
+
+def dropping(monkeypatch, times: int) -> list[int]:
+    """The database connection drops in watch's stuck-products check the first `times` times. Returns the waits."""
+    from worker import jobs
+
+    waits, real, left = [], alerts.stuck_products, [times]
+
+    def stuck_products(db):
+        if left[0]:
+            left[0] -= 1
+            raise OperationalError("SELECT 1", {}, Exception("server closed the connection unexpectedly"))
+        return real(db)
+
+    monkeypatch.setattr(alerts, "stuck_products", stuck_products)
+    monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=50 * 1024**3))
+    monkeypatch.setattr(jobs.time, "sleep", waits.append)
+    return waits
+
+
+def test_watch_looks_again_after_a_dropped_connection(monkeypatch):
+    # what the dropped look had found is undone with it, so the next one tells it, once, and puts it right
+    from worker import jobs
+
+    with dbmod.session() as db:
+        pid = product(db, "saving", "SAVE-1").id
+    fake_rq(monkeypatch, {"default": [job("k1", "worker.jobs.save_product", (pid,), KILLED)]})
+    waits = dropping(monkeypatch, 1)
+    assert jobs.watch()["uncalled"] == [("save_product", (pid,))]
+    assert waits == jobs.WATCH_WAITS[:1]
+    with dbmod.session() as db:
+        assert db.scalars(select(Alert)).one().count == 1
+        assert db.get(Product, pid).status == "review"
+
+
+def test_watch_fails_when_the_database_stays_down(monkeypatch):
+    from worker import jobs
+
+    fake_rq(monkeypatch, {})
+    waits = dropping(monkeypatch, 99)
+    with pytest.raises(OperationalError):
+        jobs.watch()
+    assert waits == jobs.WATCH_WAITS
 
 
 def test_a_recurring_failure_counts_up_on_one_row(monkeypatch):

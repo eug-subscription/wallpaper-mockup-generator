@@ -5,11 +5,13 @@ Started with: rq worker-pool -n $WORKERS default prepare, and rq worker ai   (sy
 
 import logging
 import shutil
+import time
 from functools import partial
 from types import SimpleNamespace
 
 from rq import Retry, get_current_job
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 
 from api import alerts, alt_tails, cleanup, products, shopify_connection
 from api.choose import ai_provider
@@ -36,6 +38,8 @@ from engine.prep.segment import FalSam3
 
 # while the AI service is down, a preparation is tried again after these waits (seconds), and only then fails
 PREPARE_WAITS = [60, 5 * 60, 15 * 60]
+# when the database connection drops, watch looks again after these waits (seconds), and only then fails
+WATCH_WAITS = [5, 20]
 
 log = logging.getLogger(__name__)
 # our modules' INFO lines (paid requests, timings) into the container log; RQ keeps its own handler
@@ -77,9 +81,18 @@ def sync_drive() -> dict:
 def watch() -> dict:
     """Every minute (worker/cron.py): failed jobs, stuck products and low disk become alerts under the bell. RQ runs
     no failure callback for a job whose process was killed (out of memory), so its callback runs here, after the
-    alerts are saved, to take its product, slot or mockup out of its busy state with the error."""
-    with session() as db:
-        result = alerts.watch(db, redis(), get_settings().data_dir)
+    alerts are saved, to take its product, slot or mockup out of its busy state with the error. A dropped database
+    connection undoes the whole look, so it's safe to look again; it's an error only if the database stays down."""
+    for wait in (*WATCH_WAITS, None):
+        try:
+            with session() as db:
+                result = alerts.watch(db, redis(), get_settings().data_dir)
+            break
+        except OperationalError as e:
+            if wait is None:
+                raise
+            log.warning("watch: no database (%s), trying again in %d s", type(e.orig).__name__, wait)
+            time.sleep(wait)
     for name, args in result["uncalled"]:
         callback = ON_FAILURE.get(name)
         if callback is None:
