@@ -15,8 +15,9 @@ export class ApiError extends Error {
   }
 }
 
-// Recorded on approvals, fixes and the audit log: the signed-in account with Google sign-in (auth.ts); behind the
-// password, the first ADMIN_EMAILS address.
+// Who's asking, which decides the workspace the API answers for (it refuses an address with none), and is recorded on
+// approvals, fixes and the audit log: the signed-in account with Google sign-in (auth.ts); behind the password, the
+// first ADMIN_EMAILS address.
 async function actingUser(): Promise<string> {
   if (googleSignIn()) return (await auth())?.user?.email ?? "";
   return (process.env.ADMIN_EMAILS ?? "").split(",")[0]?.trim() ?? "";

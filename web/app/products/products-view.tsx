@@ -190,7 +190,7 @@ function Thumb({ p, className }: { p: ProductSummary; className: string }) {
     <div className={`overflow-hidden bg-surface-secondary ${className}`}>
       {/* eslint-disable-next-line @next/next/no-img-element -- served by our own proxy, already sized */}
       <img
-        src={previewUrl(p.id, "thumb.jpg")}
+        src={previewUrl(p, "thumb.jpg")}
         alt=""
         loading="lazy"
         decoding="async"

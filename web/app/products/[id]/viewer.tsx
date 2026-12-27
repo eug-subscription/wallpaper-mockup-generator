@@ -23,7 +23,7 @@ import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef, u
 import { Hover } from "@/lib/hover";
 import { QA_LABEL, roomLabel } from "@/lib/product-display";
 import { settle } from "@/lib/settle";
-import { fileUrl, previewUrl, type EtsyShape, type RenderView, type SlotChoices, type SwapChoice } from "@/lib/types";
+import { fileUrl, previewUrl, type EtsyShape, type RenderView, type SlotChoices, type SwapChoice, type Tagged } from "@/lib/types";
 import { decide, moveCrop, requestFull, setEtsyShape, setRepeat, slotChoices, swap, tryRooms } from "../actions";
 import { frameAspect } from "./slot-media";
 import {
@@ -54,7 +54,7 @@ const FULL = 0.995; // a box this share of the frame's width or height can't mov
 const TRY_WAIT_MS = 3 * 60_000; // Swap stops waiting for previews when none has come for this long (a lost job)
 
 type Props = {
-  productId: number;
+  product: Tagged;
   kind: "mural" | "pattern";
   renders: RenderView[];
   id: number; // the render shown
@@ -102,7 +102,7 @@ export function Viewer(props: Props) {
 }
 
 function SlotView({
-  productId,
+  product,
   kind,
   r,
   index,
@@ -176,10 +176,10 @@ function SlotView({
   const kinds = [...new Set((choices?.choices ?? []).map((c) => c.room_type).filter((k): k is string => !!k))];
   const picked = swapping?.pick ? choices?.choices.find((c) => c.mockup_id === swapping.pick) : undefined;
   const waiting = (choices?.choices ?? []).filter((c) => tried.includes(c.mockup_id) && !c.try && !c.failed).length;
-  const trySrc = picked?.try ? previewUrl(productId, picked.try) : null;
+  const trySrc = picked?.try ? previewUrl(product, picked.try) : null;
   const plateSrc = // under the wave
     picked && !picked.try
-      ? fileUrl({ id: picked.mockup_id, prepared_at: picked.prepared_at }, "preview_plate.jpg")
+      ? fileUrl({ id: picked.mockup_id, tag: product.tag, prepared_at: picked.prepared_at }, "preview_plate.jpg")
       : null;
   // the room looked at has no preview and none is being made: it failed, or was given up on (picking it asks again)
   const pickedFailed = !!picked && !picked.try && (picked.failed || !tried.includes(picked.mockup_id));
@@ -285,7 +285,7 @@ function SlotView({
   const reject = () => run(() => decide(r.id, r.decision === "rejected" ? "pending" : "rejected"));
   const openFull = () =>
     r.full
-      ? window.open(previewUrl(productId, r.full), "_blank", "noopener")
+      ? window.open(previewUrl(product, r.full), "_blank", "noopener")
       : run(() => requestFull(r.id), () => onWaitFull(r));
 
   // the wheel zooms the image, not the page (a passive listener can't prevent scrolling)
@@ -337,8 +337,8 @@ function SlotView({
   });
 
   // shown larger than the preview's own pixels: load the full-size render, asking for it once if there's none yet
-  const previewSrc = r.preview ? previewUrl(productId, r.preview) : null;
-  const fullSrc = r.full ? previewUrl(productId, r.full) : null;
+  const previewSrc = r.preview ? previewUrl(product, r.preview) : null;
+  const fullSrc = r.full ? previewUrl(product, r.full) : null;
   const needFull = !swapping && !!fit && previewW > 0 && z.s * fit.w > previewW * 1.1;
   useEffect(() => {
     if (!needFull) return;
@@ -625,8 +625,8 @@ function SlotView({
                 label={`${roomLabel(c.room_type)} #${c.mockup_id}`}
                 src={
                   c.try
-                    ? previewUrl(productId, c.try)
-                    : fileUrl({ id: c.mockup_id, prepared_at: c.prepared_at }, c.thumb)
+                    ? previewUrl(product, c.try)
+                    : fileUrl({ id: c.mockup_id, tag: product.tag, prepared_at: c.prepared_at }, c.thumb)
                 }
                 on={swapping.pick === c.mockup_id}
                 working={tried.includes(c.mockup_id) && !c.try && !c.failed}

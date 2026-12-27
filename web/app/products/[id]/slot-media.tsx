@@ -2,7 +2,7 @@
 // A slot's picture on the product page. While it works: the halftone wave, over the bare room once one is picked.
 // When a render arrives, it is hung over what was there in drops, like wallpaper (app/globals.css).
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
-import { fileUrl, previewUrl, type RenderView } from "@/lib/types";
+import { fileUrl, previewUrl, type RenderView, type Tagged } from "@/lib/types";
 
 const DROPS = 4;
 
@@ -39,7 +39,7 @@ function useHang(src: string | null) {
 }
 
 export function SlotMedia({
-  productId,
+  product,
   r,
   index,
   working,
@@ -47,7 +47,7 @@ export function SlotMedia({
   onOpen,
   children,
 }: {
-  productId: number;
+  product: Tagged;
   r: RenderView | null; // null while the rooms are being picked
   index: number;
   working: boolean;
@@ -55,11 +55,11 @@ export function SlotMedia({
   onOpen?: () => void;
   children?: ReactNode; // chips and notes over the picture
 }) {
-  const { shown, under, hanging, hung } = useHang(r?.preview ? previewUrl(productId, r.preview) : null);
+  const { shown, under, hanging, hung } = useHang(r?.preview ? previewUrl(product, r.preview) : null);
   const [fx, fy, fw, fh] = r?.frame ?? [0, 0, 1, 1];
   const ar = r ? frameAspect(r) : 4 / 3;
   const plate = r?.mockup_id
-    ? fileUrl({ id: r.mockup_id, prepared_at: r.room_prepared_at }, "preview_plate.jpg")
+    ? fileUrl({ id: r.mockup_id, tag: product.tag, prepared_at: r.room_prepared_at }, "preview_plate.jpg")
     : null;
 
   return (

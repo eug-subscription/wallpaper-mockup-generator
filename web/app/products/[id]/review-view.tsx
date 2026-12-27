@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
 import { TIME_ZONE } from "@/lib/display";
 import { QA_LABEL, RENDER_LABEL, productColor, productLabel, roomLabel } from "@/lib/product-display";
-import { previewUrl, type DriveStatus, type ProductDetail, type RenderView } from "@/lib/types";
+import { previewUrl, type DriveStatus, type ProductDetail, type RenderView, type Tagged } from "@/lib/types";
 import { inCm } from "@/lib/units";
 import { approveAll, decide, requestFull, retryPicking, saveToDrive } from "../actions";
 import { RenameDialog } from "./rename-dialog";
@@ -103,7 +103,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
           <Breadcrumbs.Item>{p.sku}</Breadcrumbs.Item>
         </Breadcrumbs>
         <div className="flex items-start gap-4">
-          <DesignThumb productId={p.id} name={`${p.sku} – ${p.name}`} subject={subject} />
+          <DesignThumb product={p} name={`${p.sku} – ${p.name}`} subject={subject} />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {/* a long unbroken SKU breaks where it must instead of running off a phone's screen */}
@@ -195,7 +195,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
               : p.renders.map((r, i) => (
                   <SlotCard
                     key={r.id}
-                    productId={p.id}
+                    product={p}
                     kind={p.kind}
                     r={r}
                     index={i}
@@ -210,8 +210,8 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                 ))}
             {p.guides &&
               p.renders.length > 0 &&
-              GUIDES.map((g) => (
-                <GuideCard key={g.platform} productId={p.id} {...g} saved={p.guides?.[g.platform] ?? false} />
+              GUIDES.filter((g) => p.guides?.[g.platform] !== undefined).map((g) => (
+                <GuideCard key={g.platform} product={p} {...g} saved={p.guides?.[g.platform] ?? false} />
               ))}
           </div>
         </section>
@@ -219,7 +219,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
 
       {viewing !== null && (
         <Viewer
-          productId={p.id}
+          product={p}
           kind={p.kind}
           renders={p.renders}
           id={viewing.id}
@@ -235,7 +235,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
       {tool && toolRender && (
         <ToolDialog
           key={`${tool.id}-${tool.name}`}
-          productId={p.id}
+          product={p}
           r={toolRender}
           tool={tool.name}
           onClose={() => setTool(null)}
@@ -458,9 +458,9 @@ function Elapsed({ since }: { since: string }) {
   );
 }
 
-function DesignThumb({ productId, name, subject }: { productId: number; name: string; subject: string }) {
+function DesignThumb({ product, name, subject }: { product: Tagged; name: string; subject: string }) {
   const [open, setOpen] = useState(false);
-  const src = previewUrl(productId, "design.jpg");
+  const src = previewUrl(product, "design.jpg");
   return (
     <>
       <Tooltip>
@@ -497,18 +497,18 @@ function DesignThumb({ productId, name, subject }: { productId: number; name: st
 
 // A shop's "How to measure your wall" image: made from a template with this design, so there's nothing to review.
 function GuideCard({
-  productId,
+  product,
   platform,
   shop,
   saved,
 }: {
-  productId: number;
+  product: Tagged;
   platform: "etsy" | "shopify";
   shop: string;
   saved: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const src = previewUrl(productId, `guide-${platform}.jpg`);
+  const src = previewUrl(product, `guide-${platform}.jpg`);
   const alt = `How to measure your wall, ${shop}`;
   return (
     <Card className="gap-0 overflow-hidden p-0">
@@ -558,7 +558,7 @@ function GuideCard({
 function PlaceholderCard({ index }: { index: number }) {
   return (
     <Card className="gap-0 overflow-hidden p-0">
-      <SlotMedia productId={0} r={null} index={index} working />
+      <SlotMedia product={{ id: 0, tag: "" }} r={null} index={index} working />
       <div className="flex flex-col gap-3 p-4">
         <Skeleton className="h-4 w-2/5 rounded-lg" />
         <Skeleton className="h-3 w-3/5 rounded-lg" />
@@ -569,7 +569,7 @@ function PlaceholderCard({ index }: { index: number }) {
 }
 
 function SlotCard({
-  productId,
+  product,
   kind,
   r,
   index,
@@ -581,7 +581,7 @@ function SlotCard({
   onView,
   onTool,
 }: {
-  productId: number;
+  product: Tagged;
   kind: "mural" | "pattern";
   r: RenderView;
   index: number;
@@ -602,7 +602,7 @@ function SlotCard({
   return (
     <Card className="gap-0 overflow-hidden p-0">
       <SlotMedia
-        productId={productId}
+        product={product}
         r={r}
         index={index}
         working={busy}
@@ -706,7 +706,7 @@ function SlotCard({
                 isPending={waitingFull}
                 onPress={() =>
                   r.full
-                    ? window.open(previewUrl(productId, r.full), "_blank", "noopener")
+                    ? window.open(previewUrl(product, r.full), "_blank", "noopener")
                     : run(() => requestFull(r.id), () => onWaitFull(r))
                 }
               >

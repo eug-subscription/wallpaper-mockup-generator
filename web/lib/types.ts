@@ -2,8 +2,11 @@
 
 export type MockupState = "new" | "preparing" | "ready" | "needs_fix" | "excluded" | "failed";
 
-export type MockupSummary = {
-  id: number;
+// A record with images: its number, and its workspace's tag, which every image address carries (`w`). The browser keeps
+// images for a year by their address, and two workspaces each have a product 1 (WORKSPACES_PLAN.md).
+export type Tagged = { id: number; tag: string };
+
+export type MockupSummary = Tagged & {
   name: string;
   state: MockupState;
   confidence: number | null;
@@ -68,8 +71,8 @@ export type SyncAnswer = { status: "done" | "failed" | "waiting"; result: Record
 export type SyncResult = ({ ok: true } & SyncAnswer) | { ok: false; error: string };
 
 // Image URL through the web app's own proxy (app/files), versioned so a re-prepared mockup isn't cached stale.
-export function fileUrl(m: { id: number; prepared_at: string | null }, name: string): string {
-  return `/files/${m.id}/${name}?v=${encodeURIComponent(m.prepared_at ?? "0")}`;
+export function fileUrl(m: Tagged & { prepared_at: string | null }, name: string): string {
+  return `/files/${m.id}/${name}?w=${encodeURIComponent(m.tag)}&v=${encodeURIComponent(m.prepared_at ?? "0")}`;
 }
 
 // Products (Phase 4, api/products.py)
@@ -80,8 +83,7 @@ export type Decision = "pending" | "approved" | "rejected";
 export type EtsyShape = "landscape" | "portrait" | "square";
 export type Box = [number, number, number, number]; // x, y, w, h as shares of the photo
 
-export type ProductSummary = {
-  id: number;
+export type ProductSummary = Tagged & {
   sku: string;
   name: string;
   kind: "mural" | "pattern";
@@ -152,8 +154,9 @@ export type ProductDetail = ProductSummary & {
   design_size: [number, number];
   resolution: { ppi: number; warning: string | null; level: "soft" | "close_ups" | null };
   gaps: { slot: number; label: string; empty: boolean }[];
-  // the "How to measure your wall" images: whether each is in Drive; null for a product saved before they existed
-  guides: { etsy: boolean; shopify: boolean } | null;
+  // the "How to measure your wall" images the shop has a template for: whether each is in Drive; null when there are none
+  // (no template, or a product saved before they existed)
+  guides: { etsy?: boolean; shopify?: boolean } | null;
   renders: RenderView[];
   // the Shopify draft (api/shopify_draft.py); null for a product that gets none (saved before Shopify was connected)
   shopify: ProductShopify | null;
@@ -256,8 +259,8 @@ export type GapRow = {
 export type FolderGaps = { rows: GapRow[]; to_review: number; not_prepared: number; products: number };
 export type LibraryGaps = Record<string, FolderGaps>;
 
-export function previewUrl(productId: number, name: string): string {
-  return `/product-files/${productId}/${name}`;
+export function previewUrl(p: Tagged, name: string): string {
+  return `/product-files/${p.id}/${name}?w=${encodeURIComponent(p.tag)}`;
 }
 
 // GET /costs?period= (api/costs.py): what the app spent on AI in a period.

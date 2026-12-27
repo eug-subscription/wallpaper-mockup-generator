@@ -9,7 +9,7 @@ import { type ComponentProps, useState, useTransition } from "react";
 import { Hover } from "@/lib/hover";
 import { DECISION_COLOR } from "@/lib/product-display";
 import { settle } from "@/lib/settle";
-import { previewUrl, type ActionResult, type Box, type RenderView } from "@/lib/types";
+import { previewUrl, type ActionResult, type Box, type RenderView, type Tagged } from "@/lib/types";
 import { inCm, numberOr } from "@/lib/units";
 import { moveMural, setRepeat } from "../actions";
 
@@ -134,12 +134,12 @@ export function inFrame(box: Box, frame: Box): Box {
 }
 
 export function ToolDialog({
-  productId,
+  product,
   r,
   tool,
   onClose,
 }: {
-  productId: number;
+  product: Tagged;
   r: RenderView;
   tool: ToolName;
   onClose: () => void;
@@ -157,7 +157,7 @@ export function ToolDialog({
             </Modal.Heading>
           </Modal.Header>
           <Modal.Body>
-            {tool === "move" && <MovePanel productId={productId} r={r} pending={pending} run={run} />}
+            {tool === "move" && <MovePanel product={product} r={r} pending={pending} run={run} />}
             {tool === "scale" && (
               <ScalePanel r={r} pending={pending} onApply={(v) => run(() => setRepeat(r.id, v), onClose)} />
             )}
@@ -169,13 +169,13 @@ export function ToolDialog({
   );
 }
 
-function MovePanel({ productId, r, pending, run }: { productId: number; r: RenderView; pending: boolean; run: Run }) {
+function MovePanel({ product, r, pending, run }: { product: Tagged; r: RenderView; pending: boolean; run: Run }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="relative overflow-hidden rounded-xl bg-surface-secondary">
         {r.preview && (
           // eslint-disable-next-line @next/next/no-img-element -- served by our own proxy
-          <img src={previewUrl(productId, r.preview)} alt="" className="max-h-[55vh] w-full object-contain" />
+          <img src={previewUrl(product, r.preview)} alt="" className="max-h-[55vh] w-full object-contain" />
         )}
         {BUSY.has(r.status) && <div className="halftone" />}
       </div>
