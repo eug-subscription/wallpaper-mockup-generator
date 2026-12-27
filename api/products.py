@@ -1275,6 +1275,7 @@ def save_product(
             product_id,
             folder=drive["folder_name"],
             files=files,
+            images=len(work),  # without the guides and the design on its own (api/costs.py)
             shopify=(p.shopify_json or {}).get("product_id"),
         )
     return "saved"

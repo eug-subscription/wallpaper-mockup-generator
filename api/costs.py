@@ -175,6 +175,33 @@ def _usd(x: float) -> float:
     return round(x, 4)
 
 
+def images_saved(db: Session, after: datetime, end: datetime) -> int:
+    """Images saved to Drive, each as its Etsy and Shopify files. A Save from before 27 Dec 2026 recorded only how many
+    files it uploaded, the design on its own (the odd one) and a first Save's two measuring guides among them."""
+    is_save = AuditLog.action == "product.saved"
+    rows = db.execute(
+        select(AuditLog.id, AuditLog.entity_id, AuditLog.data_json).where(
+            is_save, AuditLog.at >= after, AuditLog.at < end
+        )
+    ).all()
+    old = {r.entity_id for r in rows if "images" not in r.data_json}
+    firsts = set(
+        db.scalars(
+            select(func.min(AuditLog.id)).where(is_save, AuditLog.entity_id.in_(old)).group_by(AuditLog.entity_id)
+        )
+    )
+    guides = db.execute(select(Product.id, Product.guides_json).where(Product.id.in_(old)))
+    guided = {pid for pid, g in guides if any(x.get("drive_file_id") for x in (g or {}).values())}
+
+    def images(r) -> int:
+        if "images" in r.data_json:
+            return int(r.data_json["images"])
+        n = int(r.data_json.get("files", 0)) // 2
+        return max(0, n - 1) if r.id in firsts and r.entity_id in guided else n
+
+    return sum(map(images, rows))
+
+
 def summary(db: Session, period: str, today: date | None = None) -> dict:
     """The Costs page for a period: totals by provider, spend per day (per month on a long All time), what it went
     on, activity, unit costs, and the spend by model and image size (the Details drawer). Unit costs are measured on
@@ -225,16 +252,11 @@ def summary(db: Session, period: str, today: date | None = None) -> dict:
     since = max(start, recording_since(db))
 
     def activity(after: datetime) -> dict:
-        saves = db.scalars(
-            select(AuditLog.data_json).where(
-                AuditLog.action == "product.saved", AuditLog.at >= after, AuditLog.at < end
-            )
-        ).all()
         return {
             "products": db.scalar(
                 select(func.count()).select_from(Product).where(Product.created_at >= after, Product.created_at < end)
             ),
-            "images_saved": sum(int(s.get("files", 0)) for s in saves) // 2,  # each image: an Etsy and a Shopify file
+            "images_saved": images_saved(db, after, end),
             "mockups_prepared": db.scalar(
                 select(func.count()).select_from(Mockup).where(Mockup.prepared_at >= after, Mockup.prepared_at < end)
             ),

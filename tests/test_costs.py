@@ -148,6 +148,35 @@ def seed(s):
     )
 
 
+def test_images_saved_leaves_out_the_guides_and_the_design(env):
+    # a first Save of 10 images uploads 23 files, with two measuring guides and the design on its own: it counted as 11
+    def saved(product_id: int, hour: int, **data) -> AuditLog:
+        moment = at(2026, 12, 20, hour)
+        return AuditLog(
+            user_email="o", action="product.saved", entity="product", entity_id=product_id, data_json=data, at=moment
+        )
+
+    def product(guides: dict) -> Product:
+        return Product(sku="A", name="a", kind="mural", design_file="d", design_w=1, design_h=1, guides_json=guides)
+
+    in_drive = {"etsy": {"drive_file_id": "a"}, "shopify": {"drive_file_id": "b"}}
+
+    def count(first_hour: int = 0) -> int:
+        with dbmod.session() as s:
+            return costs.images_saved(s, at(2026, 12, 20, first_hour), at(2026, 12, 21))
+
+    with dbmod.session() as s:
+        s.add_all([product(in_drive), product({}), product(in_drive)])
+        s.flush()
+        s.add_all([saved(1, 9, files=23), saved(1, 10, files=4)])  # from before: 10, then 2 more
+        s.add(saved(2, 11, files=6))  # a product older than the guides: 3
+    assert count() == 15
+    assert count(10) == 5  # its first Save was before the period: the second has no guides to leave out
+    with dbmod.session() as s:
+        s.add(saved(3, 12, files=23, images=10))
+    assert count() == 25
+
+
 def test_summary_this_month(env):
     with dbmod.session() as s:
         seed(s)
