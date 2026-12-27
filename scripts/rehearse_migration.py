@@ -30,11 +30,22 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "0008"  # the live database's revision before
 TOKEN = "rehearsal"
 # asked of both versions, as the first ADMIN_EMAILS address; {m} and {p}: every mockup's and product's link
-PAGES = ("/mockups", "/products", "/settings", "/costs?period=all", "/library/gaps", "/alerts?limit=200", "/drive")
+PAGES = (
+    "/mockups",
+    "/products",
+    "/settings",
+    "/costs?period=all",
+    "/library/gaps",
+    "/alerts?limit=200",
+    "/drive",
+    "/shopify",
+)
 ASK = """
 import json, re, sys
 from fastapi.testclient import TestClient
+from api import queue
 from api.main import app
+queue.job_status = lambda job_id: None  # there's no queue here to ask about a mockup being prepared
 c = TestClient(app, headers={"Authorization": "Bearer rehearsal", "X-User-Email": "rehearsal@example.com"})
 out = {}
 def ask(path):
@@ -192,6 +203,7 @@ def main() -> int:
     from sqlalchemy import create_engine, text
 
     from api.db import sqlalchemy_url
+    from api.workspaces import bring_funkys_files
 
     fine, before_code = True, None
     with tempfile.TemporaryDirectory() as tmp:
@@ -218,6 +230,7 @@ def main() -> int:
             t0 = time.perf_counter()
             alembic(db.url, "upgrade", "head")
             fine &= check("it runs", True, f"{time.perf_counter() - t0:.1f} s")
+            bring_funkys_files(folder / "data")  # as the container does next: its measuring guides, for one
             now, _ = contents(db.url, columns)
             # a connection replaced since is out of use, and goes: the newest is the one that worked
             replaced = {t for t in ("drive_connection", "shopify_connection") if was[t][0] > 1 and now[t][0] == 1}

@@ -34,6 +34,7 @@ as the API starts (api/workspaces.py), and the originals stay until step 2 is li
 """
 
 import re
+import secrets
 from pathlib import Path
 
 PREVIEW_SIDE = 1600
@@ -71,9 +72,23 @@ def review_designs(data_dir: Path, ws: int) -> dict[str, list[Path]]:
     }
 
 
+def scratch(path: Path) -> Path:
+    """Where to write a file before it's renamed into place: another name at each call, as two requests may make the
+    same one at once."""
+    return path.with_name(f".{secrets.token_hex(4)}-{path.name}")
+
+
 def without_folders(data_dir: Path, text: str | None) -> str | None:
-    """An error as the browser sees it: a file by its name alone, as the folders here have internal ids."""
-    return re.sub(rf"{re.escape(str(data_dir))}/\S*/", "", text) if text else text
+    """An error as the browser sees it: a file here by its name alone, as the folders are named by internal ids, and so
+    are the previews in renders/."""
+
+    def name(found: re.Match) -> str:
+        folders = found[1].strip("/").split("/")
+        if folders[-1].isdigit():
+            return "a folder"
+        return "a preview" if folders[0] == "renders" else folders[-1]
+
+    return re.sub(rf"(?<![\w.-]){re.escape(str(data_dir))}((?:/[\w.-]*\w)+)/?", name, text) if text else text
 
 
 def thumb_name(directory: Path) -> str | None:

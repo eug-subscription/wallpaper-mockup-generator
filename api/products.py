@@ -34,7 +34,16 @@ from api.db import by_number, get_setting, session, tag_of
 from api.drive_write import DriveWriteError, DriveWriter, decrypt
 from api.models import AuditLog, DriveConnection, Mockup, Product, Render, now
 from api.settings import get_settings
-from api.storage import PREVIEW_SIDE, design_dir, export_dir, guide_template, mockup_dir, render_dir, without_folders
+from api.storage import (
+    PREVIEW_SIDE,
+    design_dir,
+    export_dir,
+    guide_template,
+    mockup_dir,
+    render_dir,
+    scratch,
+    without_folders,
+)
 from engine import qa
 from engine.exports import (
     ETSY_SHAPES,
@@ -312,7 +321,7 @@ def guide_preview(db: Session, data_dir: Path, product_id: int, platform: str) -
 
 
 def _write_preview(path: Path, image: np.ndarray, quality: int = 90) -> None:
-    tmp = path.with_name(f".{path.name}")  # written whole, then renamed, so a reader never sees half a file
+    tmp = scratch(path)  # written whole, then renamed, so a reader never sees half a file
     cv2.imwrite(str(tmp), image, [cv2.IMWRITE_JPEG_QUALITY, quality])
     tmp.replace(path)
 
@@ -740,7 +749,7 @@ def try_room(ws: int, render_id: int, mockup_id: int, data_dir: Path) -> str:
     would show it. The slot itself doesn't change until the room is swapped in (which renders it again, with QA)."""
     with session(ws) as db:
         r = db.get(Render, render_id)
-        if r is None:
+        if r is None or db.get(Mockup, mockup_id) is None:  # its files are found by the id alone, so it's checked here
             return "gone"
         p = db.get(Product, r.product_id)
         name, kind, crop, slot, pid = try_name(r, mockup_id), p.kind, r.crop, r.slot, p.id

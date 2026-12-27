@@ -45,6 +45,7 @@ from api.models import (
 )
 from api.settings import get_settings
 from api.shopify import Shopify
+from api.storage import without_folders
 from engine.imaging import content_hash
 from tests.database import OWNER
 from tests.fake_shopify import FakeShop
@@ -600,6 +601,9 @@ def test_an_address_without_a_workspace_is_refused(two, monkeypatch):
     assert status(MEMBER) == 403 and status(OWNER) == 200
     with dbmod.session(OTHER) as db:
         db.get(Workspace, OTHER).paused = False
+        db.scalars(select(User)).one().email = "Member@Secret.example"  # as Google may write it
+    assert status(MEMBER) == 200
+    with dbmod.session(OTHER) as db:
         db.scalars(select(User)).one().active = False
     assert status(MEMBER) == 403
     monkeypatch.setenv("ADMIN_EMAILS", "")
@@ -629,6 +633,24 @@ def test_an_error_is_its_workspaces(two, monkeypatch):
     assert two.member.post("/alerts/seen", json={"ids": [servers, 3]}).json() == {"seen": 1}
     assert two.admin.post("/alerts/seen", json={"ids": [servers, 3]}).json() == {"seen": 2}
     assert two.admin.get("/alerts?limit=0").json()["unread"] == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        ("No such file: '/data/mockups/700011/plate.png'", "No such file: 'plate.png'"),
+        ("Permission denied: '/data/renders/700011'", "Permission denied: 'a folder'"),
+        ("can't list /data/exports/700011/.", "can't list a folder."),
+        ("/data/renders/700011/7000111-v2.jpg is missing", "a preview is missing"),
+        ("'/data/renders/7/.ab12cd34-try-7000111-700004-m.jpg'", "'a preview'"),
+        ("'/data/exports/700011/Etsy/04-living-room.webp'", "'04-living-room.webp'"),  # named by its slot
+        ("/data/mockups/7/a.png,see/https://example.com/help", "a.png,see/https://example.com/help"),
+        ("'/data/a/1/b.png' -> '/data/a/2/c.png'", "'b.png' -> 'c.png'"),
+        ("read /mnt/data/x.png", "read /mnt/data/x.png"),  # not ours
+    ],
+)
+def test_an_error_names_no_folder(error, said):
+    assert without_folders(Path("/data"), error) == said
 
 
 def test_failed_jobs_are_told_to_their_shop_by_its_numbers(two, monkeypatch):
@@ -785,6 +807,14 @@ def test_a_job_given_the_others_record_does_nothing(two, name):
     assert two.everything_of(FUNKY) == before and not QUEUED
 
 
+def test_a_swap_preview_never_shows_the_others_room(two):
+    """Its two records are given apart: with one's own slot and the other's room, the room was read from disk."""
+    render, product = two.id(Render, 1), two.id(Product, 1)
+    assert jobs.try_room(render, two.id(Mockup, 6, FUNKY), workspace=OTHER) == "gone"
+    assert not list((two.data_dir / "renders" / str(product)).glob("*try-*"))
+    assert jobs.try_room(render, two.id(Mockup, 5), workspace=OTHER) == "done"
+
+
 def test_a_save_uses_ones_own_drive_and_store(two):
     """Funky's connections are older than the other's, and Save used to take the newest."""
     for client, word, ws in ((two.admin, "funky", FUNKY), (two.member, "secret", OTHER)):
@@ -866,7 +896,7 @@ def test_a_session_refuses_what_gets_past_its_filter(two):
         for q in (text("SELECT 1"), select(Mockup.__table__), insert(Setting).values(key="k", value_json=1)):
             with pytest.raises(RuntimeError, match="ORM queries"):
                 db.execute(q)
-    for wrong in (None, "1"):
+    for wrong in (None, "1", True):  # True is 1, Funky's
         with pytest.raises(TypeError):
             dbmod.session(wrong)
     with pytest.raises(ValueError):
@@ -960,10 +990,12 @@ def test_funkys_files_are_copied_where_they_cant_be_linked(tmp_path, monkeypatch
 
     def copy2(src, dst):
         if src.name == "unreadable.json":
+            dst.write_bytes(b"ans")  # it stops halfway
             raise PermissionError(src)
         return copy(src, dst)
 
     monkeypatch.setattr(workspaces.os, "link", lambda *a: (_ for _ in ()).throw(OSError("another disk")))
     monkeypatch.setattr(workspaces.shutil, "copy2", copy2)
     assert workspaces.bring_funkys_files(tmp_path)["answers"] == 1  # the one that can't be read doesn't stop the start
-    assert (tmp_path / "workspaces" / "1" / "cache" / "ai" / "a.json").read_bytes() == b"answer"
+    answers = tmp_path / "workspaces" / "1" / "cache" / "ai"
+    assert {p.name: p.read_bytes() for p in answers.iterdir()} == {"a.json": b"answer"}  # no half copy left

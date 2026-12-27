@@ -22,7 +22,7 @@ from api import alt_tails
 from api.choose import describe_room, find_subjects
 from api.db import session
 from api.models import Mockup, now
-from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir, review_designs
+from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir, review_designs, scratch
 from engine import qa
 from engine.ai import AIError, AIUnavailable
 from engine.imaging import decode, resize_long_side
@@ -174,7 +174,7 @@ def lazy_thumb(directory: Path, name: str) -> None:
     path = directory / name
     img = None if path.is_file() else cv2.imread(str(directory / LAZY_THUMBS[name]), cv2.IMREAD_COLOR)
     if img is not None:
-        tmp = directory / f".{name}"
+        tmp = scratch(path)
         _jpg(tmp, img, THUMB_SIDE, 82)
         os.replace(tmp, path)
 

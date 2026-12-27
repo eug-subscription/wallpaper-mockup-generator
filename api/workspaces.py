@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from api.db import every_workspace, session
 from api.models import FUNKY, Mockup, User, Workspace
@@ -47,7 +47,7 @@ def caller(email: str) -> Caller | None:
         if admin:
             ws = db.get(Workspace, FUNKY)
         else:
-            member = User.email == email, User.active, Workspace.paused.is_(False)
+            member = func.lower(User.email) == email, User.active, Workspace.paused.is_(False)
             ws = db.scalar(select(Workspace).join(User, User.workspace_id == Workspace.id).where(*member))
         return None if ws is None else Caller(email, admin, ws.id, ws.tag)
 
@@ -75,10 +75,14 @@ def _same_file(src: Path, dst: Path) -> None:
     tmp = dst.with_name(f".{dst.name}.{os.getpid()}")
     tmp.unlink(missing_ok=True)
     try:
-        os.link(src, tmp)
-    except OSError:  # another disk, or a file this user doesn't own
-        shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+        try:
+            os.link(src, tmp)
+        except OSError:  # another disk, or a file this user doesn't own
+            shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # half a copy
+        raise
 
 
 def _files(folder: Path) -> Iterator[Path]:

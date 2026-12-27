@@ -7,9 +7,11 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 
 from api import db as dbmod
+from api.workspaces import bring_funkys_files
+from scripts import rehearse_migration
 from tests import database
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,6 +124,8 @@ def test_funkys_records_become_workspace_1s(alembic):
     command.check(cfg)  # raises if the models and the migrations differ
     assert contents(engine) == before  # ids, links between records and settings as they were
     postgres = engine.dialect.name == "postgresql"
+    key = "settings_pkey" if postgres else None  # not settings_pkey1
+    assert inspect(engine).get_pk_constraint("settings")["name"] == key
     with engine.connect() as db:
         ws = db.execute(text("SELECT * FROM workspaces")).mappings().one()
         assert (ws["id"], ws["name"], ws["library_folder_id"]) == (1, "Funky Designs", FOLDER) and len(ws["tag"]) == 16
@@ -135,11 +139,27 @@ def test_funkys_records_become_workspace_1s(alembic):
     }
 
     command.downgrade(cfg, "0008")
-    assert contents(engine) == before
+    assert contents(engine) == before and inspect(engine).get_pk_constraint("settings")["name"] == key
     with engine.connect() as db, pytest.raises(Exception, match="(?i)unique"):  # one row per Drive file, as before
         db.execute(text("UPDATE mockups SET drive_file_id = 'same'"))
     command.upgrade(cfg, "head")
     assert contents(engine) == before
+
+
+def test_the_rehearsal_asks_for_every_page(alembic, tmp_path):
+    """scripts/rehearse_migration.py's questions, of a database with a product not saved yet and a mockup being
+    prepared: it called a good migration bad for the one, and stopped at the other."""
+    cfg, engine = alembic
+    command.upgrade(cfg, "0008")
+    fill(engine)
+    with engine.begin() as db:
+        db.execute(text("UPDATE products SET drive_json = '{}' WHERE id = 1"))
+        db.execute(text("UPDATE mockups SET state = 'preparing' WHERE id = 3"))
+    command.upgrade(cfg, "head")
+    bring_funkys_files(tmp_path / "data")
+    said = rehearse_migration.answers(ROOT, engine.url.render_as_string(hide_password=False), tmp_path)
+    assert said["/products/1"]["guides"] == {"etsy": False, "shopify": False} and said["/products/2"]["guides"] is None
+    assert said["/mockups/3"]["state"] == "preparing" and said["/shopify"] == {"configured": False, "connected": False}
 
 
 def test_no_way_back_once_another_workspace_has_something(alembic):

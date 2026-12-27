@@ -57,7 +57,7 @@ def _opened(**info: Any) -> Iterator[Session]:
 
 def session(ws: int):
     """A workspace's session, which commits on success and rolls back on error."""
-    if not isinstance(ws, int):
+    if type(ws) is not int:  # nor True, which is 1
         raise TypeError(f"a session needs its workspace, not {ws!r}")
     return _opened(workspace=ws)
 

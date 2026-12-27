@@ -37,6 +37,13 @@ def _settings(name: str, *first: sa.Column) -> sa.Table:
     return op.create_table(name, *first, *columns)
 
 
+def _set_aside(name: str) -> None:
+    """The settings table under another name, its key's too: Postgres would call the new table's key settings_pkey1."""
+    op.rename_table("settings", name)
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute(f"ALTER TABLE {name} RENAME CONSTRAINT settings_pkey TO {name}_pkey")
+
+
 def _last_id(table: str) -> int:
     """The last id given out, deleted rows' too: a number is never used twice, and the browser still has the images of
     a mockup that has left Drive."""
@@ -107,7 +114,7 @@ def upgrade() -> None:
                 t.create_unique_constraint("uq_mockups_drive_file", ["workspace_id", "drive_file_id"])
 
     rows = db.execute(sa.text("SELECT key FROM settings")).all()
-    op.rename_table("settings", "settings_before")
+    _set_aside("settings_before")
     owner = sa.Column("workspace_id", sa.Integer(), sa.ForeignKey("workspaces.id"), primary_key=True)
     _settings("settings", owner)
     op.execute(
@@ -125,7 +132,7 @@ def downgrade() -> None:
             raise RuntimeError(
                 f"{others} rows of {table} are another workspace's, and the version before would show them to Funky"
             )
-    op.rename_table("settings", "settings_after")
+    _set_aside("settings_after")
     _settings("settings")
     op.execute("INSERT INTO settings (key, value_json) SELECT key, value_json FROM settings_after")
     op.drop_table("settings_after")

@@ -2,6 +2,7 @@
 the admin's fixes, and the API's gate. Runs on SQLite, and in the build gate on Postgres too (tests/database.py)."""
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,9 +17,10 @@ from rq import Retry
 
 from api import db as dbmod
 from api import queue
-from api.library import prepare_one, reap_stale, sync_listing
+from api.library import lazy_thumb, prepare_one, reap_stale, sync_listing
 from api.main import app
 from api.models import Mockup, now
+from api.products import _write_preview
 from engine.ai import AIError, AIUnavailable
 from engine.prep.fix import Fix, validate
 from engine.prep.segment import StoredSegmenter
@@ -508,6 +510,24 @@ def test_sync_a_moved_photo_keeps_its_approval(env):
     with dbmod.session(1) as s:
         m = s.get(Mockup, mid)
         assert (m.name, m.state, m.selectable) == ("Universal/a.png", "ready", True)
+
+
+def test_images_asked_for_at_once_are_each_made_whole(tmp_path):
+    """The page asks for its images together, and two that make the same one wrote to the same temporary file: one of
+    them then found it gone."""
+    photo = np.zeros((900, 1200, 3), np.uint8)
+    cv2.imwrite(str(tmp_path / "preview_plate.jpg"), photo)
+    makers = {
+        "thumb_plate.jpg": lambda path: lazy_thumb(tmp_path, path.name),
+        "preview.jpg": lambda path: _write_preview(path, photo),
+    }
+    for name, make in makers.items():
+        for _ in range(10):
+            (tmp_path / name).unlink(missing_ok=True)
+            with ThreadPoolExecutor(4) as ex:
+                list(ex.map(make, [tmp_path / name] * 4))  # raises what any of them did
+            assert cv2.imread(str(tmp_path / name)) is not None
+    assert not list(tmp_path.glob(".*"))
 
 
 def test_api_universal_card_shows_the_pattern(client, env):
