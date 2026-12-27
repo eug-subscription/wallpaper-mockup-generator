@@ -1,7 +1,7 @@
 # Build gate (HANDOVER §4.2, owner 9 Dec 2026): Elestio deploys the `production` branch, and this moves it to a
-# commit on `main` only when the Python tests pass and the Docker images build as Elestio builds them, so a broken
-# build never reaches the server and the live app keeps running the last good version. Docs-only pushes don't run it
-# (nothing to deploy); the next code push carries them along.
+# commit on `main` only when the Python tests pass (on SQLite and on Postgres) and the Docker images build as Elestio
+# builds them, so a broken build never reaches the server and the live app keeps running the last good version.
+# Docs-only pushes don't run it (nothing to deploy); the next code push carries them along.
 name: Gate
 
 on:
@@ -31,6 +31,29 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest -q
 
+  # every test that uses a database again, and the migrations, on Postgres, as in production: SQLite forgives what it
+  # doesn't (WORKSPACES_PLAN.md, step 1)
+  test-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest -q -m database
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/test
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -45,7 +68,7 @@ jobs:
           docker compose build
 
   promote:
-    needs: [test, build]
+    needs: [test, test-postgres, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
