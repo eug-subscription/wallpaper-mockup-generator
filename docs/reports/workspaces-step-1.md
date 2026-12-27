@@ -1,7 +1,7 @@
 # Workspaces, step 1: workspaces underneath (27 Dec 2026)
 
 ## Result
-**Built and tested, not live.** It's on the branch `workspaces-step-1`, not pushed. The plan wants it rehearsed on a copy of the live database first, and for that I need a backup from you (below). Plan: [WORKSPACES_PLAN.md](../WORKSPACES_PLAN.md).
+**Built, tested and rehearsed on your live data, not live yet.** It's on the branch `workspaces-step-1`, not pushed. Plan: [WORKSPACES_PLAN.md](../WORKSPACES_PLAN.md).
 
 - **Every record belongs to a workspace.** Funky is workspace 1, with today's numbers, so every link keeps working.
 - **A workspace can't reach another's records.** The database layer hides them from every read, change and delete, whatever the code forgets to say. Lookups by number name the workspace as well.
@@ -19,7 +19,7 @@ You'll see one difference: Settings › System lists a "Workspaces" folder.
 | API routes tested with two workspaces | 48 of 48 |
 | Background jobs tested with two workspaces | 11 of 11 |
 | The same tests with the database filter switched off | 26 of the 74 tried fail, so they do notice |
-| Rehearsal script on a made-up database | passed: 14 pages answer the same before and after, and the way back restores every record |
+| Rehearsal on the live backup of 27 Dec 2026, 19:38 | passed (below) |
 
 - A new route or job without a two-workspace test fails the suite.
 - AI spend: none. Nothing reached Drive, Shopify, kie.ai or fal.ai.
@@ -27,14 +27,25 @@ You'll see one difference: Settings › System lists a "Workspaces" folder.
 - **Tried for real on this Mac, with made-up shops:** the web app, API, queue and worker together. Each shop's "slot 2" rendered as its own, and a failed job showed under the right shop's bell only.
 - **The container's own start** on a data folder as the live one is laid out: healthy in 7 s, 2,001 saved answers brought over without using more disk.
 
-## What I need from you
-**A backup of the live database.** Elestio dashboard → `mockup-generator-db` → **Backups** → **Manual local backups** → **Back up now**, then **Download**. Best when nothing is preparing. Leave the file in Downloads and tell me its name.
+## The rehearsal on your live database
+Your backup was restored in a throwaway database on this Mac, and both versions of the app were asked for the same pages.
 
-I restore it on this Mac in a throwaway database, run the migration, compare every record and page with today's version, run the way back, and compare again. Then I delete it.
+| Check | Result |
+|---|---|
+| The migration | 0.6 s |
+| Records: 282 mockups, 88 products, 880 slots, 3,681 AI calls, 666 history lines, 64 errors | all as they were, under the same numbers |
+| 1,258 pages' data, before and after | the same, but for the new image tag and the numbers of the 4 errors no shop caused |
+| The way back | every record and column as before, and the old version answers the same |
+| The migration once more | the same result |
+
+It covers the database, not the files on the server. The files' step ran in the container on made-up files only. The backup has been deleted.
+
+## What I need from you
+**A fresh backup and your OK to push** (below).
 
 [A second review](workspaces-step-1-review-round2-2026-12-27.md) of the fixes found nothing more.
 
-## Going live, once the rehearsal passes
+## Going live
 1. ~~On Elestio, check that `MOCKUPS_FOLDER_ID` is set on the pipeline.~~ Done, 27 Dec 2026: it's there, with the right folder. The migration reads it once.
 2. You press **Back up now** once more.
 3. With your OK, I push when nothing is preparing, rendering or saving. The gate runs, and Elestio deploys.
