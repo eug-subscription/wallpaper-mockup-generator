@@ -7,7 +7,9 @@ file itself, then uploaded to Drive (api/drive_write.py). Nothing reaches Drive 
 non-negotiable 3), and only Ready, approved mockups are ever rendered (non-negotiable 4): checked again at each render
 and at Save, which also sends back to review an image whose room was prepared again after it was made.
 
-Used by the API (create, review actions) and the worker (select, render and save jobs).
+Used by the API (create, review actions) and the worker (select, render and save jobs). Functions take internal ids and
+the workspace's session, or for the worker's own its workspace (`ws`); what goes to the browser has numbers instead
+(api/models.py Numbered), in file names too.
 """
 
 import io
@@ -28,11 +30,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api import alt_tails, choose, shopify_draft, shopify_text
-from api.db import session
+from api.db import by_number, get_setting, session, tag_of
 from api.drive_write import DriveWriteError, DriveWriter, decrypt
-from api.models import DEFAULT_SETTINGS, AuditLog, DriveConnection, Mockup, Product, Render, Setting, now
+from api.models import AuditLog, DriveConnection, Mockup, Product, Render, now
 from api.settings import get_settings
-from api.storage import PREVIEW_SIDE, design_dir, export_dir, mockup_dir, render_dir
+from api.storage import PREVIEW_SIDE, design_dir, export_dir, guide_template, mockup_dir, render_dir, without_folders
 from engine import qa
 from engine.exports import (
     ETSY_SHAPES,
@@ -81,8 +83,8 @@ SWAP_CHOICES = 5
 # A product's slots can change in review and after Save, all but the images in Drive (owner, 10 Dec 2026)
 EDITABLE = ("rendering", "review", "saved")
 BUSY = ("queued", "rendering")
-# a slot's preview or full size; a candidate room's preview in Swap (try_name)
-PREVIEW_NAME = re.compile(r"^(\d+-v\d+(-full)?|try-\d+-\d+-[a-z0-9.]+)\.jpg$")
+# as the browser asks for them, with numbers: a slot's preview or full size; a candidate room's preview in Swap
+PREVIEW_NAME = re.compile(r"^(?:(\d{1,9})-(v\d+(?:-full)?)|try-(\d{1,9})-(\d{1,9})-([a-z0-9.]+))\.jpg$")
 DESIGN_PREVIEW = "preview.jpg"  # in designs/<id>/, beside the design as uploaded
 DESIGN_THUMB = "thumb.jpg"  # the same, smaller, for the Products list and grid
 THUMB_SIDE = 640  # a grid card is about 290 px wide, so this is sharp at 2x
@@ -115,11 +117,6 @@ def _not_cleared(p: Product) -> None:
 
 def audit(db: Session, user: str, action: str, entity: str, entity_id: int | None, **data: Any) -> None:
     db.add(AuditLog(user_email=user or "admin", action=action, entity=entity, entity_id=entity_id, data_json=data))
-
-
-def setting(db: Session, key: str):
-    row = db.get(Setting, key)
-    return DEFAULT_SETTINGS[key] if row is None else row.value_json
 
 
 # --- New product -------------------------------------------------------------------------------------------------
@@ -295,19 +292,22 @@ def has_guides(p: Product) -> bool:
     return bool(p.guides_json) or not (p.drive_json or {}).get("folder_id")
 
 
-def _guide(db: Session, p: Product, platform: str, design: np.ndarray, side: int) -> np.ndarray:
-    return measure_guide(platform, design, p.kind, p.repeat_in or float(setting(db, "pattern_repeat_in")), side)
+def _guide(db: Session, p: Product, template: Path, design: np.ndarray, side: int) -> np.ndarray:
+    return measure_guide(template, design, p.kind, p.repeat_in or float(get_setting(db, "pattern_repeat_in")), side)
 
 
 def guide_preview(db: Session, data_dir: Path, product_id: int, platform: str) -> Path:
     """A shop's measuring guide for the product page, made on first request from the design's preview."""
     p = _product(db, product_id)
     _not_cleared(p)
+    template = guide_template(data_dir, p.workspace_id, platform)
+    if template is None:
+        raise LookupError("this shop has no measuring guide")
     path = render_dir(data_dir, product_id) / f"guide-{platform}.jpg"
     if not path.is_file():
         design = cv2.imread(str(design_preview(db, data_dir, product_id)))
         path.parent.mkdir(parents=True, exist_ok=True)
-        _write_preview(path, _guide(db, p, platform, design, GUIDE_PREVIEW_SIDE), quality=85)
+        _write_preview(path, _guide(db, p, template, design, GUIDE_PREVIEW_SIDE), quality=85)
     return path
 
 
@@ -317,10 +317,10 @@ def _write_preview(path: Path, image: np.ndarray, quality: int = 90) -> None:
     tmp.replace(path)
 
 
-def select_product(product_id: int, ai, data_dir: Path, sam=None) -> list[tuple[int, int]]:
+def select_product(ws: int, product_id: int, ai, data_dir: Path, sam=None) -> list[tuple[int, int]]:
     """Describe the design from a copy at most 1024 px, pick the 10 and record a render per slot. Returns the
     (render id, version) pairs to render; the caller queues them."""
-    with session() as db:
+    with session(ws) as db:
         p = db.get(Product, product_id)
         if p is None or p.status != "selecting":
             return []
@@ -328,21 +328,22 @@ def select_product(product_id: int, ai, data_dir: Path, sam=None) -> list[tuple[
         _write_preview(design_dir(data_dir, p.id) / DESIGN_PREVIEW, copy)
         result = choose.choose_for(db, copy, p.kind, ai, data_dir, sam)
         p.design_json = result["design"] | {"folder": result["folder"], "rooms": result["rooms"]}
-        repeat = p.repeat_in or float(setting(db, "pattern_repeat_in"))
+        repeat = p.repeat_in or float(get_setting(db, "pattern_repeat_in"))
         renders = []
+        ids = {number: mid for number, mid in db.execute(select(Mockup.number, Mockup.id))}  # the picks go by number
         for k in result["picks"]:
             r = Render(
                 product_id=p.id,
                 slot=k["slot"],
                 need=k["need"],
                 label=k["label"],
-                mockup_id=k["mockup_id"],
+                mockup_id=ids.get(k["mockup_id"]),  # None too for one gone from Drive this minute: its render says so
                 room_type=k["room_type"],
                 crop=k["crop"],
                 gap=k["gap"],
                 reason=(k["reason"] or "")[:1000],  # the column's size: Postgres refused a longer one, failing the pick
                 score=k["score"],
-                alternatives_json=k.get("alternatives", []),
+                alternatives_json=[ids[n] for n in k.get("alternatives", []) if n in ids],
                 status="queued" if k["mockup_id"] else "empty",
                 params_json={"repeat_in": repeat} if p.kind == "pattern" else {},
             )
@@ -429,11 +430,11 @@ def full_view(directory: Path, design: np.ndarray, kind: str, params: dict) -> n
     return render(plate, tpl, design, kind, _size_in(kind, params), **_offsets(kind, params)).image
 
 
-def render_slot(render_id: int, version: int, full: bool, data_dir: Path) -> str:
+def render_slot(ws: int, render_id: int, version: int, full: bool, data_dir: Path) -> str:
     """The worker's render job for one slot (its preview, or with `full` its full-size view). A job for an older
     version (the slot was swapped or adjusted since) leaves the slot alone. A slot whose room was taken out of the
     library since it was picked fails instead, to swap or reject."""
-    with session() as db:
+    with session(ws) as db:
         r = db.get(Render, render_id)
         if r is None or r.version != version or (full and r.mockup_id is None):
             return "stale"
@@ -450,7 +451,7 @@ def render_slot(render_id: int, version: int, full: bool, data_dir: Path) -> str
         stamp = prepared_stamp(m) if m is not None else None
         design = None if unusable else load_design(data_dir, p)
     if unusable:
-        finish_rendering(job["product_id"])
+        finish_rendering(ws, job["product_id"])
         return "failed"
     directory = mockup_dir(data_dir, job["mockup_id"])
     out_dir = render_dir(data_dir, job["product_id"])
@@ -469,13 +470,13 @@ def render_slot(render_id: int, version: int, full: bool, data_dir: Path) -> str
         log.exception("render %s v%s failed", render_id, version)
         if full:  # the job fails, so it shows under the bell, and its failure callback tells the page (full_failed)
             raise
-        with session() as db:
+        with session(ws) as db:
             r = db.get(Render, render_id)
             if r is not None and r.version == version and not full:
                 r.status, r.error = "failed", f"{type(e).__name__}: {e}"[:2000]
-        finish_rendering(job["product_id"])
+        finish_rendering(ws, job["product_id"])
         return "failed"
-    with session() as db:
+    with session(ws) as db:
         r = db.get(Render, render_id)
         if r is None or r.version != version:
             (out_dir / name).unlink(missing_ok=True)
@@ -489,13 +490,13 @@ def render_slot(render_id: int, version: int, full: bool, data_dir: Path) -> str
             for old in out_dir.glob(f"{render_id}-v*.jpg"):  # earlier versions' previews (local files only)
                 if not old.name.startswith(f"{render_id}-v{version}"):
                     old.unlink(missing_ok=True)
-    finish_rendering(job["product_id"])
+    finish_rendering(ws, job["product_id"])
     return "done"
 
 
-def finish_rendering(product_id: int) -> None:
+def finish_rendering(ws: int, product_id: int) -> None:
     """A product moves to review once none of its slots is waiting or rendering."""
-    with session() as db:
+    with session(ws) as db:
         p = db.get(Product, product_id)
         busy = db.scalars(select(Render.id).where(Render.product_id == product_id, Render.status.in_(BUSY))).first()
         if p is not None and p.status == "rendering" and busy is None:
@@ -666,8 +667,12 @@ def retry_select(db: Session, product_id: int, user: str) -> None:
 def try_name(r: Render, mockup_id: int) -> str:
     """The file of a candidate room's preview in Swap (owner, 10 Dec 2026): this product's design on that room as the
     slot would show it (a close-up stays a close-up, a pattern at the slot's repeat: a new repeat, a new file)."""
+    return _try_name(r, r.id, mockup_id)
+
+
+def _try_name(r: Render, render: int, mockup: int) -> str:
     repeat = r.params_json.get("repeat_in")
-    return f"try-{r.id}-{mockup_id}-{f'r{repeat:g}' if repeat else 'm'}.jpg"
+    return f"try-{render}-{mockup}-{f'r{repeat:g}' if repeat else 'm'}.jpg"
 
 
 def swap_choices(db: Session, renders: list[Render], r: Render, limit: int | None = SWAP_CHOICES) -> list[dict]:
@@ -688,12 +693,12 @@ def swap_choices(db: Session, renders: list[Render], r: Render, limit: int | Non
             tried = tries / try_name(r, i)
             out.append(
                 {
-                    "mockup_id": i,
+                    "mockup_id": m.number,
                     "room_type": room.get("room_type"),
                     "summary": room.get("summary", ""),
                     "thumb": "thumb_plate.jpg",  # the cleaned room, not the Drive photo with its old wallpaper
                     "prepared_at": prepared_stamp(m),  # its images' version (render_view)
-                    "try": tried.name if tried.is_file() else None,
+                    "try": _try_name(r, r.number, m.number) if tried.is_file() else None,
                     "failed": tried.with_suffix(".failed").is_file(),
                 }
             )
@@ -711,27 +716,29 @@ def slot_choices(db: Session, render_id: int, everything: bool) -> dict:
     return {"choices": every if everything else every[:SWAP_CHOICES], "total": len(every)}
 
 
-def request_tries(db: Session, render_id: int, mockup_ids: list[int]) -> list[int]:
-    """The candidate rooms whose previews in Swap need making (each once; a failed one is tried again)."""
+def request_tries(db: Session, render_id: int, numbers: list[int]) -> dict[int, int]:
+    """The candidate rooms, by number, whose previews in Swap need making (each once; a failed one is tried again):
+    their internal ids."""
     r, _ = _render(db, render_id)
     _unsaved(r)
     allowed = {c["mockup_id"] for c in swap_choices(db, renders_of(db, r.product_id), r, None)}
-    if not set(mockup_ids) <= allowed:
+    if not set(numbers) <= allowed:
         raise ProductError("that room isn't one of this slot's choices")
     tries = render_dir(get_settings().data_dir, r.product_id)
-    todo = []
-    for mid in dict.fromkeys(mockup_ids):
+    todo = {}
+    for number in dict.fromkeys(numbers):
+        mid = by_number(db, Mockup, number).id
         path = tries / try_name(r, mid)
         if not path.is_file():
             path.with_suffix(".failed").unlink(missing_ok=True)
-            todo.append(mid)
+            todo[number] = mid
     return todo
 
 
-def try_room(render_id: int, mockup_id: int, data_dir: Path) -> str:
+def try_room(ws: int, render_id: int, mockup_id: int, data_dir: Path) -> str:
     """The worker's job for a candidate room in Swap: its 1600 px preview with this product's design, as the slot
     would show it. The slot itself doesn't change until the room is swapped in (which renders it again, with QA)."""
-    with session() as db:
+    with session(ws) as db:
         r = db.get(Render, render_id)
         if r is None:
             return "gone"
@@ -756,10 +763,10 @@ def try_room(render_id: int, mockup_id: int, data_dir: Path) -> str:
     return "done"
 
 
-def try_failed(render_id: int, mockup_id: int, data_dir: Path) -> None:
+def try_failed(ws: int, render_id: int, mockup_id: int, data_dir: Path) -> None:
     """Mark a candidate room's preview failed, so Swap stops waiting for it (picking the room asks again): for a job
     that raised before try_room could, or was killed (worker.jobs.on_try_failure)."""
-    with session() as db:
+    with session(ws) as db:
         r = db.get(Render, render_id)
         if r is None:
             return
@@ -769,13 +776,14 @@ def try_failed(render_id: int, mockup_id: int, data_dir: Path) -> None:
         (out_dir / name).with_suffix(".failed").touch()
 
 
-def swap(db: Session, render_id: int, mockup_id: int, user: str) -> tuple[int, int]:
+def swap(db: Session, render_id: int, number: int, user: str) -> tuple[int, int]:
+    """Put the candidate room with this number in the slot."""
     r, p = _render(db, render_id)
     _unsaved(r)
-    if mockup_id not in [c["mockup_id"] for c in swap_choices(db, renders_of(db, r.product_id), r, None)]:
+    if number not in [c["mockup_id"] for c in swap_choices(db, renders_of(db, r.product_id), r, None)]:
         raise ProductError("that room isn't one of this slot's choices")
-    m = db.get(Mockup, mockup_id)
-    old = r.mockup_id
+    m = by_number(db, Mockup, number)
+    mockup_id, old = m.id, r.mockup_id
     r.alternatives_json = ([old] if old else []) + [i for i in r.alternatives_json if i not in (old, mockup_id)]
     r.mockup_id, r.room_type = mockup_id, (m.descriptor_json or {}).get("room", {}).get("room_type")
     r.gap, r.score, r.reason = False, None, "Swapped in review"
@@ -866,16 +874,17 @@ def request_full(db: Session, render_id: int) -> tuple[int, int] | None:
 # --- Views for the API -------------------------------------------------------------------------------------------
 
 
-def product_summary(p: Product, renders: list[Render]) -> dict:
+def product_summary(p: Product, renders: list[Render], tag: str) -> dict:
     count = lambda f: sum(1 for r in renders if f(r))  # noqa: E731
     folder = (p.drive_json or {}).get("folder_id")
     return {
-        "id": p.id,
+        "id": p.number,
+        "tag": tag,  # its workspace's, in its images' addresses
         "sku": p.sku,
         "name": p.name,
         "kind": p.kind,
         "status": p.status,
-        "error": p.error,
+        "error": without_folders(get_settings().data_dir, p.error),
         "created_by": p.created_by,
         "created_at": p.created_at.isoformat() if p.created_at else None,
         "saved_at": p.saved_at.isoformat() if p.saved_at else None,
@@ -922,11 +931,11 @@ def render_view(
     shown = r.status in ("done", "qa_failed") and p.cleared_at is None  # cleared: its images are gone (api/cleanup.py)
     stretch = enlargement(p, r, shape, crops) if shown else None
     return {
-        "id": r.id,
+        "id": r.number,
         "slot": r.slot,
         "need": r.need,
         "label": r.label,
-        "mockup_id": r.mockup_id,
+        "mockup_id": room.number if room is not None else None,
         # the room's preparation now: its images' version in their address, as they're cached for a year
         "room_prepared_at": prepared_stamp(room) if room is not None else None,
         "room_type": r.room_type,
@@ -935,11 +944,11 @@ def render_view(
         "reason": r.reason,
         "status": r.status,
         "version": r.version,
-        "error": r.error,
+        "error": without_folders(get_settings().data_dir, r.error),
         "decision": r.decision,
         "qa": r.qa_json,
-        "preview": f"{r.id}-v{r.version}.jpg" if shown else None,
-        "full": f"{r.id}-v{r.version}-full.jpg" if shown and params.get("full_version") == r.version else None,
+        "preview": f"{r.number}-v{r.version}.jpg" if shown else None,
+        "full": f"{r.number}-v{r.version}-full.jpg" if shown and params.get("full_version") == r.version else None,
         "full_failed": params.get("full_failed") == r.version,  # so the page stops waiting for it
         "frame": list(params.get("close_up") or WHOLE),
         "plate_size": params.get("plate_size"),
@@ -964,27 +973,34 @@ def product_view(db: Session, product_id: int) -> dict:
     renders = renders_of(db, product_id)
     lead = lead_id(renders)
     rooms = _rooms(db, renders)
-    return product_summary(p, renders) | {
+    return product_summary(p, renders, tag_of(db)) | {
         "repeat_in": p.repeat_in,
         "design": p.design_json,
         "design_size": [p.design_w, p.design_h],
         "resolution": resolution(
-            p.kind, p.design_w, p.design_h, p.repeat_in or float(setting(db, "pattern_repeat_in"))
+            p.kind, p.design_w, p.design_h, p.repeat_in or float(get_setting(db, "pattern_repeat_in"))
         ),
         "gaps": p.gaps_json,
-        # per shop, whether its measuring guide is in Drive; None when the product has none to show
-        "guides": {k: bool(p.guides_json.get(k, {}).get("drive_file_id")) for k in GUIDE_SPECS}
-        if has_guides(p) and p.cleared_at is None
-        else None,
+        # per shop with a measuring guide, whether it's in Drive; None when the product has none to show
+        "guides": guides_shown(p),
         "renders": [render_view(db, p, r, renders, lead, rooms.get(r.mockup_id)) for r in renders],
         # the Shopify draft: its link in the admin, its last error, and whether Save has Shopify work left
         "shopify": shopify_draft.view(p, renders, shopify_draft.connection(db)),
     }
 
 
+def guides_shown(p: Product) -> dict[str, bool] | None:
+    """The product's measuring guides on its page, and whether each is in Drive."""
+    if not has_guides(p) or p.cleared_at is not None:
+        return None
+    data_dir = get_settings().data_dir
+    has = [k for k in GUIDE_SPECS if k in p.guides_json or guide_template(data_dir, p.workspace_id, k)]
+    return {k: bool(p.guides_json.get(k, {}).get("drive_file_id")) for k in has} or None
+
+
 def list_products(db: Session, q: str = "") -> list[dict]:
-    """Every product, newest first (cleared ones stay listed, HANDOVER §7.2), searched by SKU or name with `q`. The
-    slots' counts are read from their status and decision alone, not whole render rows."""
+    """The workspace's every product, newest first (cleared ones stay listed, HANDOVER §7.2), searched by SKU or name
+    with `q`. The slots' counts are read from their status and decision alone, not whole render rows."""
     rows = list(db.scalars(select(Product).order_by(Product.id.desc())))
     if q:
         ql = q.lower()
@@ -993,14 +1009,15 @@ def list_products(db: Session, q: str = "") -> list[dict]:
     if rows:
         for r in db.execute(select(Render.product_id, Render.status, Render.decision)):
             renders.setdefault(r.product_id, []).append(r)
-    return [product_summary(p, renders.get(p.id, [])) for p in rows]
+    return [product_summary(p, renders.get(p.id, []), tag_of(db)) for p in rows]
 
 
 # --- Save --------------------------------------------------------------------------------------------------------
 
 
 def drive_connection(db: Session) -> DriveConnection | None:
-    return db.scalars(select(DriveConnection).order_by(DriveConnection.id.desc())).first()
+    """The workspace's own: never another's."""
+    return db.scalar(select(DriveConnection))
 
 
 def writer_for(conn: DriveConnection) -> DriveWriter:
@@ -1076,10 +1093,10 @@ def copy_writer(copy_ai: Callable, design: np.ndarray) -> shopify_text.CopyWrite
     return shopify_text.CopyWriter(copy_ai, resize_long_side(design, choose.MAX_DESIGN_SIDE))
 
 
-def write_text(product_id: int, data_dir: Path, shopify_for: Callable, copy_ai: Callable) -> bool:
+def write_text(ws: int, product_id: int, data_dir: Path, shopify_for: Callable, copy_ai: Callable) -> bool:
     """The worker's background job once the rooms are picked: the product's Shopify text, so Save needn't wait for it.
     Returns whether there was any to write: not without Shopify connected, or for a product that gets no draft."""
-    with session() as db:
+    with session(ws) as db:
         p = db.get(Product, product_id)
         if p is None or not shopify_draft.gets_draft(p, shopify_draft.connection(db)):
             return False
@@ -1089,12 +1106,13 @@ def write_text(product_id: int, data_dir: Path, shopify_for: Callable, copy_ai: 
     log.info(
         "text of product %s: %s",
         product_id,
-        shopify_draft.write_text(product_id, shopify_for, copy_writer(copy_ai, design)),
+        shopify_draft.write_text(ws, product_id, shopify_for, copy_writer(copy_ai, design)),
     )
     return True
 
 
 def save_product(
+    ws: int,
     product_id: int,
     data_dir: Path,
     writer_for: Callable[[DriveConnection], DriveWriter],
@@ -1116,7 +1134,7 @@ def save_product(
     whose Drive folder was made while Shopify was connected. A Shopify failure never undoes Drive: the product is saved,
     and its error says what's left for Save again to finish. `copy_ai` makes the AI provider that writes its text
     (api/shopify_text.py), which sees the design at most MAX_DESIGN_SIDE on the long side."""
-    with session() as db:
+    with session(ws) as db:
         p = _product(db, product_id)
         if p.status != "saving":
             return "not saving"
@@ -1133,7 +1151,7 @@ def save_product(
         design = load_design(data_dir, p)
         conn = drive_connection(db)
         kind, folder_base, output = p.kind, f"{p.sku}{FOLDER_DASH}{p.name}", conn.output_folder_id
-        fmt = setting(db, "export_format")  # webp or jpg (Settings › Exports)
+        fmt = get_setting(db, "export_format")  # webp or jpg (Settings › Exports)
         writer = writer_for(conn)
         work, left = [], []
         for r in todo:
@@ -1148,15 +1166,17 @@ def save_product(
             p.status, p.error = "review", f"Save failed: {_cant_finish(left)}."
             audit(db, p.saved_by or "admin", "product.save_failed", "product", product_id, error=p.error)
             return "failed"
-        guides = [k for k in GUIDE_SPECS if has_guides(p) and not p.guides_json.get(k, {}).get("drive_file_id")]
+        # a shop without a template gets no guide (WORKSPACES_PLAN.md)
+        guides = {k: t for k in GUIDE_SPECS if has_guides(p) and (t := guide_template(data_dir, ws, k))}
+        guides = {k: t for k, t in guides.items() if not p.guides_json.get(k, {}).get("drive_file_id")}
         alone = not (p.design_export_json or {}).get("drive_file_id")  # the design on its own, not in Drive yet
     out = export_dir(data_dir, product_id)
     try:
-        for platform in guides:
+        for platform, template in guides.items():
             spec, name = GUIDE_SPECS[platform], f"{GUIDE_NAME}.{fmt}"
-            with session() as db:
+            with session(ws) as db:
                 p = db.get(Product, product_id)
-                data = encode_for(spec, _guide(db, p, platform, design, spec.width), fmt)
+                data = encode_for(spec, _guide(db, p, template, design, spec.width), fmt)
                 path = out / platform.capitalize() / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
@@ -1169,7 +1189,7 @@ def save_product(
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
             h, w = image.shape[:2]
-            with session() as db:
+            with session(ws) as db:
                 db.get(Product, product_id).design_export_json = {
                     "name": DESIGN_EXPORT,
                     "width": w,
@@ -1181,7 +1201,7 @@ def save_product(
             directory = mockup_dir(data_dir, mockup_id)
             plate = None
             for platform, spec in (("etsy", ETSY_SHAPES[shape]), ("shopify", SHOPIFY)):
-                with session() as db:
+                with session(ws) as db:
                     done = db.get(Render, rid).exports_json.get(platform, {})
                 if done.get("drive_file_id"):
                     continue  # in Drive already: never exported again
@@ -1196,10 +1216,10 @@ def save_product(
                 path.write_bytes(data)
                 record = {"name": name, "version": version, "box": crops[platform], "width": spec.width}
                 record |= {"height": spec.height, "bytes": len(data), "drive_file_id": None}
-                with session() as db:
+                with session(ws) as db:
                     r = db.get(Render, rid)
                     r.exports_json = r.exports_json | {platform: record}
-        with session() as db:
+        with session(ws) as db:
             p = db.get(Product, product_id)
             drive = dict(p.drive_json or {})
             if not drive.get("folder_id"):
@@ -1218,27 +1238,27 @@ def save_product(
         for sub in ("etsy", "shopify"):
             if not drive.get(sub):
                 drive[sub] = writer.create_folder("Etsy" if sub == "etsy" else "Shopify", drive["folder_id"])
-                with session() as db:
+                with session(ws) as db:
                     db.get(Product, product_id).drive_json = dict(drive)
         for platform in guides:
-            with session() as db:
+            with session(ws) as db:
                 record = dict(db.get(Product, product_id).guides_json[platform])
             data = (out / platform.capitalize() / record["name"]).read_bytes()
             mime = FORMATS[Path(record["name"]).suffix[1:]]
             record["drive_file_id"] = writer.upload(record["name"], drive[platform], data, mime)
-            with session() as db:
+            with session(ws) as db:
                 p = db.get(Product, product_id)
                 p.guides_json = p.guides_json | {platform: record}
         if alone:
-            with session() as db:
+            with session(ws) as db:
                 record = dict(db.get(Product, product_id).design_export_json)
             data = (out / "Shopify" / record["name"]).read_bytes()
             record["drive_file_id"] = writer.upload(record["name"], drive["shopify"], data, FORMATS["webp"])
-            with session() as db:
+            with session(ws) as db:
                 db.get(Product, product_id).design_export_json = record
         for rid, *_ in work:
             for platform in ("etsy", "shopify"):
-                with session() as db:
+                with session(ws) as db:
                     record = dict(db.get(Render, rid).exports_json[platform])
                 if record.get("drive_file_id"):
                     continue
@@ -1246,22 +1266,22 @@ def save_product(
                 data = (out / folder / record["name"]).read_bytes()
                 mime = FORMATS[Path(record["name"]).suffix[1:]]
                 record["drive_file_id"] = writer.upload(record["name"], drive[platform], data, mime)
-                with session() as db:
+                with session(ws) as db:
                     r = db.get(Render, rid)
                     r.exports_json = r.exports_json | {platform: record}
     except (DriveWriteError, ProductError, OSError) as e:
         log.warning("save of product %s failed: %s", product_id, e)
-        with session() as db:
+        with session(ws) as db:
             p = db.get(Product, product_id)
             p.status, p.error = "review", f"Save failed: {e}"[:2000]
             audit(db, p.saved_by or "admin", "product.save_failed", "product", product_id, error=str(e)[:500])
         return "failed"
-    with session() as db:
+    with session(ws) as db:
         db.get(Product, product_id).saved_at = now()  # in Drive: Shopify's step can't undo that
     note = None
     if shopify_for:
-        note = shopify_draft.run(product_id, data_dir, shopify_for, copy_writer(copy_ai, design))
-    with session() as db:
+        note = shopify_draft.run(ws, product_id, data_dir, shopify_for, copy_writer(copy_ai, design))
+    with session(ws) as db:
         p = db.get(Product, product_id)
         p.status = "saved"
         said = [f"Saved the others, but {_cant_finish(left)}." if left else None, note]  # those stay "Partly saved"
@@ -1294,8 +1314,22 @@ def drive_done(renders: list[Render]) -> bool:
     return any(map(in_drive, renders)) and not any(map(to_save, renders))
 
 
-def preview_path(data_dir: Path, product_id: int, name: str) -> Path | None:
-    if not PREVIEW_NAME.match(name):
+def preview_path(db: Session, data_dir: Path, product_id: int, name: str) -> Path | None:
+    """A product's preview by the name the browser knows it by (render_view, swap_choices). The slot, and in Swap the
+    room, are looked up by the numbers in it and must be the product's and the workspace's: the file on disk goes by
+    their internal ids."""
+    named = PREVIEW_NAME.match(name)
+    if not named:
         return None
-    path = render_dir(data_dir, product_id) / name
+    slot, version, try_slot, room, rest = named.groups()
+    r = by_number(db, Render, int(slot or try_slot))
+    if r is None or r.product_id != product_id:
+        return None
+    if slot:
+        on_disk = f"{r.id}-{version}.jpg"
+    elif m := by_number(db, Mockup, int(room)):
+        on_disk = f"try-{r.id}-{m.id}-{rest}.jpg"
+    else:
+        return None
+    path = render_dir(data_dir, product_id) / on_disk
     return path if path.is_file() else None

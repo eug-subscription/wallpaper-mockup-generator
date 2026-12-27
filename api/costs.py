@@ -18,8 +18,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from api.db import session
-from api.models import AICall, AuditLog, Mockup, Product, Setting, now
+from api.db import session, setting_row
+from api.models import FUNKY, AICall, AuditLog, Mockup, Product, Setting, now
 from api.settings import get_settings
 from api.storage import cache_dir
 from engine.ai import AIError, KieProvider
@@ -38,14 +38,16 @@ CHAT_CREDITS = 0.2  # an average chat answer, for the estimate only (a described
 BALANCE_TTL = 300.0
 
 
-def meter(purpose: str, *, mockup_id: int | None = None, product_id: int | None = None) -> Callable[[dict], None]:
-    """A meter for the AI clients that records each paid call for `purpose`. A call that can't be recorded is
-    logged and the job carries on: the answer has been paid for either way."""
+def meter(
+    ws: int, purpose: str, *, mockup_id: int | None = None, product_id: int | None = None
+) -> Callable[[dict], None]:
+    """A meter for the AI clients that records each paid call for `purpose`, as the workspace's. A call that can't be
+    recorded is logged and the job carries on: the answer has been paid for either way."""
 
     def record(charge: dict) -> None:
         ref = charge.get("ref")
         try:
-            with session() as db:
+            with session(ws) as db:
                 db.add(
                     AICall(
                         provider=charge["provider"],
@@ -82,15 +84,17 @@ def _image_credits(long_side: int) -> float:
 
 
 def estimate_past(db: Session, data_dir: Path) -> int:
-    """Once: one estimated row per cached paid answer older than the first recorded call, dated by its file.
+    """Once, for Funky, the only shop with calls from before recording began (in FUNKY's session): one estimated row
+    per cached paid answer older than the first recorded call, dated by its file.
     Chat answers (.json) at an average price, edited photos (.png) by their size, SAM 3 masks (.npz) at fal.ai's
     price. Calls whose answers were lost from the cache aren't counted. Returns the rows added."""
-    if db.get(Setting, ESTIMATED_KEY) is not None:
+    if setting_row(db, ESTIMATED_KEY) is not None:
         return 0
     first = db.scalar(select(func.min(AICall.at)).where(AICall.estimated.is_(False)))
     until = min(now(), _aware(first)) if first else now()
     rows = []
-    for path in sorted(cache_dir(data_dir, "ai").glob("*")) + sorted(cache_dir(data_dir, "sam3").glob("*.npz")):
+    answers, masks = (cache_dir(data_dir, FUNKY, kind) for kind in ("ai", "sam3"))
+    for path in sorted(answers.glob("*")) + sorted(masks.glob("*.npz")):
         at = datetime.fromtimestamp(path.stat().st_mtime, UTC)
         if at >= until:
             continue
@@ -123,7 +127,7 @@ def estimate_past(db: Session, data_dir: Path) -> int:
 
 def recording_since(db: Session) -> datetime:
     """When calls began to be recorded: the estimate's end, else the first recorded call, else now."""
-    s = db.get(Setting, ESTIMATED_KEY)
+    s = setting_row(db, ESTIMATED_KEY)
     if s is not None:
         return datetime.fromisoformat(s.value_json["until"])
     first = db.scalar(select(func.min(AICall.at)).where(AICall.estimated.is_(False)))
@@ -203,9 +207,9 @@ def images_saved(db: Session, after: datetime, end: datetime) -> int:
 
 
 def summary(db: Session, period: str, today: date | None = None) -> dict:
-    """The Costs page for a period: totals by provider, spend per day (per month on a long All time), what it went
-    on, activity, unit costs, and the spend by model and image size (the Details drawer). Unit costs are measured on
-    recorded calls only, against the activity since recording began, so the estimate never skews them."""
+    """The workspace's Costs page for a period: totals by provider, spend per day (per month on a long All time), what
+    it went on, activity, unit costs, and the spend by model and image size (the Details drawer). Unit costs are
+    measured on recorded calls only, against the activity since recording began, so the estimate never skews them."""
     today = today or datetime.now(TZ).date()
     first_at = db.scalar(select(func.min(AICall.at)))
     first_day = _aware(first_at).astimezone(TZ).date() if first_at else None
@@ -268,7 +272,7 @@ def summary(db: Session, period: str, today: date | None = None) -> dict:
     def per(usd: float, n: int) -> float | None:
         return _usd(usd / n) if n else None
 
-    estimate = db.get(Setting, ESTIMATED_KEY)
+    estimate = setting_row(db, ESTIMATED_KEY)
     return {
         "period": period,
         "first_day": first.isoformat(),
@@ -320,7 +324,7 @@ def main() -> None:
     if sys.argv[1:] != ["estimate"]:
         sys.exit("usage: python -m api.costs estimate")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    with session() as db:
+    with session(FUNKY) as db:
         n = estimate_past(db, get_settings().data_dir)
     log.info("cost estimate: %d past calls counted", n)
 

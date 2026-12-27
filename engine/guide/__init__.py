@@ -1,7 +1,8 @@
 """The "How to measure your wall" image: a product's design inside the four walls of a ready-made template.
 
-One template per shop (`etsy.png`, Lotus Wallpapers; `shopify.png`, Funky Designs), drawn once by
-`scripts/guide_template.py`. Each is complete except for the wallpaper, which is transparent, so the design is laid
+One template per shop name, drawn once by `scripts/guide_template.py`; each workspace has its own (api/storage.py
+guide_template). The two here (`etsy.png`, Lotus Wallpapers; `shopify.png`, Funky Designs) are Funky's, copied to its
+workspace as the API starts. Each is complete except for the wallpaper, which is transparent, so the design is laid
 under it. No AI: the design is only resized, tiled and cropped.
 """
 
@@ -15,19 +16,24 @@ from engine.prep.geometry import DEFAULT_CEILING_IN
 from engine.render.pattern import DEFAULT_REPEAT_IN, warp_tiled
 
 PLATFORMS = ("etsy", "shopify")
+FUNKYS = {platform: Path(__file__).parent / f"{platform}.png" for platform in PLATFORMS}
 # Each wall's wallpaper in the template, as x0, y0, x1, y1 px: standard, multiple, door and window, sloped
 WALLS = ((177, 652, 1052, 1185), (1380, 654, 2214, 1253), (175, 1620, 1051, 2153), (1430, 1620, 2307, 2154))
 # The standard wall is drawn 8 ft high (the app's default ceiling), so about 13 ft wide; patterns use its scale
 PX_PER_IN = (WALLS[0][3] - WALLS[0][1]) / DEFAULT_CEILING_IN
 
 
-@lru_cache
-def template(platform: str) -> np.ndarray:
-    """The shop's template, BGRA."""
-    img = cv2.imread(str(Path(__file__).parent / f"{platform}.png"), cv2.IMREAD_UNCHANGED)
+@lru_cache(maxsize=2)  # 25 MB each
+def _read(path: Path, _changed: int) -> np.ndarray:
+    img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
     if img is None:
-        raise FileNotFoundError(f"no measuring guide template for {platform}")
+        raise FileNotFoundError(f"no measuring guide template at {path.name}")
     return img
+
+
+def template(path: Path) -> np.ndarray:
+    """A shop's template, BGRA."""
+    return _read(path, path.stat().st_mtime_ns)
 
 
 def cover(design: np.ndarray, w: int, h: int) -> np.ndarray:
@@ -49,9 +55,9 @@ def tiled(design: np.ndarray, w: int, h: int, repeat_in: float) -> np.ndarray:
     return warp_tiled(tile, np.diag([rep / tw, rep / tw, 1.0]), (w, h))
 
 
-def measure_guide(platform: str, design: np.ndarray, kind: str, repeat_in: float | None, side: int) -> np.ndarray:
-    """The shop's guide with this design on its walls, side × side px, BGR."""
-    tpl = template(platform)
+def measure_guide(path: Path, design: np.ndarray, kind: str, repeat_in: float | None, side: int) -> np.ndarray:
+    """The guide of the shop whose template is at `path`, with this design on its walls, side × side px, BGR."""
+    tpl = template(path)
     under = np.zeros((*tpl.shape[:2], 3), np.uint8)
     for x0, y0, x1, y1 in WALLS:
         w, h = x1 - x0, y1 - y0

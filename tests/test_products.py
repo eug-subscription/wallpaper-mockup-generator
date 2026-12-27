@@ -3,6 +3,9 @@ renders -> review actions -> Save, and a Save retried after a failed upload. Job
 queued them."""
 
 import io
+import shutil
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
@@ -15,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api import db as dbmod
-from api import products, queue
+from api import products, queue, workspaces
 from api.drive_write import DriveWriteError, encrypt
 from api.main import app
 from api.models import AuditLog, DriveConnection, Mockup, Product, Render, now
@@ -29,9 +32,19 @@ from worker import jobs
 W, H = 800, 600
 
 
-def synthetic_room(directory, grey: int, shot: str = "wide") -> None:
+BUILT = tempfile.TemporaryDirectory(prefix="rooms-")  # each synthetic room, made once a run and copied
+
+
+def synthetic_room(directory, grey: int) -> None:
     """A frontal wall from (100, 50) to (700, 550), 8 ft high, with a sofa in front: template, plate, preview."""
-    directory.mkdir(parents=True, exist_ok=True)
+    built = Path(BUILT.name) / str(grey)
+    if not built.is_dir():
+        build_room(built, grey)
+    shutil.copytree(built, directory, dirs_exist_ok=True)
+
+
+def build_room(directory, grey: int) -> None:
+    directory.mkdir(parents=True)
     plate = np.full((H, W, 3), 90, np.uint8)
     plate[50:550, 100:700] = grey
     alpha = np.zeros((H, W), np.float32)
@@ -103,20 +116,23 @@ def app_env(env, monkeypatch):  # noqa: F811
     monkeypatch.setenv("APP_ENCRYPTION_KEY", key)
     get_settings.cache_clear()
     jobs_queued = []
-    monkeypatch.setattr(queue, "enqueue_select", lambda pid: jobs_queued.append(("select", pid)))
+    monkeypatch.setattr(queue, "enqueue_select", lambda ws, pid, n: jobs_queued.append(("select", pid)))
     monkeypatch.setattr(
-        queue, "enqueue_render", lambda rid, v, full=False: jobs_queued.append(("render", rid, v, full))
+        queue, "enqueue_render", lambda ws, rid, v, n, full=False: jobs_queued.append(("render", rid, v, full))
     )
-    monkeypatch.setattr(queue, "enqueue_save", lambda pid: jobs_queued.append(("save", pid)))
-    monkeypatch.setattr(queue, "enqueue_try", lambda rid, mid: jobs_queued.append(("try", rid, mid)))
+    monkeypatch.setattr(queue, "enqueue_save", lambda ws, pid, n: jobs_queued.append(("save", pid)))
+    monkeypatch.setattr(queue, "enqueue_try", lambda ws, rid, mid, n: jobs_queued.append(("try", rid, mid)))
     for module in (queue, jobs):
-        monkeypatch.setattr(module, "enqueue_squares", lambda pid: jobs_queued.append(("squares", pid)))
-    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: jobs_queued.append(("text", pid)))
+        monkeypatch.setattr(module, "enqueue_squares", lambda ws, pid, n: jobs_queued.append(("squares", pid)))
+    monkeypatch.setattr(jobs, "enqueue_text", lambda ws, pid, n: jobs_queued.append(("text", pid)))
     monkeypatch.setattr(queue, "settle_text", lambda pid, sleep: None)
-    monkeypatch.setattr(jobs, "enqueue_render", lambda rid, v, full=False: jobs_queued.append(("render", rid, v, full)))
+    monkeypatch.setattr(
+        jobs, "enqueue_render", lambda ws, rid, v, n, full=False: jobs_queued.append(("render", rid, v, full))
+    )
     ai = FakeAI()
-    monkeypatch.setattr(jobs, "ai_provider", lambda meter=None: ai)
+    monkeypatch.setattr(jobs, "ai_provider", lambda ws, meter=None: ai)
     data_dir = env / "data"
+    workspaces.bring_funkys_files(data_dir)  # its measuring guides
     approved = {"state": "ready", "approved_at": now(), "approved_by": "owner", "width": W, "height": H}
     approved["prepared_at"] = now()
     rooms = {}
@@ -138,7 +154,7 @@ def app_env(env, monkeypatch):  # noqa: F811
         mid = add(drive_file_id=f"m{k}", name=f"For murals/{k}.png", **approved)
         synthetic_room(data_dir / "mockups" / str(mid), grey)
         rooms[mid] = room(room_type=kind)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         for mid, r in rooms.items():
             s.get(Mockup, mid).descriptor_json = {"room": r}
     client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": "owner@example.com"})
@@ -235,7 +251,7 @@ def test_a_long_reason_from_the_model_is_cut(app_env, monkeypatch):
         lambda prompt, schema: {"ratings": [x | {"reason": "x" * 1500} for x in asked(prompt, schema)["ratings"]]},
     )
     p = new_product(client, run)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         reasons = [
             r.reason
             for r in s.scalars(select(Render).where(Render.product_id == p["id"], Render.mockup_id.is_not(None)))
@@ -270,7 +286,7 @@ def test_turned_design(app_env):
     assert (data_dir / "designs" / str(p["id"]) / "design.png").read_bytes() == design_png()
     assert p["design_size"] == [900, 450] and p["status"] == "review"
     assert all(r["status"] in ("done", "empty") for r in p["renders"]), [r["error"] for r in p["renders"]]
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         turned = products.load_design(data_dir, s.get(Product, p["id"]))
     upright = cv2.imdecode(np.frombuffer(design_png(), np.uint8), cv2.IMREAD_COLOR)
     assert np.array_equal(turned, np.rot90(upright, k=-1))  # a quarter turn clockwise
@@ -350,11 +366,11 @@ def test_rename(app_env):
     assert r.status_code == 200 and (r.json()["sku"], r.json()["name"]) == ("EM2", "Summer sea")
     assert client.post(f"/products/{pid}/rename", json={"sku": "EM2", "name": " "}).status_code == 409
     assert client.post(f"/products/{pid}/rename", json={"sku": "E" * 65, "name": "x"}).status_code == 409
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Product, pid).drive_json = {"folder_id": "f1", "folder_name": "EM2 – Summer sea"}  # a failed Save
     r = client.post(f"/products/{pid}/rename", json={"sku": "EM3", "name": "Waves"})
     assert r.status_code == 409 and client.get(f"/products/{pid}").json()["sku"] == "EM2"
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert s.scalar(select(AuditLog).where(AuditLog.action == "product.rename")).data_json["sku"] == "EM2"
 
 
@@ -371,7 +387,9 @@ def test_try_again_after_picking_failed(app_env):
     ai.describe = outage
     with pytest.raises(AIError):
         run()
-    jobs.on_select_failure(SimpleNamespace(args=[pid]), None, AIError, AIError("chat failed on every model"), None)
+    jobs.on_select_failure(
+        SimpleNamespace(args=[pid], kwargs={}), None, AIError, AIError("chat failed on every model"), None
+    )
     p = client.get(f"/products/{pid}").json()
     assert p["status"] == "failed" and p["error"].startswith("Picking the rooms failed") and not p["renders"]
 
@@ -384,7 +402,7 @@ def test_try_again_after_picking_failed(app_env):
     assert [r["slot"] for r in p["renders"]] == list(range(1, 11))  # one set of slots, not two
     assert all(r["status"] == "done" for r in p["renders"]), [r["error"] for r in p["renders"]]
     assert client.post(f"/products/{pid}/retry").status_code == 409  # only a product whose picking failed
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert s.scalar(select(AuditLog).where(AuditLog.action == "product.retry")) is not None
 
 
@@ -448,7 +466,7 @@ def test_review_actions(app_env):
     n = len([x for x in p2["renders"] if x["status"] == "done" and x["decision"] == "pending"])
     after = client.post(f"/products/{pid}/approve-all").json()
     assert sum(x["decision"] == "approved" for x in after["renders"]) == n
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         actions = {a.action for a in s.query(AuditLog)}
     assert {"product.create", "render.move", "render.swap", "render.rejected", "product.approve_all"} <= actions
 
@@ -493,7 +511,7 @@ def test_a_swap_preview_whose_job_dies_is_marked_failed(app_env):
     assert client.post(f"/renders/{second['id']}/try", json={"mockup_ids": [pick]}).json()["queued"] == [pick]
     # the job is lost; RQ runs its failure callback, or the errors watch does for a killed one
     assert jobs.ON_FAILURE["try_room"] is jobs.on_try_failure
-    jobs.on_try_failure(SimpleNamespace(args=(second["id"], pick)), None, None, "killed", None)
+    jobs.on_try_failure(SimpleNamespace(args=(second["id"], pick), kwargs={"workspace": 1}), None, None, "killed", None)
     listed = client.get(f"/renders/{second['id']}/choices").json()["choices"]
     choice = next(c for c in listed if c["mockup_id"] == pick)
     assert choice["failed"] and choice["try"] is None
@@ -501,7 +519,7 @@ def test_a_swap_preview_whose_job_dies_is_marked_failed(app_env):
 
 
 def connect_drive(key: str) -> None:
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.add(
             DriveConnection(
                 google_email="shop@example.com",
@@ -557,7 +575,7 @@ def test_save_to_drive(app_env, monkeypatch):
     assert shop.size == (2048, 2048)
     history = client.get("/products").json()["products"]
     assert history[0]["id"] == pid and history[0]["drive_url"].endswith("folder-1")
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert s.get(Product, pid).saved_by == "owner@example.com"
         assert all(r.exports_json["etsy"]["drive_file_id"] for r in s.query(Render) if r.decision == "approved")
 
@@ -604,11 +622,11 @@ def test_save_finishes_a_half_saved_image(app_env, monkeypatch):
     assert half["saved"] and half["to_save"]
     assert client.post(f"/renders/{one['id']}/decision", json={"decision": "rejected"}).status_code == 409  # fixed
 
-    with dbmod.session() as s:  # its room taken out of the library: it can't be finished, and Save says why
+    with dbmod.session(1) as s:  # its room taken out of the library: it can't be finished, and Save says why
         s.get(Mockup, one["mockup_id"]).state = "excluded"
     r = client.post(f"/products/{pid}/save")
     assert r.status_code == 409 and "can't be finished" in r.json()["detail"]
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, one["mockup_id"]).state = "ready"
 
     assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
@@ -652,7 +670,7 @@ def test_a_product_saved_before_the_guides_gets_none(app_env, monkeypatch):
     client, run, _, _, key = app_env
     p = new_product(client, run)
     pid = p["id"]
-    with dbmod.session() as s:  # its Drive folders made by an earlier version, which had no guides
+    with dbmod.session(1) as s:  # its Drive folders made by an earlier version, which had no guides
         s.get(Product, pid).drive_json = {"folder_id": "f", "folder_name": "EM1", "etsy": "fe", "shopify": "fs"}
     client.post(f"/renders/{p['renders'][0]['id']}/decision", json={"decision": "approved"})
     connect_drive(key)
@@ -679,7 +697,7 @@ def test_save_checks_the_rooms(app_env, monkeypatch):
     connect_drive(key)
     drive = FakeDrive()
     monkeypatch.setattr(products, "writer_for", lambda conn: drive)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, a["mockup_id"]).prepared_at = now()  # prepared again (a fix) after the image was made
         s.get(Mockup, b["mockup_id"]).state = "excluded"
         s.get(Render, c["id"]).mockup_id = None  # its photo was deleted from Drive, and the mockup with it
@@ -701,7 +719,7 @@ def test_save_checks_the_rooms(app_env, monkeypatch):
     client.post(f"/renders/{a['id']}/decision", json={"decision": "approved"})
     for x in (b, c):
         client.post(f"/renders/{x['id']}/decision", json={"decision": "rejected"})
-    with dbmod.session() as s:  # a re-render from a room taken out of the library since fails too
+    with dbmod.session(1) as s:  # a re-render from a room taken out of the library since fails too
         s.get(Mockup, d["mockup_id"]).approved_at = None
     client.post(f"/renders/{d['id']}/adjust", json={"offset": [0, -1]})
     run()
@@ -710,7 +728,7 @@ def test_save_checks_the_rooms(app_env, monkeypatch):
     client.post(f"/renders/{d['id']}/decision", json={"decision": "rejected"})
 
     assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
-    with dbmod.session() as s:  # prepared again after Save was pressed, before its job ran
+    with dbmod.session(1) as s:  # prepared again after Save was pressed, before its job ran
         s.get(Mockup, a["mockup_id"]).prepared_at = now()
     run()
     p = client.get(f"/products/{pid}").json()
@@ -746,7 +764,7 @@ def test_save_says_which_half_saved_image_it_cant_finish(app_env, monkeypatch):
     )
 
     assert client.post(f"/products/{pid}/save").json()["status"] == "saving"
-    with dbmod.session() as s:  # taken out of the library after Save was pressed, before its job ran
+    with dbmod.session(1) as s:  # taken out of the library after Save was pressed, before its job ran
         s.get(Mockup, one["mockup_id"]).state = "excluded"
     run()
     p = client.get(f"/products/{pid}").json()
@@ -773,7 +791,7 @@ def test_a_change_in_review_clears_the_save_message(app_env, monkeypatch):
     client.post(f"/products/{pid}/save")
     run()
     client.post(f"/renders/{two['id']}/decision", json={"decision": "approved"})
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, two["mockup_id"]).prepared_at = now()
     r = client.post(f"/products/{pid}/save").json()
     assert r["status"] == "saved" and r["error"].startswith("Nothing was saved")
@@ -792,7 +810,7 @@ def test_a_room_prepared_again_is_framed_again(app_env, monkeypatch):
     client.post(f"/renders/{d['id']}/decision", json={"decision": "approved"})
     connect_drive(key)
     monkeypatch.setattr(products, "writer_for", lambda conn: FakeDrive())
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         r = s.get(Render, d["id"])
         box = r.params_json["close_up"]
         old = {"close_up": [0.0, 0.0, 0.25, 0.25], "crops": {"shopify": {"box": [0.0, 0.0, 0.1, 0.1]}}}
@@ -800,7 +818,7 @@ def test_a_room_prepared_again_is_framed_again(app_env, monkeypatch):
         s.get(Mockup, d["mockup_id"]).prepared_at = now()
     assert client.post(f"/products/{p['id']}/save").json()["error"].startswith("Nothing was saved")
     run()
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         params = s.get(Render, d["id"]).params_json
     assert params["close_up"] == box and "crops" not in params
 
@@ -822,7 +840,9 @@ def test_a_full_size_view_that_fails_is_told(app_env, monkeypatch):
     client.post(f"/renders/{r['id']}/full")
     with pytest.raises(RuntimeError):
         run()  # the job fails, so it shows under the bell; RQ then runs its failure callback
-    jobs.on_render_failure(SimpleNamespace(args=(r["id"], r["version"], True)), None, RuntimeError, "oom", None)
+    jobs.on_render_failure(
+        SimpleNamespace(args=(r["id"], r["version"], True), kwargs={"workspace": 1}), None, RuntimeError, "oom", None
+    )
 
     def view():
         return next(x for x in client.get(f"/products/{p['id']}").json()["renders"] if x["id"] == r["id"])
@@ -834,7 +854,7 @@ def test_a_full_size_view_that_fails_is_told(app_env, monkeypatch):
     run()
     assert view()["full"] and not view()["full_failed"]
 
-    with dbmod.session() as s:  # its room gone from the library
+    with dbmod.session(1) as s:  # its room gone from the library
         s.get(Render, r["id"]).mockup_id = None
     res = client.post(f"/renders/{r['id']}/full")
     assert res.status_code == 409 and res.json()["detail"] == "its room was removed from the library"
@@ -845,7 +865,7 @@ def test_room_images_carry_their_version(app_env):
     # was prepared again they kept showing its old plate (codebase review W5)
     client, run, *_ = app_env
     r = next(x for x in new_product(client, run)["renders"] if x["status"] == "done")
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         stamp = products.prepared_stamp(s.get(Mockup, r["mockup_id"]))
     assert stamp and r["room_prepared_at"] == stamp
     assert r["alternatives"] and all(c["prepared_at"] for c in r["alternatives"])
@@ -854,7 +874,7 @@ def test_room_images_carry_their_version(app_env):
 def test_products_list_has_every_product(app_env):
     # the list used to stop at the newest 200, so older products vanished from it, its search and its tab counts
     client, run, *_ = app_env
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         for i in range(205):
             s.add(Product(sku=f"OLD-{i}", name=f"Design {i}", kind="mural", design_file="", design_w=1, design_h=1))
     p = new_product(client, run)
@@ -887,13 +907,13 @@ def test_default_crops_keep_a_pet_whole(app_env, monkeypatch):
     monkeypatch.setenv("FAL_KEY", "test")
     get_settings.cache_clear()
     monkeypatch.setattr(jobs, "FalSam3", lambda *a, **k: sam)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         first = s.scalars(select(Mockup).order_by(Mockup.id)).first()
         first.descriptor_json = {"room": first.descriptor_json["room"] | {"pets": ["cat"]}}
         cat_room = first.id
     p = new_product(client, run)
     assert sam.prompts == ["cat"]  # one call, only for the room with a pet
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         subjects = s.get(Mockup, cat_room).descriptor_json["subjects"]
         assert subjects == [{"kind": "cat", "box": [0.01, 0.8, 0.07, 0.15]}]
         r = s.scalars(select(Render).where(Render.product_id == p["id"], Render.mockup_id == cat_room)).first()
@@ -923,20 +943,20 @@ def test_clean_up_after_30_days(app_env, monkeypatch):
     run()
     unsaved = new_product(client, run, sku="EM2")
     busy = new_product(client, run, sku="EM3")
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Product, busy["id"]).status = "rendering"
     design = data_dir / "designs" / str(pid) / "design.png"
     renders, exports = data_dir / "renders" / str(pid), data_dir / "exports" / str(pid)
     assert design.is_file() and any(renders.iterdir()) and any(exports.rglob("*.webp"))
     uploads = len(drive.uploads)
 
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert cleanup.clear_old(s, data_dir)["cleared"] == []  # all made today
     later = now() + timedelta(days=31)
-    with dbmod.session() as s:  # someone changed a slot of the unsaved one 20 days from now: it stays
+    with dbmod.session(1) as s:  # someone changed a slot of the unsaved one 20 days from now: it stays
         r = s.scalars(select(Render).where(Render.product_id == unsaved["id"])).first()
         s.execute(update(Render).where(Render.id == r.id).values(updated_at=now() + timedelta(days=20)))
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         result = cleanup.clear_old(s, data_dir, at=later)
     assert result["cleared"] == [pid] and result["freed_mb"] > 0
 
@@ -960,10 +980,10 @@ def test_clean_up_after_30_days(app_env, monkeypatch):
         assert r.status_code == 409 and "cleared" in r.json()["detail"], (path, r.text)
     assert len(drive.uploads) == uploads  # Drive untouched: the stand-in has no other calls to make
 
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert s.scalars(select(AuditLog).where(AuditLog.action == "product.cleared")).one().entity_id == pid
         assert cleanup.clear_old(s, data_dir, at=later)["cleared"] == []  # once only
-    with dbmod.session() as s:  # 30 days after that change, the unsaved one goes too; a busy one never does
+    with dbmod.session(1) as s:  # 30 days after that change, the unsaved one goes too; a busy one never does
         result = cleanup.clear_old(s, data_dir, at=now() + timedelta(days=51))
     assert result["cleared"] == [unsaved["id"]]
     assert (data_dir / "designs" / str(busy["id"]) / "design.png").is_file()
@@ -981,10 +1001,10 @@ def test_clean_up_one_product_at_a_time(app_env):
     a, b, c = (new_product(client, run, sku=sku)["id"] for sku in ("EM1", "EM2", "EM3"))
     for name in ("design.png", "preview.jpg"):
         (data_dir / "designs" / str(b) / name).unlink()
-    with dbmod.session() as s, pytest.raises(RuntimeError) as failed:
+    with dbmod.session(1) as s, pytest.raises(RuntimeError) as failed:
         cleanup.clear_old(s, data_dir, at=now() + timedelta(days=31))
     assert str(failed.value) == f"couldn't clear product #{b} (the design file is missing); 2 other(s) cleared"
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert [s.get(Product, i).cleared_at is not None for i in (a, b, c)] == [True, False, True]
     assert not (data_dir / "renders" / str(a)).exists() and not (data_dir / "renders" / str(c)).exists()
     assert (data_dir / "renders" / str(b)).is_dir()  # left as it was, for the next run

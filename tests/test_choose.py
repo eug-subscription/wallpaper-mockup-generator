@@ -14,6 +14,7 @@ from api.main import app
 from api.models import Mockup, now
 from engine import choose as ch
 from engine.exports import CLOSE_UP_CLEAR, close_up_box
+from tests.database import OWNER
 from tests.test_ai_clients import chat_reply, kie
 from tests.test_library import TOKEN, add, env  # noqa: F401 - env is a fixture
 
@@ -261,7 +262,7 @@ class FakeAI:
 
 @pytest.fixture
 def client(env, monkeypatch):  # noqa: F811
-    return TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
+    return TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": OWNER})
 
 
 def b64(side: int) -> str:
@@ -283,7 +284,7 @@ def test_api_choose_from_the_designs_folder(client, env, monkeypatch):  # noqa: 
         d.mkdir(parents=True)
         cv2.imwrite(str(d / "preview_plate.jpg"), np.full((60, 80, 3), 10 * mid, np.uint8))
     fake = FakeAI({ids["wide"]: room(shot_type="wide"), ids["person"]: room(people=2, room_type="hall")})
-    monkeypatch.setattr(api_choose, "ai_provider", lambda meter=None: fake)
+    monkeypatch.setattr(api_choose, "ai_provider", lambda ws, meter=None: fake)
 
     r = client.post("/choose", json={"kind": "mural", "image": b64(800)})
     assert r.status_code == 200, r.text
@@ -293,7 +294,7 @@ def test_api_choose_from_the_designs_folder(client, env, monkeypatch):  # noqa: 
     assert (by[1], by[5]) == (ids["wide"], ids["person"])
     assert fake.room_calls == 2 and fake.design_sides == [800]
     assert str(ids["unapproved"]) + ":" not in fake.prompts[0]
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert s.get(Mockup, ids["person"]).descriptor_json["room"]["people"] == 2
 
     client.post("/choose", json={"kind": "mural", "image": b64(800)})
@@ -327,7 +328,7 @@ def test_universal_rooms_serve_murals_and_patterns(client, env, monkeypatch):  #
         d.mkdir(parents=True)
         cv2.imwrite(str(d / "preview_plate.jpg"), np.full((60, 80, 3), 10 * mid, np.uint8))
     fake = FakeAI({i: room() for i in (mural, pattern, both, lower)})
-    monkeypatch.setattr(api_choose, "ai_provider", lambda meter=None: fake)
+    monkeypatch.setattr(api_choose, "ai_provider", lambda ws, meter=None: fake)
 
     for kind, own in (("mural", mural), ("pattern", pattern)):
         out = client.post("/choose", json={"kind": kind, "image": b64(800)}).json()

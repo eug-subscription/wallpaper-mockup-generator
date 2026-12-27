@@ -1,8 +1,8 @@
-"""Fetch the designs the library previews with: the test set's Patterns and Murals (HANDOVER §11 A8) into
-DATA_DIR/review_designs/{pattern,mural}/ (RENDER_ENGINE §2). Every preparation renders one of each on the mockup,
-so the admin judges real wallpaper, not only the checkerboard, before approving.
+"""Fetch the designs the library previews with: the test set's Patterns and Murals (HANDOVER §11 A8) into Funky's
+workspace, DATA_DIR/workspaces/1/review_designs/{pattern,mural}/ (RENDER_ENGINE §2). Every preparation renders one of
+each on the mockup, so the admin judges real wallpaper, not only the checkerboard, before approving.
 
-    uv run python -m scripts.review_designs [target-dir]     # default: ./data/review_designs
+    uv run python -m scripts.review_designs [target-dir]     # default: ./data/workspaces/1/review_designs
 
 On the server, copy the folder into the pipeline's data/ (the server has no TESTSET_FOLDER_ID).
 """
@@ -11,7 +11,9 @@ import sys
 from pathlib import Path
 
 from api.drive import DriveReader, load_service_account
+from api.models import FUNKY
 from api.settings import get_settings
+from api.storage import workspace_dir
 
 
 def main() -> int:
@@ -19,7 +21,7 @@ def main() -> int:
     if not s.testset_folder_id:
         print("TESTSET_FOLDER_ID is not set in .env", file=sys.stderr)
         return 2
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("data/review_designs")
+    target = Path(sys.argv[1]) if len(sys.argv) > 1 else workspace_dir(Path("data"), FUNKY) / "review_designs"
     drive = DriveReader(load_service_account(s))
     n = 0
     for f in drive.list_files(s.testset_folder_id):

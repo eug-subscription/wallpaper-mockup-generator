@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from api import alt_tails
 from api.choose import describe_room, find_subjects
 from api.db import session
-from api.models import DEFAULT_SETTINGS, Mockup, Setting, now
+from api.models import Mockup, now
 from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir, review_designs
 from engine import qa
 from engine.ai import AIError, AIUnavailable
@@ -38,11 +38,6 @@ log = logging.getLogger(__name__)
 PREPARED = ("ready", "needs_fix", "excluded")  # states with a finished preparation
 
 
-def get_setting(db: Session, key: str):
-    row = db.get(Setting, key)
-    return row.value_json if row is not None else DEFAULT_SETTINGS[key]
-
-
 @dataclass
 class SyncResult:
     listed: int = 0
@@ -51,7 +46,7 @@ class SyncResult:
     renamed: int = 0
     removed: int = 0
     restored: int = 0
-    to_prepare: list[int] = field(default_factory=list)
+    to_prepare: dict[int, int] = field(default_factory=dict)  # each one's number, by its internal id
     removed_ids: list[int] = field(default_factory=list)  # their files go too (worker.jobs.sync_drive)
 
     def counts(self) -> dict:
@@ -60,7 +55,8 @@ class SyncResult:
 
 
 def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResult:
-    """Bring the mockups table in line with a Drive listing (DriveReader.list_files). Returns what to prepare:
+    """Bring the workspace's mockups in line with a listing of its library folder (DriveReader.list_files). Returns
+    what to prepare:
     new files when auto_prepare is on; changed files and templates of an older version when they'd been prepared.
     Mockups whose photo is gone from Drive are deleted (owner, 8 Dec 2026), except while one is preparing (next
     sync), and never on an empty listing (the folder unshared by mistake)."""
@@ -105,7 +101,7 @@ def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResu
             r.changed += 1
             if was_prepared:
                 db.flush()
-                r.to_prepare.append(m.id)
+                r.to_prepare[m.id] = m.number
     if images:
         for m in known.values():
             if m.drive_file_id not in seen and m.state != "preparing":
@@ -113,13 +109,12 @@ def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResu
                 db.delete(m)
         r.removed = len(r.removed_ids)
     db.flush()
+    todo = select(Mockup.id, Mockup.number).where(Mockup.in_drive)
     if auto_prepare:
-        r.to_prepare += list(db.scalars(select(Mockup.id).where(Mockup.state == "new", Mockup.in_drive)))
-    older = select(Mockup.id).where(
-        Mockup.state.in_(PREPARED), Mockup.template_version < TEMPLATE_VERSION, Mockup.in_drive
-    )
-    r.to_prepare += list(db.scalars(older))
-    r.to_prepare = sorted(set(r.to_prepare))
+        r.to_prepare |= {i: n for i, n in db.execute(todo.where(Mockup.state == "new"))}
+    older = todo.where(Mockup.state.in_(PREPARED), Mockup.template_version < TEMPLATE_VERSION)
+    r.to_prepare |= {i: n for i, n in db.execute(older)}
+    r.to_prepare = dict(sorted(r.to_prepare.items()))
     return r
 
 
@@ -257,10 +252,10 @@ def accept(m: Mockup, issues: set[str]) -> None:
     m.confidence, m.state = score(m.issues_json)
 
 
-def make_thumbnail(mockup_id: int, *, drive, data_dir: Path) -> bool:
+def make_thumbnail(ws: int, mockup_id: int, *, drive, data_dir: Path) -> bool:
     """The Drive photo as a grid thumbnail and a preview, before any preparation (free: a Drive download).
     The original is kept, so preparing it later needn't download it again."""
-    with session() as db:
+    with session(ws) as db:
         m = db.get(Mockup, mockup_id)
         if m is None or not m.in_drive:
             return False
@@ -272,7 +267,7 @@ def make_thumbnail(mockup_id: int, *, drive, data_dir: Path) -> bool:
     if not (directory / "preview_original.jpg").is_file():
         _jpg(directory / "preview_original.jpg", original, PREVIEW_SIDE)
     _jpg(directory / "thumb_original.jpg", original, THUMB_SIDE, 82)
-    with session() as db:
+    with session(ws) as db:
         m = db.get(Mockup, mockup_id)
         if m.width is None:
             m.width, m.height = original.shape[1], original.shape[0]
@@ -302,6 +297,7 @@ def _describe_room(descriptor: dict, ai, sam, directory: Path, copy_ai: Callable
 
 
 def prepare_one(
+    ws: int,
     mockup_id: int,
     *,
     drive,
@@ -317,10 +313,10 @@ def prepare_one(
     `will_retry`: the caller tries again later if the AI service is down, so the mockup stays "preparing" then.
     `copy_ai`: makes the provider that writes the alt-text endings (_describe_room); without it, none are written."""
     t0 = time.perf_counter()
-    with session() as db:
+    with session(ws) as db:
         m = db.get(Mockup, mockup_id)
         if m is None:
-            raise LookupError(f"mockup {mockup_id} not found")
+            raise LookupError("the mockup has left the library")
         m.state, m.error = "preparing", None
         file_id, md5, name, fix = m.drive_file_id, m.drive_md5, m.name, Fix.from_json(m.fix_json)
     directory = mockup_dir(data_dir, mockup_id)
@@ -339,7 +335,7 @@ def prepare_one(
             fix=fix,
             first_plate=record.first_plate(),
         )
-        review = _write_outputs(directory, original, p, review_designs(data_dir), mockup_id)
+        review = _write_outputs(directory, original, p, review_designs(data_dir, ws), mockup_id)
         if p.template is not None and ai is not None:
             _describe_room(p.descriptor, ai, sam, directory, copy_ai)
     except Exception as e:
@@ -347,12 +343,12 @@ def prepare_one(
         if down and will_retry:
             raise
         log.exception("prepare failed for mockup %s", mockup_id)
-        with session() as db:
+        with session(ws) as db:
             m = db.get(Mockup, mockup_id)
             m.state = "failed"
             m.error = f"{e}. Prepare again later." if down else f"{type(e).__name__}: {e}"[:2000]
         raise
-    with session() as db:
+    with session(ws) as db:
         m = db.get(Mockup, mockup_id)
         m.state = "excluded" if m.excluded_by else p.state  # the admin's exclusion stands
         if m.state != "ready":

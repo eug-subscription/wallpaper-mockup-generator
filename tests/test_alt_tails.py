@@ -31,13 +31,13 @@ class Eyes:
 def a_room(data_dir, **kw) -> int:
     mid = add(**(READY | kw))
     synthetic_room(data_dir / "mockups" / str(mid), 200)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, mid).descriptor_json = {"room": room()}
     return mid
 
 
 def stored(mid: int) -> dict | None:
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         return s.get(Mockup, mid).descriptor_json.get("shopify_crops")
 
 
@@ -92,11 +92,11 @@ def test_the_backfill_does_the_approved_rooms_that_lack_them(env):  # noqa: F811
     a, b = a_room(data_dir, drive_file_id="a"), a_room(data_dir, drive_file_id="b")
     waiting = a_room(data_dir, drive_file_id="c", approved_at=None)
     eyes = Eyes()
-    assert alt_tails.backfill(data_dir, lambda: eyes) == 2
+    assert alt_tails.backfill(1, data_dir, lambda: eyes) == 2
     assert stored(a) and stored(b) and stored(waiting) is None and len(eyes.seen) == 4
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert s.get(Mockup, a).descriptor_json["room"]["room_type"] == "living"  # the rest kept
-    assert alt_tails.backfill(data_dir, lambda: pytest.fail("nothing to ask")) == 0  # run again as the app starts
+    assert alt_tails.backfill(1, data_dir, lambda: pytest.fail("nothing to ask")) == 0  # run again as the app starts
 
 
 def test_a_damaged_room_never_stops_the_backfill(env):  # noqa: F811
@@ -120,7 +120,7 @@ def test_a_damaged_room_never_stops_the_backfill(env):  # noqa: F811
         broken.append(mid)
     good = a_room(data_dir, drive_file_id="good")  # after them all
     with pytest.raises(AIError) as failed:  # at the end, so it shows under the bell
-        alt_tails.backfill(data_dir, lambda: Eyes())
+        alt_tails.backfill(1, data_dir, lambda: Eyes())
     assert str(failed.value).endswith(f"5 of 6 rooms: {broken}")
     assert stored(good) and not any(map(stored, broken))
 

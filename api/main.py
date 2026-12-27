@@ -4,9 +4,12 @@ Save to Drive), the Drive connection and the audit log. Then (10 Dec 2026): what
 errors under the bell (api/alerts.py), including this API's own unhandled ones.
 
 Every route but /health needs `Authorization: Bearer <INTERNAL_API_TOKEN>`: only the web app's server calls the API.
-The web app passes the acting user in `X-User-Email`; it's recorded on approvals, exclusions, fixes and in the audit
-log: the signed-in account with Google sign-in (one account, no roles; owner, 10 Dec 2026), or the first ADMIN_EMAILS
-address behind the web app's password.
+The web app passes the acting user in `X-User-Email`: the signed-in account with Google sign-in, or the first
+ADMIN_EMAILS address behind the web app's password. It's recorded on approvals, exclusions, fixes and in the audit log,
+and it decides the workspace (`caller`): an address with none is refused. Every route works in that workspace's session
+(`Db`), so another's record is "not found", never "forbidden". The browser knows records by their number in the
+workspace (`{number}` in the routes, `id` in the answers); internal ids never leave the server. A new route needs a
+two-workspace test (CLAUDE.md; tests/test_workspaces.py).
 """
 
 import base64
@@ -25,14 +28,25 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import about, alerts, choose, costs, library, products, queue, shopify_connection, shopify_draft
+from api import about, alerts, choose, costs, library, products, queue, shopify_connection, shopify_draft, workspaces
 from api.costs import meter
-from api.db import session
+from api.db import by_number, every_workspace, session, setting_row, tag_of, workspace_of
 from api.drive_write import SCOPES, DriveWriteError, encrypt, exchange_code
-from api.models import DEFAULT_SETTINGS, DriveConnection, Mockup, Render, Setting, ShopifyConnection, now
+from api.models import (
+    DEFAULT_SETTINGS,
+    FUNKY,
+    DriveConnection,
+    Mockup,
+    Product,
+    Render,
+    Setting,
+    ShopifyConnection,
+    Workspace,
+    now,
+)
 from api.settings import get_settings
 from api.shopify import ShopifyError
-from api.storage import PREVIEWS, mockup_dir, thumb_name
+from api.storage import PREVIEWS, mockup_dir, thumb_name, without_folders
 from engine.ai import AIError
 from engine.imaging import decode
 from engine.prep.fix import validate
@@ -43,12 +57,15 @@ app = FastAPI(title="Mockup Generator API")
 
 @app.exception_handler(Exception)
 def server_error(request: Request, exc: Exception) -> JSONResponse:
-    """An unhandled error: shown under the bell (one row per route and error type, counted up), then a plain 500."""
+    """An unhandled error: shown under the bell of the workspace it happened in, or the platform admin's when it was
+    before that was known (one row per route and error type, counted up), then a plain 500."""
     route = getattr(request.scope.get("route"), "path", request.url.path)
+    who = getattr(request.state, "who", None)
     try:
-        with session() as db:
+        with session(who.workspace) if who else every_workspace("admin") as db:
             alerts.record(
                 db,
+                who.workspace if who else None,
                 "api",
                 f"api:{request.method} {route}:{type(exc).__name__}",
                 f"Server error on {request.method} {route}",
@@ -73,13 +90,37 @@ def require_token(authorization: Annotated[str, Header()] = "") -> None:
         raise HTTPException(401, "missing or wrong token")
 
 
-def acting_user(x_user_email: Annotated[str, Header()] = "") -> str:
-    return x_user_email.strip().lower() or "admin"
+def caller(
+    request: Request, _: Annotated[None, Depends(require_token)], x_user_email: Annotated[str, Header()] = ""
+) -> workspaces.Caller:
+    """Who's asking and in which workspace; an address with none is refused, on every request."""
+    who = workspaces.caller(x_user_email)
+    if who is None and not workspaces.admin_emails():
+        raise HTTPException(503, "ADMIN_EMAILS is not set")
+    if who is None:
+        raise HTTPException(403, "this account has no access")
+    request.state.who = who  # for server_error
+    return who
 
 
-def get_db() -> Iterator[Session]:
-    with session() as s:
+Who = Annotated[workspaces.Caller, Depends(caller)]
+
+
+def acting_user(who: Who) -> str:
+    return who.email
+
+
+def get_db(who: Who) -> Iterator[Session]:
+    with session(who.workspace) as s:
         yield s
+
+
+def image_address(who: Who, w: str = "") -> None:
+    """An image's address carries its workspace's tag (`w`), as the browser keeps the image for a year and two
+    workspaces each have a product 1. One of another workspace, in a tab left open, is not found, and not kept. One
+    without a tag is from before workspaces: Funky's."""
+    if w != who.tag if w else who.workspace != FUNKY:
+        raise HTTPException(404, "no such file", headers={"Cache-Control": "no-store"})
 
 
 # committed when the route returns, before the answer is sent (scope="function"): by default FastAPI ran the commit
@@ -87,19 +128,37 @@ def get_db() -> Iterator[Session]:
 # that failed was never reported (codebase review A1, 11 Dec 2026)
 Db = Annotated[Session, Depends(get_db, scope="function")]
 User = Annotated[str, Depends(acting_user)]
-router = APIRouter(dependencies=[Depends(require_token)])
+router = APIRouter(dependencies=[Depends(require_token), Depends(caller)])
+# the one route without a signed-in address: the web app's own errors
+no_one = APIRouter(dependencies=[Depends(require_token)])
+KEPT = {"Cache-Control": "private, max-age=31536000, immutable"}
 
 
-def _mockup(db: Session, mockup_id: int) -> Mockup:
-    m = db.get(Mockup, mockup_id)
+def _mockup(db: Session, number: int) -> Mockup:
+    m = by_number(db, Mockup, number)
     if m is None:
         raise HTTPException(404, "mockup not found")
     return m
 
 
-def summary(m: Mockup) -> dict[str, Any]:
+def _product(db: Session, number: int) -> Product:
+    p = by_number(db, Product, number)
+    if p is None:
+        raise HTTPException(404, "product not found")
+    return p
+
+
+def _render(db: Session, number: int) -> Render:
+    r = by_number(db, Render, number)
+    if r is None:
+        raise HTTPException(404, "render not found")
+    return r
+
+
+def summary(db: Session, m: Mockup) -> dict[str, Any]:
     return {
-        "id": m.id,
+        "id": m.number,
+        "tag": tag_of(db),  # its workspace's, in its images' addresses
         "name": m.name,
         "state": m.state,
         "confidence": m.confidence,
@@ -112,7 +171,7 @@ def summary(m: Mockup) -> dict[str, Any]:
         "size_only": library.size_only(m),
         "room_check": library.room_check(m),
         "excluded_by_admin": m.excluded_by is not None,
-        "error": m.error,
+        "error": without_folders(get_settings().data_dir, m.error),
         "template_version": m.template_version,
         "prepared_at": m.prepared_at.isoformat() if m.prepared_at else None,
         "thumb": card_thumb(m),
@@ -169,16 +228,16 @@ def list_mockups(db: Db, state: str | None = None) -> dict:
     counts["all"] = len(rows)
     if state:
         rows = [m for m in rows if m.state == state]
-    return {"counts": dict(counts), "mockups": [summary(m) for m in rows]}
+    return {"counts": dict(counts), "mockups": [summary(db, m) for m in rows]}
 
 
-@router.get("/mockups/{mockup_id}")
-def get_mockup(mockup_id: int, db: Db) -> dict:
-    m = _mockup(db, mockup_id)
+@router.get("/mockups/{number}")
+def get_mockup(number: int, db: Db) -> dict:
+    m = _mockup(db, number)
     size, corners = _plate_corners(m)
     folder = mockup_dir(get_settings().data_dir, m.id)
     metrics = m.metrics_json or {}
-    return summary(m) | {
+    return summary(db, m) | {
         "drive_file_id": m.drive_file_id,
         "width": m.width,
         "height": m.height,
@@ -197,88 +256,89 @@ def get_mockup(mockup_id: int, db: Db) -> dict:
     }
 
 
-@router.get("/mockups/{mockup_id}/files/{name}")
-def mockup_file(mockup_id: int, name: str, db: Db) -> FileResponse:
-    _mockup(db, mockup_id)
+@router.get("/mockups/{number}/files/{name}", dependencies=[Depends(image_address)])
+def mockup_file(number: int, name: str, db: Db) -> FileResponse:
+    directory = mockup_dir(get_settings().data_dir, _mockup(db, number).id)
     if name not in PREVIEWS:
         raise HTTPException(404, "no such file")
     if name in library.LAZY_THUMBS:
-        library.lazy_thumb(mockup_dir(get_settings().data_dir, mockup_id), name)
-    path = mockup_dir(get_settings().data_dir, mockup_id) / name
+        library.lazy_thumb(directory, name)
+    path = directory / name
     if not path.is_file():
         raise HTTPException(404, "no such file")
-    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    return FileResponse(path, headers=KEPT)
 
 
-@router.post("/mockups/{mockup_id}/approve")
-def approve(mockup_id: int, db: Db, user: User) -> dict:
-    m = _mockup(db, mockup_id)
+@router.post("/mockups/{number}/approve")
+def approve(number: int, db: Db, user: User) -> dict:
+    m = _mockup(db, number)
     if m.state != "ready":
         raise HTTPException(409, "only Ready mockups can be approved")
     m.approved_by, m.approved_at = user, now()
     products.audit(db, user, "mockup.approve", "mockup", m.id)
-    return summary(m)
+    return summary(db, m)
 
 
-@router.post("/mockups/{mockup_id}/size-ok")
-def size_ok(mockup_id: int, db: Db, user: User) -> dict:
+@router.post("/mockups/{number}/size-ok")
+def size_ok(number: int, db: Db, user: User) -> dict:
     """ "Size looks right": the estimated size, judged on the renders. The mockup becomes Ready; approving is next."""
-    m = _mockup(db, mockup_id)
+    m = _mockup(db, number)
     if not library.size_only(m):
         raise HTTPException(409, "this room has something else to fix")
     library.accept(m, library.SIZE_NOTES)
     m.fixed_by, m.fixed_at = user, now()
     products.audit(db, user, "mockup.size_ok", "mockup", m.id)
-    return summary(m)
+    return summary(db, m)
 
 
-@router.post("/mockups/{mockup_id}/room-ok")
-def room_ok(mockup_id: int, db: Db, user: User) -> dict:
+@router.post("/mockups/{number}/room-ok")
+def room_ok(number: int, db: Db, user: User) -> dict:
     """ "Room looks right": the blank wall compared with the photo, a false alarm of the plate check. Whatever else is
     wrong stays; without anything, the mockup becomes Ready and approving is next."""
-    m = _mockup(db, mockup_id)
+    m = _mockup(db, number)
     if not library.room_check(m):
         raise HTTPException(409, "this room isn't waiting for that check")
     library.accept(m, {"plate_changed_room"})
     m.fixed_by, m.fixed_at = user, now()
     products.audit(db, user, "mockup.room_ok", "mockup", m.id)
-    return summary(m)
+    return summary(db, m)
 
 
 class Exclude(BaseModel):
     reason: str = Field("", max_length=500)
 
 
-@router.post("/mockups/{mockup_id}/exclude")
-def exclude(mockup_id: int, body: Exclude, db: Db, user: User) -> dict:
-    m = _mockup(db, mockup_id)
+@router.post("/mockups/{number}/exclude")
+def exclude(number: int, body: Exclude, db: Db, user: User) -> dict:
+    m = _mockup(db, number)
     if m.state == "preparing":
         raise HTTPException(409, "wait until preparation has finished")
     m.state = "excluded"
     m.excluded_by, m.excluded_at, m.exclude_reason = user, now(), body.reason or None
     m.approved_by = m.approved_at = None
     products.audit(db, user, "mockup.exclude", "mockup", m.id, reason=body.reason)
-    return summary(m)
+    return summary(db, m)
 
 
 def _queue_prepare(db: Session, mockups: list[Mockup], new_plate: bool = False) -> list[int]:
-    """Queue preparation by the admin's hand: their earlier exclusion and approval no longer stand."""
-    queued = set(queue.enqueue_prepare([m.id for m in mockups], new_plate))
+    """Queue preparation by the admin's hand: their earlier exclusion and approval no longer stand. Returns the
+    numbers queued."""
+    queued = set(queue.enqueue_prepare(workspace_of(db), {m.id: m.number for m in mockups}, new_plate))
     for m in mockups:
         if m.id in queued:
             m.state, m.error = "preparing", None
             m.excluded_by = m.excluded_at = m.exclude_reason = None
             m.approved_by = m.approved_at = None
-    return sorted(queued)
+    return sorted(m.number for m in mockups if m.id in queued)
 
 
 class Prepare(BaseModel):
     new_plate: bool = False  # have the image model clean the photo again (paid), instead of replaying the record
 
 
-@router.post("/mockups/{mockup_id}/prepare")
-def prepare(mockup_id: int, db: Db, body: Prepare | None = None) -> dict:
-    m = _mockup(db, mockup_id)
+@router.post("/mockups/{number}/prepare")
+def prepare(number: int, db: Db, body: Prepare | None = None) -> dict:
+    m = _mockup(db, number)
     if m.state == "preparing":
         raise HTTPException(409, "already preparing")
     new_plate = body is not None and body.new_plate
@@ -287,7 +347,7 @@ def prepare(mockup_id: int, db: Db, body: Prepare | None = None) -> dict:
         if m.fix_json is None:
             m.fixed_by = m.fixed_at = None
     _queue_prepare(db, [m], new_plate)
-    return summary(m)
+    return summary(db, m)
 
 
 class Fix(BaseModel):
@@ -300,11 +360,11 @@ class Fix(BaseModel):
     reset: bool = False  # drop every earlier fix first
 
 
-@router.post("/mockups/{mockup_id}/fix")
-def fix(mockup_id: int, body: Fix, db: Db, user: User) -> dict:
+@router.post("/mockups/{number}/fix")
+def fix(number: int, body: Fix, db: Db, user: User) -> dict:
     """The fixer's inputs: corners and ceiling height replace earlier ones, strokes add to them; then re-prepare
     (cached calls, so no new AI cost unless the inputs changed)."""
-    m = _mockup(db, mockup_id)
+    m = _mockup(db, number)
     if m.state == "preparing":
         raise HTTPException(409, "wait until preparation has finished")
     if m.template_dir is None:
@@ -325,7 +385,7 @@ def fix(mockup_id: int, body: Fix, db: Db, user: User) -> dict:
     m.fixed_by, m.fixed_at = (user, now()) if m.fix_json else (None, None)
     products.audit(db, user, "mockup.fix", "mockup", m.id, fix=m.fix_json)
     _queue_prepare(db, [m])
-    return summary(m)
+    return summary(db, m)
 
 
 class PrepareMany(BaseModel):
@@ -336,7 +396,7 @@ class PrepareMany(BaseModel):
 @router.post("/mockups/prepare")
 def prepare_many(body: PrepareMany, db: Db) -> dict:
     if body.ids:
-        rows = list(db.scalars(select(Mockup).where(Mockup.id.in_(body.ids), Mockup.state != "preparing")))
+        rows = list(db.scalars(select(Mockup).where(Mockup.number.in_(body.ids), Mockup.state != "preparing")))
     else:
         q = select(Mockup).where(Mockup.state == "new", Mockup.in_drive).order_by(Mockup.name).limit(body.limit)
         rows = list(db.scalars(q))
@@ -344,9 +404,14 @@ def prepare_many(body: PrepareMany, db: Db) -> dict:
 
 
 @router.post("/mockups/sync")
-def sync() -> dict:
-    """Check Drive now, waiting briefly so the library can say what changed (HANDOVER §7.2)."""
-    status, result = queue.sync_drive(wait=20)
+def sync(db: Db) -> dict:
+    """Check the workspace's library folder in Drive now, waiting briefly so the library can say what changed
+    (HANDOVER §7.2)."""
+    ws = workspace_of(db)
+    if not db.get(Workspace, ws).library_folder_id:
+        raise HTTPException(409, "no library folder is set yet")
+    db.commit()  # nothing held in the database while the sync runs
+    status, result = queue.sync_drive(ws, wait=20)
     return {"status": status, "result": result}
 
 
@@ -366,7 +431,7 @@ class SettingsUpdate(BaseModel):
 @router.put("/settings")
 def put_settings(body: SettingsUpdate, db: Db) -> dict:
     for key, value in body.model_dump(exclude_none=True).items():
-        row = db.get(Setting, key)
+        row = setting_row(db, key)
         if row is None:
             db.add(Setting(key=key, value_json=value))
         else:
@@ -388,7 +453,8 @@ def choose_(body: Choose, db: Db) -> dict:
     except (binascii.Error, ValueError) as e:
         raise HTTPException(422, "image is not a base64 JPEG or PNG") from e
     try:
-        return choose.choose_for(db, image, body.kind, choose.ai_provider(meter("other")), get_settings().data_dir)
+        ai = choose.ai_provider(workspace_of(db), meter(workspace_of(db), "other"))
+        return choose.choose_for(db, image, body.kind, ai, get_settings().data_dir)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     except AIError as e:
@@ -421,9 +487,9 @@ class WebError(BaseModel):
 
 
 @router.get("/alerts")
-def alerts_(db: Db, limit: int = Query(50, ge=0, le=200)) -> dict:
+def alerts_(db: Db, who: Who, limit: int = Query(50, ge=0, le=200)) -> dict:
     """The errors under the bell, newest first, and how many are unread (limit=0 for the count alone)."""
-    return alerts.listing(db, limit)
+    return alerts.listing(db, limit, who.admin)
 
 
 class Seen(BaseModel):
@@ -431,16 +497,18 @@ class Seen(BaseModel):
 
 
 @router.post("/alerts/seen")
-def alerts_seen(body: Seen, db: Db) -> dict:
+def alerts_seen(body: Seen, db: Db, who: Who) -> dict:
     """Mark read the alerts the bell's panel showed."""
-    return {"seen": alerts.mark_seen(db, body.ids)}
+    return {"seen": alerts.mark_seen(db, body.ids, who.admin)}
 
 
-@router.post("/alerts")
-def alerts_add(body: WebError, db: Db) -> dict:
-    """A server error in the web app (web/instrumentation.ts)."""
-    a = alerts.record(db, "web", f"web:{body.key}", body.title, body.message, body.detail, body.link)
-    return {"id": a.id if a else None}
+@no_one.post("/alerts")
+def alerts_add(body: WebError) -> dict:
+    """A server error in the web app (web/instrumentation.ts): it arrives without the signed-in address, so it's the
+    platform admin's."""
+    with every_workspace("admin") as db:
+        alerts.record(db, None, "web", f"web:{body.key}", body.title, body.message, body.detail, body.link)
+    return {"recorded": True}
 
 
 # --- Products (Phase 4) ------------------------------------------------------------------------------------------
@@ -461,7 +529,7 @@ def _call(fn, *args, **kwargs):
 @router.post("/products")
 async def create_product(
     request: Request,
-    user: User,
+    who: Who,
     kind: str,
     sku: str,
     name: str,
@@ -472,7 +540,7 @@ async def create_product(
     """New product: the design file as the raw request body, the rest in the query (rotation: degrees clockwise).
     Queues the picks and renders."""
     data = await request.body()
-    with session() as db:
+    with session(who.workspace) as db:
         p = _call(
             products.create_product,
             db,
@@ -482,14 +550,14 @@ async def create_product(
             sku,
             name,
             repeat_in,
-            user,
+            who.email,
             get_settings().data_dir,
             rotation=rotation,
         )
         db.commit()
-        pid = p.id
-    queue.enqueue_select(pid)
-    with session() as db:
+        pid, number = p.id, p.number
+    queue.enqueue_select(who.workspace, pid, number)
+    with session(who.workspace) as db:
         return products.product_view(db, pid)
 
 
@@ -498,42 +566,43 @@ def list_products(db: Db, q: str = "") -> dict:
     return {"products": products.list_products(db, q)}
 
 
-@router.get("/products/{product_id}")
-def get_product(product_id: int, db: Db) -> dict:
-    return _call(products.product_view, db, product_id)
+@router.get("/products/{number}")
+def get_product(number: int, db: Db) -> dict:
+    return products.product_view(db, _product(db, number).id)
 
 
-@router.get("/products/{product_id}/files/{name}")
-def product_file(product_id: int, name: str) -> FileResponse:
-    path = products.preview_path(get_settings().data_dir, product_id, name)
+@router.get("/products/{number}/files/{name}", dependencies=[Depends(image_address)])
+def product_file(number: int, name: str, db: Db) -> FileResponse:
+    path = products.preview_path(db, get_settings().data_dir, _product(db, number).id, name)
     if path is None:
         raise HTTPException(404, "no such file")
-    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    return FileResponse(path, headers=KEPT)
 
 
-@router.get("/products/{product_id}/design")
-def product_design(product_id: int, db: Db) -> FileResponse:
+@router.get("/products/{number}/design", dependencies=[Depends(image_address)])
+def product_design(number: int, db: Db) -> FileResponse:
     """The design at most 1024 px, for the product page's thumbnail; the file as uploaded is never served."""
-    path = _call(products.design_preview, db, get_settings().data_dir, product_id)
-    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    path = _call(products.design_preview, db, get_settings().data_dir, _product(db, number).id)
+    return FileResponse(path, headers=KEPT)
 
 
-@router.get("/products/{product_id}/thumb")
-def product_thumb(product_id: int, db: Db) -> FileResponse:
+@router.get("/products/{number}/thumb", dependencies=[Depends(image_address)])
+def product_thumb(number: int, db: Db) -> FileResponse:
     """The design at most 640 px, for the Products list and grid."""
-    path = _call(products.design_thumb, db, get_settings().data_dir, product_id)
-    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    path = _call(products.design_thumb, db, get_settings().data_dir, _product(db, number).id)
+    return FileResponse(path, headers=KEPT)
 
 
-@router.get("/products/{product_id}/guide/{platform}")
-def product_guide(product_id: int, platform: Literal["etsy", "shopify"], db: Db) -> FileResponse:
+@router.get("/products/{number}/guide/{platform}", dependencies=[Depends(image_address)])
+def product_guide(number: int, platform: Literal["etsy", "shopify"], db: Db) -> FileResponse:
     """The shop's "How to measure your wall" image with this design, at 1200 px, for the product page."""
-    path = _call(products.guide_preview, db, get_settings().data_dir, product_id, platform)
-    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    path = _call(products.guide_preview, db, get_settings().data_dir, _product(db, number).id, platform)
+    return FileResponse(path, headers=KEPT)
 
 
-@router.post("/products/{product_id}/approve-all")
-def approve_all(product_id: int, db: Db, user: User) -> dict:
+@router.post("/products/{number}/approve-all")
+def approve_all(number: int, db: Db, user: User) -> dict:
+    product_id = _product(db, number).id
     _call(products.approve_all, db, product_id, user)
     return products.product_view(db, product_id)
 
@@ -543,87 +612,91 @@ class Rename(BaseModel):
     name: str
 
 
-@router.post("/products/{product_id}/rename")
-def rename_product(product_id: int, body: Rename, db: Db, user: User) -> dict:
+@router.post("/products/{number}/rename")
+def rename_product(number: int, body: Rename, db: Db, user: User) -> dict:
+    product_id = _product(db, number).id
     _call(products.rename, db, product_id, body.sku, body.name, user)
     return products.product_view(db, product_id)
 
 
-@router.post("/products/{product_id}/retry")
-def retry_product(product_id: int, db: Db, user: User) -> dict:
+@router.post("/products/{number}/retry")
+def retry_product(number: int, db: Db, user: User) -> dict:
     """Pick the rooms again after picking failed."""
+    product_id = _product(db, number).id
     _call(products.retry_select, db, product_id, user)
     db.commit()
-    queue.enqueue_select(product_id)
+    queue.enqueue_select(workspace_of(db), product_id, number)
     return products.product_view(db, product_id)
 
 
-@router.post("/products/{product_id}/save")
-def save_product(product_id: int, db: Db, user: User) -> dict:
+@router.post("/products/{number}/save")
+def save_product(number: int, db: Db, user: User) -> dict:
     """Save to Drive: only now does anything reach Drive (CLAUDE.md non-negotiable 3). An approved image whose room
     changed in the library since goes back to review instead, and nothing is saved (products.start_save)."""
+    product_id = _product(db, number).id
     saving, renders = _call(products.start_save, db, product_id, user)
     db.commit()
     for job in renders:
-        queue.enqueue_render(*job)
+        queue.enqueue_render(workspace_of(db), *job, number)
     if saving:
-        queue.enqueue_save(product_id)
+        queue.enqueue_save(workspace_of(db), product_id, number)
     return products.product_view(db, product_id)
 
 
-@router.post("/products/{product_id}/shopify/look")
-def look_at_draft(product_id: int, db: Db) -> dict:
+@router.post("/products/{number}/shopify/look")
+def look_at_draft(number: int, db: Db) -> dict:
     """Ask Shopify whether the product's finished draft is still there (a read), as its page opens: one deleted there
     can be made again with Save. Returns whether anything changed, so the page knows to load again."""
-    return {"changed": _call(shopify_draft.look, db, product_id, shopify_connection.client_for)}
+    return {"changed": _call(shopify_draft.look, db, _product(db, number).id, shopify_connection.client_for)}
 
 
 class Decision(BaseModel):
     decision: Literal["approved", "rejected", "pending"]
 
 
-def _render_product(db: Session, render_id: int) -> int:
-    r = db.get(Render, render_id)
-    if r is None:
-        raise HTTPException(404, "render not found")
-    return r.product_id
+def _queue_render(db: Session, job: tuple[int, int], r: Render, full: bool = False) -> None:
+    number = db.get(Product, r.product_id).number
+    queue.enqueue_render(workspace_of(db), *job, number, full=full)
 
 
-@router.post("/renders/{render_id}/decision")
-def decide(render_id: int, body: Decision, db: Db, user: User) -> dict:
-    _call(products.decide, db, render_id, body.decision, user)
-    return products.product_view(db, _render_product(db, render_id))
+@router.post("/renders/{number}/decision")
+def decide(number: int, body: Decision, db: Db, user: User) -> dict:
+    r = _render(db, number)
+    _call(products.decide, db, r.id, body.decision, user)
+    return products.product_view(db, r.product_id)
 
 
 class Swap(BaseModel):
     mockup_id: int
 
 
-@router.post("/renders/{render_id}/swap")
-def swap(render_id: int, body: Swap, db: Db, user: User) -> dict:
-    job = _call(products.swap, db, render_id, body.mockup_id, user)
+@router.post("/renders/{number}/swap")
+def swap(number: int, body: Swap, db: Db, user: User) -> dict:
+    r = _render(db, number)
+    job = _call(products.swap, db, r.id, body.mockup_id, user)
     db.commit()
-    queue.enqueue_render(*job)
-    return products.product_view(db, _render_product(db, render_id))
+    _queue_render(db, job, r)
+    return products.product_view(db, r.product_id)
 
 
-@router.get("/renders/{render_id}/choices")
-def render_choices(render_id: int, db: Db, all: bool = False) -> dict:  # noqa: A002 - the query parameter's name
+@router.get("/renders/{number}/choices")
+def render_choices(number: int, db: Db, all: bool = False) -> dict:  # noqa: A002 - the query parameter's name
     """Swap's candidate rooms for a slot, best first: the best 5, or with `all` every one (Show more)."""
-    return _call(products.slot_choices, db, render_id, all)
+    return _call(products.slot_choices, db, _render(db, number).id, all)
 
 
 class Tries(BaseModel):
     mockup_ids: list[int] = Field(max_length=300)
 
 
-@router.post("/renders/{render_id}/try")
-def try_rooms(render_id: int, body: Tries, db: Db) -> dict:
+@router.post("/renders/{number}/try")
+def try_rooms(number: int, body: Tries, db: Db) -> dict:
     """Make the previews of candidate rooms in Swap (this product's design on each; the slot doesn't change)."""
-    todo = _call(products.request_tries, db, render_id, body.mockup_ids)
-    for mid in todo:
-        queue.enqueue_try(render_id, mid)
-    return {"queued": todo}
+    r = _render(db, number)
+    todo = _call(products.request_tries, db, r.id, body.mockup_ids)
+    for mid in todo.values():
+        queue.enqueue_try(workspace_of(db), r.id, mid, db.get(Product, r.product_id).number)
+    return {"queued": list(todo)}
 
 
 class CropMove(BaseModel):
@@ -639,23 +712,25 @@ class Adjust(BaseModel):
     crop: CropMove | None = None  # the crop box's new top-left, as shares of the photo
 
 
-@router.post("/renders/{render_id}/adjust")
-def adjust(render_id: int, body: Adjust, db: Db, user: User) -> dict:
-    job = _call(products.adjust, db, render_id, body.model_dump(exclude_none=True), user)
+@router.post("/renders/{number}/adjust")
+def adjust(number: int, body: Adjust, db: Db, user: User) -> dict:
+    r = _render(db, number)
+    job = _call(products.adjust, db, r.id, body.model_dump(exclude_none=True), user)
     db.commit()
     if job:
-        queue.enqueue_render(*job)
-    if body.crop and body.crop.platform == "shopify" and products.square_to_describe(db, render_id):
-        queue.enqueue_squares(_render_product(db, render_id))
-    return products.product_view(db, _render_product(db, render_id))
+        _queue_render(db, job, r)
+    if body.crop and body.crop.platform == "shopify" and products.square_to_describe(db, r.id):
+        queue.enqueue_squares(workspace_of(db), r.product_id, db.get(Product, r.product_id).number)
+    return products.product_view(db, r.product_id)
 
 
-@router.post("/renders/{render_id}/full")
-def full_size(render_id: int, db: Db) -> dict:
-    job = _call(products.request_full, db, render_id)
+@router.post("/renders/{number}/full")
+def full_size(number: int, db: Db) -> dict:
+    r = _render(db, number)
+    job = _call(products.request_full, db, r.id)
     if job:
-        queue.enqueue_render(*job, full=True)
-    return products.product_view(db, _render_product(db, render_id))
+        _queue_render(db, job, r, full=True)
+    return products.product_view(db, r.product_id)
 
 
 # --- Drive connection (HANDOVER §9) ------------------------------------------------------------------------------
@@ -698,7 +773,8 @@ def drive_oauth(body: OAuthCode, db: Db, user: User) -> dict:
     got = _call(exchange_code, s.auth_google_id, s.auth_google_secret.get_secret_value(), body.code, body.redirect_uri)
     token_enc = _call(encrypt, s.app_encryption_key.get_secret_value(), got["refresh_token"])
     for old in db.scalars(select(DriveConnection)):
-        db.delete(old)  # one connection; the old token is simply forgotten here (nothing changes in Drive)
+        db.delete(old)  # one a workspace; the old token is simply forgotten here (nothing changes in Drive)
+    db.flush()  # before the new one: the database holds a workspace to one
     db.add(DriveConnection(google_email=got["email"], refresh_token_enc=token_enc, connected_by=user))
     products.audit(db, user, "drive.connect", "drive", None, email=got["email"])
     db.flush()
@@ -801,3 +877,4 @@ def shopify_disconnect(db: Db, user: User) -> dict:
 
 
 app.include_router(router)
+app.include_router(no_one)

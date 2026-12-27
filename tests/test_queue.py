@@ -87,9 +87,9 @@ def test_the_text_is_queued_once_on_the_ai_queue(monkeypatch):
 
     monkeypatch.setattr(queue, "Queue", q)
     monkeypatch.setattr(queue, "job_status", lambda job_id: "started" if queued else None)
-    queue.enqueue_text(7)
-    queue.enqueue_text(7)
+    queue.enqueue_text(1, 7, 5)
+    queue.enqueue_text(1, 7, 5)
     assert [(a, kw["job_id"]) for a, kw in queued] == [(("worker.jobs.write_text", 7), "shopify-text-7")]
-    queue.enqueue_squares(7)
-    queue.enqueue_rooms()
+    queue.enqueue_squares(1, 7, 5)
+    queue.enqueue_rooms(1)
     assert names == ["ai"] * 3  # never `default`: Save runs there, and on one worker it would wait for itself

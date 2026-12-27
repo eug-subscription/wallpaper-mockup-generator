@@ -1,5 +1,5 @@
 """Phase 2 library: migrations, Drive sync, preparation into DATA_DIR (offline, with the demo's stored SAM masks),
-the admin's fixes, and the API's gate. Runs on SQLite; production is Postgres (same SQLAlchemy model)."""
+the admin's fixes, and the API's gate. Runs on SQLite, and in the build gate on Postgres too (tests/database.py)."""
 
 import hashlib
 from datetime import UTC, datetime
@@ -18,12 +18,12 @@ from api import db as dbmod
 from api import queue
 from api.library import prepare_one, reap_stale, sync_listing
 from api.main import app
-from api.models import Base, Mockup, now
-from api.settings import get_settings
+from api.models import Mockup, now
 from engine.ai import AIError, AIUnavailable
 from engine.prep.fix import Fix, validate
 from engine.prep.segment import StoredSegmenter
 from engine.template import TEMPLATE_VERSION, Template
+from tests import database
 from worker import jobs as worker_jobs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,16 +34,7 @@ TOKEN = "test-token"
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'app.db'}")
-    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("INTERNAL_API_TOKEN", TOKEN)
-    for f in (get_settings, dbmod.get_engine, dbmod._sessions):
-        f.cache_clear()
-    Base.metadata.create_all(dbmod.get_engine())
-    yield tmp_path
-    dbmod.get_engine().dispose()
-    for f in (get_settings, dbmod.get_engine, dbmod._sessions):
-        f.cache_clear()
+    yield from database.use(tmp_path, monkeypatch, INTERNAL_API_TOKEN=TOKEN)
 
 
 def listing(*files):
@@ -63,7 +54,7 @@ class FakeDrive:
 
 
 def add(**kw) -> int:
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         m = Mockup(
             drive_file_id=kw.pop("drive_file_id", "f1"),
             drive_md5=kw.pop("drive_md5", DEMO_MD5),
@@ -78,9 +69,10 @@ def add(**kw) -> int:
         return m.id
 
 
+@pytest.mark.database
 def test_migration_matches_models(tmp_path):
     cfg = Config(str(ROOT / "api" / "alembic.ini"))
-    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{tmp_path / 'm.db'}")
+    cfg.set_main_option("sqlalchemy.url", dbmod.sqlalchemy_url(database.fresh_url(tmp_path)).replace("%", "%%"))
     cfg.attributes["configure_logger"] = False
     command.upgrade(cfg, "head")
     command.check(cfg)  # raises if the models and the migrations differ
@@ -88,32 +80,32 @@ def test_migration_matches_models(tmp_path):
 
 
 def test_sync_records_new_changed_removed(env):
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         r = sync_listing(s, listing(("a", "A.png", "1"), ("b", "B.png", "2")), auto_prepare=False)
-    assert (r.new, r.to_prepare) == (2, [])
-    with dbmod.session() as s:
+    assert (r.new, r.to_prepare) == (2, {})
+    with dbmod.session(1) as s:
         a = s.query(Mockup).filter_by(drive_file_id="a").one()
         a.state, a.template_dir, a.template_version = "ready", "mockups/1", TEMPLATE_VERSION
         a.approved_at, a.fix_json = a.created_at, {"ceiling_in": 100}
-    with dbmod.session() as s:  # a changed, b gone, c new
+    with dbmod.session(1) as s:  # a changed, b gone, c new
         r = sync_listing(s, listing(("a", "A2.png", "9"), ("c", "C.png", "3")), auto_prepare=True)
     assert (r.new, r.changed, r.renamed, r.removed) == (1, 1, 1, 1)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         a = s.query(Mockup).filter_by(drive_file_id="a").one()
         assert (a.state, a.approved_at, a.fix_json) == ("new", None, None)
         assert s.query(Mockup).filter_by(drive_file_id="b").one_or_none() is None  # gone from Drive: deleted
         c = s.query(Mockup).filter_by(drive_file_id="c").one()
         assert sorted(r.to_prepare) == sorted([a.id, c.id])  # a was prepared before; c by auto_prepare
     assert len(r.removed_ids) == 1
-    with dbmod.session() as s:  # b comes back: a new mockup
+    with dbmod.session(1) as s:  # b comes back: a new mockup
         r = sync_listing(s, listing(("a", "A2.png", "9"), ("b", "B.png", "2"), ("c", "C.png", "3")), False)
     assert (r.new, r.removed) == (1, 0)
-    with dbmod.session() as s:  # an empty listing (the folder unshared by mistake) deletes nothing
+    with dbmod.session(1) as s:  # an empty listing (the folder unshared by mistake) deletes nothing
         r = sync_listing(s, [], False)
         assert r.removed == 0 and s.query(Mockup).count() == 3
-    with dbmod.session() as s:  # a mockup still preparing waits for the next sync
+    with dbmod.session(1) as s:  # a mockup still preparing waits for the next sync
         s.query(Mockup).filter_by(drive_file_id="c").one().state = "preparing"
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         r = sync_listing(s, listing(("a", "A2.png", "9")), False)
     assert r.removed == 1  # b; c is preparing
 
@@ -121,23 +113,23 @@ def test_sync_records_new_changed_removed(env):
 def test_sync_reprepares_older_templates(env):
     old = add(drive_file_id="a", drive_md5="1", state="ready", template_dir="x", template_version=TEMPLATE_VERSION - 1)
     add(drive_file_id="b", drive_md5="2", state="ready", template_dir="y", template_version=TEMPLATE_VERSION)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         r = sync_listing(s, listing(("a", "room.png", "1"), ("b", "room.png", "2")), auto_prepare=False)
-    assert r.to_prepare == [old]
+    assert r.to_prepare == {old: old}  # its number, by its id: the same for Funky's
 
 
 def test_reap_stale(env):
     lost, waiting = add(drive_file_id="a", state="preparing"), add(drive_file_id="b", state="preparing")
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert reap_stale(s, lambda mid: "queued" if mid == waiting else None) == 1
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert s.get(Mockup, lost).state == "failed"
         assert s.get(Mockup, waiting).state == "preparing"
 
 
 def _prepare(mid, data_dir):
     sam = StoredSegmenter(ROOT / "tests/fixtures/demo_sam")
-    return prepare_one(mid, drive=FakeDrive(), sam=sam, ai=None, data_dir=data_dir)
+    return prepare_one(1, mid, drive=FakeDrive(), sam=sam, ai=None, data_dir=data_dir)
 
 
 @pytest.fixture
@@ -153,7 +145,7 @@ def test_prepare_writes_template_and_previews(prepared):
     d = data_dir / "mockups" / str(mid)
     for f in ("original.png", "plate.png", "template.npz", "meta.json", "preview_checker.jpg", "thumb.jpg"):
         assert (d / f).is_file(), f
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         m = s.get(Mockup, mid)
         assert m.template_version == TEMPLATE_VERSION and m.template_dir == f"mockups/{mid}"
         assert len(m.metrics_json["wall_corners"]) == 4
@@ -162,7 +154,7 @@ def test_prepare_writes_template_and_previews(prepared):
 
 def test_fix_ceiling_rescales(prepared):
     mid, data_dir = prepared
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, mid).fix_json = {"ceiling_in": 120}
     _prepare(mid, data_dir)
     tpl = Template.load(data_dir / "mockups" / str(mid))
@@ -172,7 +164,7 @@ def test_fix_ceiling_rescales(prepared):
 
 def test_fix_brush_removes_wall(prepared):
     mid, data_dir = prepared
-    with dbmod.session() as s:  # remove a disc of open wall (x 400, y 600 of 1856 × 2464)
+    with dbmod.session(1) as s:  # remove a disc of open wall (x 400, y 600 of 1856 × 2464)
         s.get(Mockup, mid).fix_json = {"strokes": [{"mode": "remove", "r": 0.02, "points": [[400 / 1856, 600 / 2464]]}]}
     _prepare(mid, data_dir)
     tpl = Template.load(data_dir / "mockups" / str(mid))
@@ -183,10 +175,10 @@ def test_fix_brush_removes_wall(prepared):
 def test_fix_corners_replace_geometry(prepared):
     mid, data_dir = prepared
     corners = [[0.05, 0.08], [0.95, 0.08], [0.95, 0.78], [0.05, 0.78]]
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, mid).fix_json = {"corners": corners}
     _prepare(mid, data_dir)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         m = s.get(Mockup, mid)
         assert m.metrics_json["scale_source"] == "corners"
         assert m.metrics_json["wall_corners"][0] == pytest.approx([0.05 * 1856, 0.08 * 2464], abs=1)
@@ -252,7 +244,7 @@ def client(env, monkeypatch):
     queued = []
     plates = []  # the ones asked for with a new plate
 
-    def enqueue(ids, new_plate=False):
+    def enqueue(ws, ids, new_plate=False):
         queued.extend(ids)
         plates.extend(ids if new_plate else [])
         return list(ids)
@@ -274,7 +266,7 @@ def test_api_approve_only_ready(client):
     assert client.post(f"/mockups/{fix}/approve").status_code == 409
     r = client.post(f"/mockups/{ready}/approve")
     assert r.status_code == 200 and r.json()["selectable"]
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert s.get(Mockup, ready).approved_by == "owner@example.com"
     counts = client.get("/mockups").json()["counts"]
     assert counts["approved"] == 1 and counts["all"] == 2
@@ -284,7 +276,7 @@ def test_api_size_looks_right_makes_an_estimated_room_ready(client):
     notes = ["ceiling_estimated", "ceiling_not_visible", "floor_not_visible", "framed_area"]
     mid = add(state="needs_fix", template_dir="mockups/1", confidence=0.75)
     other = add(drive_file_id="b", state="needs_fix", template_dir="mockups/2", confidence=0.75)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, mid).issues_json = notes
         s.get(Mockup, other).issues_json = ["floor_not_visible", "wall_too_tall"]  # a wrong size, not an estimate
     cards = {m["id"]: m for m in client.get("/mockups").json()["mockups"]}
@@ -296,7 +288,7 @@ def test_api_size_looks_right_makes_an_estimated_room_ready(client):
     assert not card["approved"] and not card["fixed"] and not card["size_only"]  # approving is still a step of its own
     assert client.queued == []  # nothing in the picture changes, so nothing is prepared again
     assert client.post(f"/mockups/{mid}/approve").json()["selectable"]
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         m = s.get(Mockup, mid)
         assert set(notes) - {"framed_area"} <= Fix.from_json(m.fix_json).cleared()  # and at the next preparation
         assert m.metrics_json["issues_cleared"] == ["ceiling_estimated", "ceiling_not_visible", "floor_not_visible"]
@@ -305,14 +297,14 @@ def test_api_size_looks_right_makes_an_estimated_room_ready(client):
 @pytest.mark.parametrize("issue", ["plate_changed_room", "key_failed", "edge_leak", "scale_unknown"])
 def test_api_size_looks_right_never_passes_a_real_fault(client, issue):
     mid = add(state="needs_fix", template_dir="mockups/1")
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, mid).issues_json = ["floor_not_visible", issue]
     assert client.post(f"/mockups/{mid}/size-ok").status_code == 409
 
 
 def changed_room(issues=("ceiling_estimated", "plate_changed_room"), **kw) -> int:
     mid = add(**{"state": "needs_fix", "template_dir": "mockups/1", "plate_kind": "upscaled", "confidence": 0.6} | kw)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, mid).issues_json = list(issues)
     return mid
 
@@ -326,7 +318,7 @@ def test_api_room_looks_right_settles_a_false_alarm(client):
     assert not card["room_check"] and client.queued == []  # the picture stays, so nothing is prepared again
     assert client.post(f"/mockups/{mid}/room-ok").status_code == 409
     assert client.post(f"/mockups/{mid}/approve").json()["selectable"]
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         m = s.get(Mockup, mid)
         assert "plate_changed_room" in Fix.from_json(m.fix_json).cleared()  # and at the next preparation
         assert m.fix_json["strokes"] and m.metrics_json["issues_cleared"] == ["plate_changed_room"]
@@ -367,18 +359,18 @@ def test_api_new_plate_only_when_asked_and_drops_what_was_accepted_on_the_old_on
     assert client.post(f"/mockups/{mid}/prepare").status_code == 200  # no body: from the record, as ever
     assert (client.queued, client.plates) == ([mid], [])
     assert client.post(f"/mockups/{mid}/prepare", json={"new_plate": True}).status_code == 409  # still preparing
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         m = s.get(Mockup, mid)
         assert m.fix_json == {"accept": ["plate_changed_room"]}
         m.state = "needs_fix"
     assert client.post(f"/mockups/{mid}/prepare", json={"new_plate": True}).json()["state"] == "preparing"
     assert client.plates == [mid]
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         m = s.get(Mockup, mid)
         assert (m.fix_json, m.fixed_by) == (None, None)
         m.state, m.fix_json = "needs_fix", {"ceiling_in": 100, "accept": ["edge_leak"]}
     client.post(f"/mockups/{mid}/prepare", json={"new_plate": True})
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert s.get(Mockup, mid).fix_json == {"ceiling_in": 100}
 
 
@@ -387,8 +379,8 @@ def test_queue_passes_new_plate_to_the_job(monkeypatch):
     monkeypatch.setattr(queue, "redis", lambda: SimpleNamespace(hdel=lambda *a: cleared.append(a)))
     monkeypatch.setattr(queue, "job_status", lambda job_id: None)
     monkeypatch.setattr(queue, "Queue", lambda *a, **kw: SimpleNamespace(enqueue=lambda *a, **kw: jobs.append((a, kw))))
-    queue.enqueue_prepare([7])
-    queue.enqueue_prepare([8], new_plate=True)
+    queue.enqueue_prepare(1, {7: 7})
+    queue.enqueue_prepare(1, {8: 8}, new_plate=True)
     assert [a for a, _ in jobs] == [("worker.jobs.prepare", 7), ("worker.jobs.prepare", 8)]  # the id stays args[0]
     assert "new_plate" not in jobs[0][1] and jobs[1][1]["new_plate"] is True
     # RQ would count an earlier run's retries against this one's
@@ -421,11 +413,11 @@ def test_prepare_waits_and_tries_again_while_the_ai_is_down(ai_down):
     for retries in (None, 1, 2):  # RQ has no count before the first retry
         again = run(retries)
         assert isinstance(again, Retry) and (again.max, again.intervals) == (3, [60, 300, 900])
-        with dbmod.session() as s:
+        with dbmod.session(1) as s:
             assert (s.get(Mockup, mid).state, s.get(Mockup, mid).error) == ("preparing", None)
     with pytest.raises(AIUnavailable):  # the last try raises: RQ wouldn't run the failure callback for a Retry
         run(3)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         m = s.get(Mockup, mid)
         assert m.state == "failed"
         assert m.error == "The AI service is temporarily unavailable. Prepare again later."
@@ -441,7 +433,7 @@ def test_prepare_fails_at_once_on_any_other_error(ai_down, monkeypatch):
     monkeypatch.setattr(worker_jobs, "make_provider", lambda *a, **kw: Broke())
     with pytest.raises(AIError):
         run(None)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert s.get(Mockup, mid).error == "AIError: kie: HTTP 200 code 402: no credits"
 
 
@@ -458,15 +450,15 @@ def test_api_fix_merges_and_queues(client):
     mid = add(state="needs_fix", template_dir="mockups/1")
     stroke = {"mode": "add", "r": 0.01, "points": [[0.5, 0.5]]}
     assert client.post(f"/mockups/{mid}/fix", json={"ceiling_in": 108, "strokes": [stroke]}).status_code == 200
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, mid).state = "needs_fix"
     assert client.post(f"/mockups/{mid}/fix", json={"strokes": [stroke]}).status_code == 200
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         m = s.get(Mockup, mid)
         assert m.fix_json["ceiling_in"] == 108 and len(m.fix_json["strokes"]) == 2
         assert m.fixed_by == "owner@example.com"
     assert client.post(f"/mockups/{mid}/fix", json={"ceiling_in": 70}).status_code == 409  # still preparing
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Mockup, mid).state = "needs_fix"
     assert client.post(f"/mockups/{mid}/fix", json={"ceiling_in": 5}).status_code == 422
 
@@ -476,7 +468,7 @@ def test_api_soft_edges_switch_on_and_off(client):
 
     def send(body):
         assert client.post(f"/mockups/{mid}/fix", json=body).status_code == 200
-        with dbmod.session() as s:
+        with dbmod.session(1) as s:
             m = s.get(Mockup, mid)
             m.state = "ready"
             return m.fix_json
@@ -510,10 +502,10 @@ def test_api_card_shows_real_wallpaper(client, env):
 def test_sync_a_moved_photo_keeps_its_approval(env):
     """Moved to another folder in Drive (For murals to Universal), a photo keeps its file ID."""
     mid = add(drive_file_id="a", drive_md5="1", name="For murals/a.png", state="ready", approved_at=now())
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         r = sync_listing(s, listing(("a", "Universal/a.png", "1")), auto_prepare=False)
         assert (r.renamed, r.new, r.changed, r.removed) == (1, 0, 0, 0)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         m = s.get(Mockup, mid)
         assert (m.name, m.state, m.selectable) == ("Universal/a.png", "ready", True)
 
@@ -539,7 +531,7 @@ def test_api_preparing_card_and_reason(client):
 
 
 def test_api_sync_says_what_changed(client, monkeypatch):
-    monkeypatch.setattr(queue, "sync_drive", lambda wait: ("done", {"listed": 3, "new": 1}))
+    monkeypatch.setattr(queue, "sync_drive", lambda ws, wait: ("done", {"listed": 3, "new": 1}))
     assert client.post("/mockups/sync").json() == {"status": "done", "result": {"listed": 3, "new": 1}}
 
 
@@ -551,9 +543,9 @@ def test_sync_polls_for_the_result(monkeypatch):
     monkeypatch.setattr(queue, "redis", lambda: None)
     monkeypatch.setattr(queue, "Queue", lambda *a, **kw: SimpleNamespace(enqueue=lambda *a, **kw: job))
     monkeypatch.setattr(queue.time, "sleep", lambda s: None)
-    assert queue.sync_drive(wait=20) == ("done", {"new": 2})
+    assert queue.sync_drive(1, wait=20) == ("done", {"new": 2})
     job.latest_result = lambda: None
-    assert queue.sync_drive(wait=0) == ("waiting", None)
+    assert queue.sync_drive(1, wait=0) == ("waiting", None)
 
 
 def test_api_settings(client):
@@ -596,8 +588,8 @@ def test_thumbnail_before_preparation(client, env):
     data_dir = env / "data"
     assert client.get("/mockups").json()["mockups"][0]["thumb"] is None
     drive = FakeDrive()
-    assert make_thumbnail(mid, drive=drive, data_dir=data_dir)
-    assert not make_thumbnail(mid, drive=drive, data_dir=data_dir)  # once only
+    assert make_thumbnail(1, mid, drive=drive, data_dir=data_dir)
+    assert not make_thumbnail(1, mid, drive=drive, data_dir=data_dir)  # once only
     assert drive.downloads == 1
     assert client.get("/mockups").json()["mockups"][0]["thumb"] == "thumb_original.jpg"
     assert client.get(f"/mockups/{mid}/files/thumb_original.jpg").status_code == 200
@@ -637,7 +629,7 @@ def test_record_replays_model_answers(env):
 def test_prepare_twice_asks_nothing_new(prepared):
     mid, data_dir = prepared
     sam = CountingSegmenter()
-    prepare_one(mid, drive=FakeDrive(), sam=sam, ai=None, data_dir=data_dir)
+    prepare_one(1, mid, drive=FakeDrive(), sam=sam, ai=None, data_dir=data_dir)
     assert sam.asked == 0
 
 
@@ -667,16 +659,16 @@ def test_wall_strokes_validate_and_rasterise_apart():
 def test_prepare_renders_review_designs(env):
     data_dir = env / "data"
     for kind in ("pattern", "mural"):
-        (data_dir / "review_designs" / kind).mkdir(parents=True)
+        (data_dir / "workspaces" / "1" / "review_designs" / kind).mkdir(parents=True)
         design = np.zeros((300, 200, 3), np.uint8)
         design[::20] = (40, 160, 220)
-        cv2.imwrite(str(data_dir / "review_designs" / kind / f"{kind}.png"), design)
+        cv2.imwrite(str(data_dir / "workspaces" / "1" / "review_designs" / kind / f"{kind}.png"), design)
     mid = add()
     _prepare(mid, data_dir)
     d = data_dir / "mockups" / str(mid)
     for f in ("preview_pattern.jpg", "preview_mural.jpg", "render_pattern.jpg", "render_mural.jpg"):
         assert (d / f).is_file(), f
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         review = s.get(Mockup, mid).metrics_json["review"]
     assert [r["kind"] for r in review] == ["pattern", "mural"]
 

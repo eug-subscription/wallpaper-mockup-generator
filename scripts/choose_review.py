@@ -13,24 +13,21 @@ import dataclasses
 import html
 import json
 import sys
-import urllib.request
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from api.settings import get_settings
 from engine.exports import close_up_box
 from engine.imaging import resize_long_side
 from engine.render import render
 from engine.template import Plane, Template
+from scripts.local_app import REVIEW_DESIGNS, api, room_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "data"
 OUT = ROOT / "scripts" / "out" / "choose"
-API = "http://127.0.0.1:8000"
 SIDE = 1200
-# the test set's designs (data/review_designs): three murals and two patterns, one of them for kids
+# the test set's designs (scripts/review_designs.py): three murals and two patterns, one of them for kids
 DEFAULT = (
     ("mural", "2_EM321_Wallpaper_Mural_Design_Peel_and_stick.jpg"),
     ("mural", "2_EM324_Contemporary_Alcohol_Ink_Mural_Peel_and_stick.jpg"),
@@ -41,20 +38,9 @@ DEFAULT = (
 ROOMS = {"living": "Living room", "dining": "Dining room", "kids": "Kids' room", "office": "Office", "hall": "Hallway"}
 
 
-def api(path: str, body: dict | None = None) -> dict:
-    token = get_settings().internal_api_token.get_secret_value()
-    req = urllib.request.Request(
-        API + path,
-        data=json.dumps(body).encode() if body is not None else None,
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=900) as r:
-        return json.load(r)
-
-
 def designs(args: list[str]) -> list[tuple[str, Path]]:
     if not args:
-        return [(kind, DATA / "review_designs" / kind / name) for kind, name in DEFAULT]
+        return [(kind, REVIEW_DESIGNS / kind / name) for kind, name in DEFAULT]
     out = []
     for a in args:
         path, _, kind = a.rpartition(":")
@@ -112,7 +98,7 @@ def run_design(kind: str, path: Path) -> dict:
     if design is None:
         sys.exit(f"can't read {path}")
     copy = cv2.imencode(".jpg", resize_long_side(design, 1024), [cv2.IMWRITE_JPEG_QUALITY, 90])[1]
-    result = api("/choose", {"kind": kind, "image": base64.b64encode(copy).decode()})
+    result = api("/choose", {"kind": kind, "image": base64.b64encode(copy).decode()}, timeout=900)
     key = path.stem.split(".")[0]
     result |= {"key": key, "name": path.name, "kind": kind, "thumb": jpg(OUT / key / "design.jpg", design, 600)}
     print(f"{path.name}: {result['rooms']} rooms in {result['folder']}")
@@ -122,7 +108,7 @@ def run_design(kind: str, path: Path) -> dict:
         if mid is None:
             continue
         if mid not in renders:
-            directory = DATA / "mockups" / str(mid)
+            directory = room_dir(mid)
             plate = cv2.imread(str(directory / "preview_plate.jpg"))
             tpl = preview_template(Template.load(directory), max(plate.shape[:2]))
             if (plate.shape[1], plate.shape[0]) != tpl.size:

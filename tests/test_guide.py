@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from engine.guide import PLATFORMS, PX_PER_IN, WALLS, cover, measure_guide, template, tiled
+from engine.guide import FUNKYS, PLATFORMS, PX_PER_IN, WALLS, cover, measure_guide, template, tiled
 
 GREEN, RED = (0, 200, 0), (0, 0, 200)
 
@@ -14,12 +14,12 @@ def flat(colour, w=600, h=400):
 
 @pytest.mark.parametrize("platform", PLATFORMS)
 def test_the_design_fills_every_opening_and_changes_nothing_else(platform):
-    a, b = (measure_guide(platform, flat(c), "mural", None, 2500).astype(int) for c in (GREEN, RED))
+    a, b = (measure_guide(FUNKYS[platform], flat(c), "mural", None, 2500).astype(int) for c in (GREEN, RED))
     differs = np.abs(a - b).max(2) > 0
     boxes = np.zeros((2500, 2500), bool)
     for x0, y0, x1, y1 in WALLS:
         boxes[y0:y1, x0:x1] = True
-    paper = template(platform)[..., 3] == 0
+    paper = template(FUNKYS[platform])[..., 3] == 0
     assert paper.any() and (a[paper] == GREEN).all()
     assert not (paper & ~boxes).any()  # no opening outside the walls' boxes, where no design is laid
     assert not (differs & ~boxes).any()

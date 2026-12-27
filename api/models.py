@@ -1,12 +1,17 @@
 """Database model (HANDOVER §4.4): users, settings and mockups (Phase 2); products, their renders, the Drive
-connection and the audit log (Phase 4); the paid AI calls and the errors under the bell (10 Dec 2026). Change it only
-together with an Alembic migration (api/migrations)."""
+connection and the audit log (Phase 4); the paid AI calls and the errors under the bell (10 Dec 2026); workspaces, which
+own all of these (WORKSPACES_PLAN.md, step 1). Change it only together with an Alembic migration (api/migrations)."""
 
+import secrets
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, func
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
+
+# Funky Designs' workspace, made by migration 0009: everything from before workspaces is its, a job queued or an image
+# address made then included
+FUNKY = 1
 
 MOCKUP_STATES = ("new", "preparing", "ready", "needs_fix", "excluded", "failed")
 PRODUCT_STATES = ("selecting", "rendering", "review", "saving", "saved", "failed")  # HANDOVER §7.3
@@ -31,7 +36,51 @@ class Base(DeclarativeBase):
     type_annotation_map = {dict[str, Any]: JSON, list[str]: JSON, datetime: DateTime(timezone=True)}
 
 
-class User(Base):
+class Workspace(Base):
+    """One business using the app (WORKSPACES_PLAN.md). It owns every record below, and never learns of another's."""
+
+    __tablename__ = "workspaces"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    # in its images' addresses, which the browser keeps for a year: random, so it says nothing of other workspaces
+    tag: Mapped[str] = mapped_column(String(32), unique=True, default=lambda: secrets.token_hex(8))
+    library_folder_id: Mapped[str | None] = mapped_column(String(128))  # its room photos in Drive; None: not picked
+    etsy_shop_name: Mapped[str] = mapped_column(String(200), default="")
+    shopify_shop_name: Mapped[str] = mapped_column(String(200), default="")
+    spending_cap_usd: Mapped[float | None]  # a month, on AI; None: no limit (step 3)
+    paused: Mapped[bool] = mapped_column(default=False)
+    # the last number given to a record of each kind (Numbered): only ever goes up, so no number is used twice
+    last_mockup: Mapped[int] = mapped_column(default=0)
+    last_product: Mapped[int] = mapped_column(default=0)
+    last_render: Mapped[int] = mapped_column(default=0)
+    last_alert: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Owned:
+    """A record of one workspace. api/db.py fills in `workspace_id` from the session and hides every other
+    workspace's records from it."""
+
+    workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id"))
+
+
+class Numbered(Owned):
+    """A record the browser knows by its `number`, counted per workspace from 1 (api/db.py gives it out). The internal
+    `id`, used on disk and by jobs, never leaves the server."""
+
+    counter: ClassVar[str]  # the Workspace column that counts them
+    number: Mapped[int]
+
+    @declared_attr.directive
+    def __table_args__(cls) -> tuple:
+        return (UniqueConstraint("workspace_id", "number", name=f"uq_{cls.__tablename__}_number"),)
+
+
+class User(Owned, Base):
+    """A member: a Google account that signs in to one workspace (step 2 adds them on /admin). ADMIN_EMAILS' accounts
+    aren't here."""
+
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -42,20 +91,29 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class Setting(Base):
+class Setting(Owned, Base):
     __tablename__ = "settings"
 
+    workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value_json: Mapped[Any] = mapped_column(JSON)
 
 
-class Mockup(Base):
+class Mockup(Numbered, Base):
     """One room photo from the Drive library. Files live in DATA_DIR/mockups/<id>/ (api/storage.py)."""
 
     __tablename__ = "mockups"
+    counter = "last_mockup"
+
+    @declared_attr.directive
+    def __table_args__(cls) -> tuple:  # two workspaces may each have the same Drive file
+        return (
+            *super().__table_args__,
+            UniqueConstraint("workspace_id", "drive_file_id", name="uq_mockups_drive_file"),
+        )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    drive_file_id: Mapped[str] = mapped_column(String(128), unique=True)
+    drive_file_id: Mapped[str] = mapped_column(String(128))
     drive_md5: Mapped[str] = mapped_column(String(64), default="")
     name: Mapped[str] = mapped_column(String(500))
     width: Mapped[int | None]
@@ -89,11 +147,12 @@ class Mockup(Base):
         return self.state == "ready" and self.approved_at is not None and self.in_drive
 
 
-class Product(Base):
+class Product(Numbered, Base):
     """One design going through New product -> picks -> renders -> review -> Save. The design file is kept as
     uploaded in DATA_DIR/designs/<id>/ (api/storage.py); the model only ever sees a copy at most 1024 px."""
 
     __tablename__ = "products"
+    counter = "last_product"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     sku: Mapped[str] = mapped_column(String(64))
@@ -130,11 +189,12 @@ class Product(Base):
     cleared_at: Mapped[datetime | None]
 
 
-class Render(Base):
+class Render(Numbered, Base):
     """One slot of a product's set of 10: the room, how the design sits on it, the review decision and the exports.
     `version` goes up with every re-render, so a job for an older version leaves the slot alone."""
 
     __tablename__ = "renders"
+    counter = "last_render"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
@@ -147,7 +207,7 @@ class Render(Base):
     gap: Mapped[bool] = mapped_column(default=False)
     reason: Mapped[str] = mapped_column(String(1000), default="")
     score: Mapped[float | None]
-    alternatives_json: Mapped[list[Any]] = mapped_column(JSON, default=list)  # mockup ids, best first
+    alternatives_json: Mapped[list[Any]] = mapped_column(JSON, default=list)  # mockups' internal ids, best first
     status: Mapped[str] = mapped_column(String(16), default="queued")  # RENDER_STATES
     version: Mapped[int] = mapped_column(default=1)
     # offset_x_in, offset_y_in (mural), repeat_in (pattern), close_up (box), etsy_shape, crops {etsy, shopify},
@@ -161,11 +221,12 @@ class Render(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=now)
 
 
-class DriveConnection(Base):
-    """The one-off OAuth connection that saves to Drive as the Funky Design account (HANDOVER §9). The refresh
-    token is stored encrypted with APP_ENCRYPTION_KEY and never leaves the API."""
+class DriveConnection(Owned, Base):
+    """A workspace's OAuth connection that saves to its Drive (HANDOVER §9), one at most. The refresh token is stored
+    encrypted with APP_ENCRYPTION_KEY and never leaves the API."""
 
     __tablename__ = "drive_connection"
+    __table_args__ = (UniqueConstraint("workspace_id", name="uq_drive_connection_workspace"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     google_email: Mapped[str] = mapped_column(String(320))
@@ -176,12 +237,13 @@ class DriveConnection(Base):
     connected_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class ShopifyConnection(Base):
+class ShopifyConnection(Owned, Base):
     """The shop's custom app in Shopify (SHOPIFY_PLAN.md, "Shopify connection"): its store, client ID and secret (the
     secret encrypted with APP_ENCRYPTION_KEY, never sent back), the model product per kind, and the materials guide
-    in the shop's Files. One row, as with Drive; workspaces give it a workspace_id later."""
+    in the shop's Files. One per workspace at most, as with Drive."""
 
     __tablename__ = "shopify_connection"
+    __table_args__ = (UniqueConstraint("workspace_id", name="uq_shopify_connection_workspace"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     store: Mapped[str] = mapped_column(String(255))  # ae2fac.myshopify.com
@@ -197,7 +259,9 @@ class ShopifyConnection(Base):
     connected_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class AuditLog(Base):
+class AuditLog(Owned, Base):
+    """What was done, by whom. `entity_id` and any ids in `data_json` are internal."""
+
     __tablename__ = "audit_log"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -209,7 +273,7 @@ class AuditLog(Base):
     at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
 
 
-class AICall(Base):
+class AICall(Owned, Base):
     """One paid call to kie.ai or fal.ai, recorded as it's made (api/costs.py), so the Costs page counts only this
     app's spend on accounts shared with other services. `estimated` rows were counted from the cache once, for the
     spend before recording began. No foreign keys: the record outlives a mockup deleted from Drive."""
@@ -230,13 +294,17 @@ class AICall(Base):
     estimated: Mapped[bool] = mapped_column(default=False)
 
 
-class Alert(Base):
+class Alert(Numbered, Base):
     """An error shown under the bell in the top bar (api/alerts.py; owner, 10 Dec 2026: in the app, not by email or
-    Telegram). The same error again within an hour, while unread, counts up on its row."""
+    Telegram). The same error again within an hour, while unread, counts up on its row. One no workspace caused (low
+    disk, the web app's own errors) has neither workspace nor number: it's the platform admin's."""
 
     __tablename__ = "alerts"
+    counter = "last_alert"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id"))
+    number: Mapped[int | None] = mapped_column()
     kind: Mapped[str] = mapped_column(String(16))  # job | api | web | stuck | disk
     key: Mapped[str] = mapped_column(String(200), index=True)  # what makes two errors the same one
     title: Mapped[str] = mapped_column(String(300))

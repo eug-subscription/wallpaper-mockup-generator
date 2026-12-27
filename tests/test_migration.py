@@ -1,0 +1,178 @@
+"""Migration 0009, workspaces: a database as the live one was before (its records, gaps in their ids, alerts of every
+kind) goes forward, back and forward again. Everything is Funky's, under the numbers its links have."""
+
+import json
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, text
+
+from api import db as dbmod
+from tests import database
+
+ROOT = Path(__file__).resolve().parents[1]
+FOLDER = "library-folder-from-the-env"
+ALERTS = (  # kind, key, whether no workspace caused it
+    ("job", "job:prepare(3):Stopped", False),
+    ("job", "job:clean_up():RuntimeError: x", False),
+    ("job", "job:watch():Stopped", True),
+    ("api", "api:GET /mockups:KeyError", False),
+    ("web", "web:/products/[id]:TypeError", True),
+    ("disk", "disk:2026-12-10", True),
+    ("stuck", "stuck:5:saving:1", False),
+)
+BEFORE = {
+    "settings": ("key, value_json",),
+    "mockups": ("id, drive_file_id, name, state",),
+    "products": ("id, sku, drive_json",),
+    "renders": ("id, product_id, slot, mockup_id, alternatives_json",),
+    "drive_connection": ("id, google_email, output_folder_id",),
+    "audit_log": ("id, action, entity_id",),
+    "ai_calls": ("id, cost_usd, mockup_id",),
+    "alerts": ("id, kind, key",),
+}
+
+
+@pytest.fixture
+def alembic(tmp_path, monkeypatch):
+    url = dbmod.sqlalchemy_url(database.fresh_url(tmp_path))
+    monkeypatch.setenv("MOCKUPS_FOLDER_ID", FOLDER)
+    database.get_settings.cache_clear()
+    cfg = Config(str(ROOT / "api" / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    cfg.attributes["configure_logger"] = False
+    engine = create_engine(url)
+    yield cfg, engine
+    engine.dispose()
+    database.get_settings.cache_clear()
+
+
+def fill(engine) -> None:
+    """The database before: mockups 1 to 4 with 2 and 4 gone from Drive since (4 had the last id given out)."""
+    with engine.begin() as db:
+        for i in (1, 2, 3, 4):
+            db.execute(
+                text(
+                    "INSERT INTO mockups (drive_file_id, drive_md5, name, in_drive, state, issues_json, "
+                    "descriptor_json, metrics_json) VALUES (:f, '', :f, true, 'ready', '[]', '{}', '{}')"
+                ),
+                {"f": f"file-{i}"},
+            )
+        db.execute(text("DELETE FROM mockups WHERE id IN (2, 4)"))
+        for sku in ("EM1", "EM2"):
+            db.execute(
+                text(
+                    "INSERT INTO products (sku, name, kind, design_file, design_w, design_h, rotation, design_json, "
+                    "gaps_json, status, drive_json, guides_json, created_by) VALUES (:s, 'Waves', 'mural', 'd', 1, 1, "
+                    "0, '{}', '[]', 'review', :d, '{}', 'shop@example.com')"
+                ),
+                {"s": sku, "d": json.dumps({"folder_id": sku})},
+            )
+        for slot in (1, 2):
+            db.execute(
+                text(
+                    "INSERT INTO renders (product_id, slot, need, label, mockup_id, gap, reason, alternatives_json, "
+                    "status, version, params_json, placement_json, qa_json, decision, exports_json) VALUES (2, :s, "
+                    "'wide', 'Wide', 3, false, '', '[1]', 'done', 1, '{}', '{}', '{}', 'pending', '{}')"
+                ),
+                {"s": slot},
+            )
+        for email in ("old@example.com", "shop@example.com"):  # one connection was in use, the newest
+            db.execute(
+                text(
+                    "INSERT INTO drive_connection (google_email, refresh_token_enc, output_folder_id, connected_by) "
+                    "VALUES (:e, 'x', 'out', '')"
+                ),
+                {"e": email},
+            )
+        db.execute(
+            text(
+                "INSERT INTO audit_log (user_email, action, entity, entity_id, data_json) "
+                "VALUES ('shop@example.com', 'mockup.approve', 'mockup', 2, '{}')"
+            )
+        )
+        db.execute(
+            text(
+                "INSERT INTO ai_calls (provider, kind, model, cost_usd, purpose, mockup_id, estimated) "
+                "VALUES ('kie', 'image', 'm', 0.045, 'prepare', 2, false)"
+            )
+        )
+        for kind, key, _ in ALERTS:
+            db.execute(
+                text("INSERT INTO alerts (kind, key, title, message, detail, count) VALUES (:k, :key, 't', '', '', 1)"),
+                {"k": kind, "key": key},
+            )
+        db.execute(text("UPDATE settings SET value_json = '27.5' WHERE key = 'pattern_repeat_in'"))
+
+
+def contents(engine) -> dict:
+    with engine.connect() as db:
+        return {t: sorted(map(repr, db.execute(text(f"SELECT {c} FROM {t}")))) for t, (c,) in BEFORE.items()}
+
+
+def test_funkys_records_become_workspace_1s(alembic):
+    cfg, engine = alembic
+    command.upgrade(cfg, "0008")
+    fill(engine)
+    before = contents(engine)
+    before["drive_connection"] = before["drive_connection"][-1:]
+    command.upgrade(cfg, "head")
+    command.check(cfg)  # raises if the models and the migrations differ
+    assert contents(engine) == before  # ids, links between records and settings as they were
+    postgres = engine.dialect.name == "postgresql"
+    with engine.connect() as db:
+        ws = db.execute(text("SELECT * FROM workspaces")).mappings().one()
+        assert (ws["id"], ws["name"], ws["library_folder_id"]) == (1, "Funky Designs", FOLDER) and len(ws["tag"]) == 16
+        # mockup 4 is gone, but the browser still has its images: its number isn't given again (SQLite can't tell)
+        assert (ws["last_mockup"], ws["last_product"], ws["last_render"]) == (4 if postgres else 3, 2, 2)
+        for table in ("mockups", "products", "renders"):
+            assert db.scalar(text(f"SELECT count(*) FROM {table} WHERE number = id AND workspace_id = 1")) == 2
+        whose = db.execute(text("SELECT key, workspace_id, number, id FROM alerts")).all()
+    assert {k: (w, n) for k, w, n, _ in whose} == {
+        key: (None, None) if servers else (1, i) for i, (_, key, servers) in enumerate(ALERTS, 1)
+    }
+
+    command.downgrade(cfg, "0008")
+    assert contents(engine) == before
+    with engine.connect() as db, pytest.raises(Exception, match="(?i)unique"):  # one row per Drive file, as before
+        db.execute(text("UPDATE mockups SET drive_file_id = 'same'"))
+    command.upgrade(cfg, "head")
+    assert contents(engine) == before
+
+
+def test_no_way_back_once_another_workspace_has_something(alembic):
+    cfg, engine = alembic
+    command.upgrade(cfg, "head")
+    with engine.begin() as db:
+        db.execute(
+            text(
+                "INSERT INTO workspaces (name, tag, etsy_shop_name, shopify_shop_name, paused, last_mockup, "
+                "last_product, last_render, last_alert) VALUES ('Other', 't', '', '', false, 0, 0, 0, 0)"
+            )
+        )
+    command.downgrade(cfg, "0008")  # an empty one is nothing to show anyone
+    command.upgrade(cfg, "head")
+    with engine.begin() as db:
+        db.execute(
+            text(
+                "INSERT INTO workspaces (name, tag, etsy_shop_name, shopify_shop_name, paused, last_mockup, "
+                "last_product, last_render, last_alert) VALUES ('Other', 't', '', '', false, 0, 0, 0, 0)"
+            )
+        )
+        other = db.scalar(text("SELECT id FROM workspaces WHERE name = 'Other'"))
+        db.execute(
+            text("INSERT INTO settings (workspace_id, key, value_json) VALUES (:w, 'auto_prepare', 'true')"),
+            {"w": other},
+        )
+    with pytest.raises(RuntimeError, match="another workspace's"):
+        command.downgrade(cfg, "0008")
+
+
+def test_a_new_database_has_funkys_workspace(alembic):
+    cfg, engine = alembic
+    command.upgrade(cfg, "head")
+    with engine.connect() as db:
+        assert db.scalar(text("SELECT count(*) FROM settings WHERE workspace_id = 1")) == 3
+        assert db.execute(text("SELECT id, last_mockup FROM workspaces")).all() == [(1, 0)]

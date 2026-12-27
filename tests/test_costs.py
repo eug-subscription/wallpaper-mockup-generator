@@ -13,23 +13,15 @@ from api import db as dbmod
 from api.main import app
 from api.models import AICall, AuditLog, Base, Mockup, Product, Setting
 from api.settings import get_settings
+from tests import database
 
 TOKEN = "test-token"
 
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'app.db'}")
-    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("INTERNAL_API_TOKEN", TOKEN)
-    monkeypatch.setenv("KIE_API_KEY", "")  # never ask the real kie.ai for its balance
-    for f in (get_settings, dbmod.get_engine, dbmod._sessions):
-        f.cache_clear()
-    Base.metadata.create_all(dbmod.get_engine())
-    yield tmp_path
-    dbmod.get_engine().dispose()
-    for f in (get_settings, dbmod.get_engine, dbmod._sessions):
-        f.cache_clear()
+    # never ask the real kie.ai for its balance
+    yield from database.use(tmp_path, monkeypatch, INTERNAL_API_TOKEN=TOKEN, KIE_API_KEY="")
 
 
 def at(*args) -> datetime:
@@ -44,13 +36,13 @@ def call(when, provider="kie", usd=0.045, purpose="prepare", estimated=False, **
 
 
 def test_meter_records_each_call(env):
-    costs.meter("prepare", mockup_id=7)(
+    costs.meter(1, "prepare", mockup_id=7)(
         {"provider": "kie", "kind": "image", "model": "nano-banana-2-1", "credits": 9.0, "usd": 0.045, "ref": "t1"}
     )
-    costs.meter("product", product_id=3)(
+    costs.meter(1, "product", product_id=3)(
         {"provider": "fal", "kind": "segment", "model": "sam-3", "credits": None, "usd": 0.005, "ref": None}
     )
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         rows = s.scalars(select(AICall).order_by(AICall.id)).all()
     assert [(r.provider, r.purpose, r.mockup_id, r.product_id, r.cost_usd, r.ref) for r in rows] == [
         ("kie", "prepare", 7, None, 0.045, "t1"),
@@ -61,7 +53,7 @@ def test_meter_records_each_call(env):
 
 def test_meter_never_fails_the_job(env):
     Base.metadata.drop_all(dbmod.get_engine(), tables=[AICall.__table__])
-    costs.meter("prepare")({"provider": "fal", "kind": "segment", "model": "sam-3", "credits": None, "usd": 0.005})
+    costs.meter(1, "prepare")({"provider": "fal", "kind": "segment", "model": "sam-3", "credits": None, "usd": 0.005})
 
 
 def png_header(w: int, h: int) -> bytes:
@@ -69,7 +61,7 @@ def png_header(w: int, h: int) -> bytes:
 
 
 def test_estimate_counts_the_cache_once(env):
-    ai, sam = env / "data" / "cache" / "ai", env / "data" / "cache" / "sam3"
+    ai, sam = (env / "data" / "workspaces" / "1" / "cache" / kind for kind in ("ai", "sam3"))
     ai.mkdir(parents=True)
     sam.mkdir(parents=True)
     files = {
@@ -83,11 +75,11 @@ def test_estimate_counts_the_cache_once(env):
         path.write_bytes(data)
         t = at(2026, 12, 11) if path.name == "late.json" else at(2026, 12, 5)
         os.utime(path, (t.timestamp(), t.timestamp()))
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.add(call(at(2026, 12, 10, 12)))  # the first recorded call
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert costs.estimate_past(s, env / "data") == 4
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert costs.estimate_past(s, env / "data") == 0  # once only
         rows = s.scalars(select(AICall).where(AICall.estimated)).all()
         assert sorted((r.provider, r.kind, r.model, r.credits) for r in rows) == [
@@ -98,7 +90,7 @@ def test_estimate_counts_the_cache_once(env):
         ]
         assert {r.purpose for r in rows} == {"estimate"}
         assert round(sum(r.cost_usd for r in rows), 4) == round(0.001 + 0.045 + 0.03 + 0.005, 4)
-        until = datetime.fromisoformat(s.get(Setting, costs.ESTIMATED_KEY).value_json["until"])
+        until = datetime.fromisoformat(s.get(Setting, (1, costs.ESTIMATED_KEY)).value_json["until"])
         assert until == at(2026, 12, 10, 12)
 
 
@@ -162,25 +154,25 @@ def test_images_saved_leaves_out_the_guides_and_the_design(env):
     in_drive = {"etsy": {"drive_file_id": "a"}, "shopify": {"drive_file_id": "b"}}
 
     def count(first_hour: int = 0) -> int:
-        with dbmod.session() as s:
+        with dbmod.session(1) as s:
             return costs.images_saved(s, at(2026, 12, 20, first_hour), at(2026, 12, 21))
 
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.add_all([product(in_drive), product({}), product(in_drive)])
         s.flush()
         s.add_all([saved(1, 9, files=23), saved(1, 10, files=4)])  # from before: 10, then 2 more
         s.add(saved(2, 11, files=6))  # a product older than the guides: 3
     assert count() == 15
     assert count(10) == 5  # its first Save was before the period: the second has no guides to leave out
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.add(saved(3, 12, files=23, images=10))
     assert count() == 25
 
 
 def test_summary_this_month(env):
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         seed(s)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         out = costs.summary(s, "month", today=date(2026, 12, 10))
     assert (out["first_day"], out["last_day"], out["bucket"]) == ("2026-12-01", "2026-12-10", "day")
     assert out["total_usd"] == 0.086
@@ -208,7 +200,7 @@ def test_summary_by_model(env):
             estimated=est,
         )
 
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.add_all(
             [
                 img(at(2026, 12, 9), 9.0),
@@ -231,7 +223,7 @@ def test_summary_by_model(env):
                 for c in (0.2, 0.4)
             ]
         )
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         out = costs.summary(s, "month", today=date(2026, 12, 10))
     rows = [(m["model"], m["size"], m["estimated"], m["calls"], m["usd"], m["each_usd"]) for m in out["models"]]
     assert rows == [
@@ -244,10 +236,10 @@ def test_summary_by_model(env):
 
 
 def test_summary_other_periods(env):
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         seed(s)
         s.add(call(at(2026, 7, 1), usd=2.0))  # long ago: All time goes monthly
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         last = costs.summary(s, "last_month", today=date(2026, 12, 10))
         everything = costs.summary(s, "all", today=date(2026, 12, 10))
     assert last["total_usd"] == 1.0 and last["estimated"] is None
@@ -269,7 +261,7 @@ def test_balance_is_cached(env, monkeypatch):
 
 
 def test_costs_route(env):
-    client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
+    client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": database.OWNER})
     r = client.get("/costs", params={"period": "30d"})
     assert r.status_code == 200 and r.json()["period"] == "30d"
     assert client.get("/costs", params={"period": "year"}).status_code == 422

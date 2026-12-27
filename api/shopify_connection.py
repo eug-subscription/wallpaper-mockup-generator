@@ -210,7 +210,8 @@ def save(db: Session, body: dict, user: str, client: Any = None) -> ShopifyConne
     if not check["ok"]:
         raise ShopifySettingsError(f"Not saved: {_problems(check)}")
     for row in db.scalars(select(ShopifyConnection)):
-        db.delete(row)  # one connection; nothing changes in Shopify
+        db.delete(row)  # one connection a workspace; nothing changes in Shopify
+    db.flush()  # before the new one: the database holds a workspace to one
     keep = ("id", "title", "handle", "sku")
     conn = ShopifyConnection(
         store=store,

@@ -35,16 +35,16 @@ DESCRIBE_AT_ONCE = 4
 RECENT_PRODUCTS = 20  # the gaps report counts the next best in a folder's latest products
 
 
-def ai_provider(meter=None, models: str = ""):
-    """The configured provider; `meter` records its paid calls (api/costs.py). `models`: the chat models to try in
-    order instead of the vision models."""
+def ai_provider(ws: int, meter=None, models: str = ""):
+    """The configured provider, with the workspace's own saved answers; `meter` records its paid calls (api/costs.py).
+    `models`: the chat models to try in order instead of the vision models."""
     s = get_settings()
     return make_provider(
         s.ai_provider,
         kie_api_key=s.kie_api_key.get_secret_value(),
         vision_model=models or s.ai_vision_model,
         image_model=s.ai_image_model,
-        cache_dir=cache_dir(s.data_dir, "ai"),
+        cache_dir=cache_dir(s.data_dir, ws, "ai"),
         meter=meter,
     )
 
@@ -90,8 +90,8 @@ def selectable(db: Session, kind: str) -> list[Mockup]:
 
 
 def rooms_of(db: Session, mockups: list[Mockup], ai, data_dir: Path, sam=None) -> dict[int, dict]:
-    """Room descriptors for these mockups; the missing ones are described now (a few at a time) and kept. With
-    `sam`, the people and pets of rooms that have them but no boxes yet are found too (a call per kind, $0.005)."""
+    """Room descriptors for these mockups, by number; the missing ones are described now (a few at a time) and kept.
+    With `sam`, the people and pets of rooms that have them but no boxes yet are found too (a call per kind, $0.005)."""
     missing = [m for m in mockups if "room" not in (m.descriptor_json or {})]
     if missing and ai is not None:
 
@@ -117,12 +117,13 @@ def rooms_of(db: Session, mockups: list[Mockup], ai, data_dir: Path, sam=None) -
                 continue
             m.descriptor_json = {**m.descriptor_json, "subjects": subjects}
         db.commit()
-    return {m.id: m.descriptor_json["room"] for m in mockups if "room" in (m.descriptor_json or {})}
+    return {m.number: m.descriptor_json["room"] for m in mockups if "room" in (m.descriptor_json or {})}
 
 
 def choose_for(db: Session, design_image: np.ndarray, kind: str, ai, data_dir: Path, sam=None) -> dict:
     """The design's descriptor and its 10 picks in listing order. `design_image` is the design downscaled to at most
-    MAX_DESIGN_SIDE on the long side: the full design never reaches this code."""
+    MAX_DESIGN_SIDE on the long side: the full design never reaches this code. Rooms go by their number, to the model
+    too, as its reasons are shown: `mockup_id` and `alternatives` in the picks are numbers."""
     if kind not in FOLDERS:
         raise ValueError(f"kind must be mural or pattern, not {kind!r}")
     if max(design_image.shape[:2]) > MAX_DESIGN_SIDE:
@@ -132,11 +133,11 @@ def choose_for(db: Session, design_image: np.ndarray, kind: str, ai, data_dir: P
     mockups = selectable(db, kind)
     rooms = rooms_of(db, mockups, ai, data_dir, sam)
     ratings = ch.parse_ratings(ai.ask(ch.rate_prompt(design, rooms), ch.RATE_SCHEMA), rooms) if rooms else {}
-    aspects = {m.id: (m.width or 1) / (m.height or 1) for m in mockups}
+    aspects = {m.number: (m.width or 1) / (m.height or 1) for m in mockups}
     areas = {}
     for m in mockups:
         if (meta := mockup_dir(data_dir, m.id) / "meta.json").is_file():
-            areas[m.id] = ch.area_aspect(json.loads(meta.read_text()))
+            areas[m.number] = ch.area_aspect(json.loads(meta.read_text()))
     return {
         "design": design,
         "folder": FOLDERS[kind].rstrip("/"),

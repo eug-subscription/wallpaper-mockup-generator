@@ -46,21 +46,30 @@ def commit(git_dir: Path = GIT_DIR) -> str | None:
 LIVE_COMMIT = commit()
 
 
-def folder_size(path: Path) -> int:
+def folder_size(path: Path, counted: set[int]) -> int:
+    """What a folder takes, without the files `counted` in another already: Funky's saved AI answers are one file
+    under two names (api/workspaces.py)."""
     total = 0
     for root, _, files in os.walk(path):
         for f in files:
             try:
-                total += os.lstat(os.path.join(root, f)).st_size
+                s = os.lstat(os.path.join(root, f))
             except OSError:
-                pass  # removed while counting
+                continue  # removed while counting
+            if s.st_nlink > 1:
+                if s.st_ino in counted:
+                    continue
+                counted.add(s.st_ino)
+            total += s.st_size
     return total
 
 
 def disk(data_dir: Path) -> dict:
     """The disk DATA_DIR is on, and what each of its top-level folders takes (none before it's made)."""
     usage = shutil.disk_usage(next(p for p in (data_dir, *data_dir.parents) if p.exists()))
-    folders = {p.name: folder_size(p) for p in sorted(data_dir.iterdir()) if p.is_dir()} if data_dir.is_dir() else {}
+    counted: set[int] = set()
+    inside = sorted(p for p in data_dir.iterdir() if p.is_dir()) if data_dir.is_dir() else []
+    folders = {p.name: folder_size(p, counted) for p in inside}
     return {"total": usage.total, "free": usage.free, "folders": folders}
 
 

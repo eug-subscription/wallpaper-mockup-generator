@@ -11,28 +11,18 @@ from data/mockups/<id>/, not copied, so preparing a mockup again updates the she
 
 import json
 import sys
-import urllib.request
 from pathlib import Path
 
-from api.settings import get_settings
 from scripts.contact_sheet import write_contact_sheet
+from scripts.local_app import api, room_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "data" / "mockups"
 OUT = ROOT / "scripts" / "out" / "library"
-API = "http://127.0.0.1:8000"
-
-
-def api(path: str) -> dict:
-    token = get_settings().internal_api_token.get_secret_value()
-    req = urllib.request.Request(API + path, headers={"Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return json.load(r)
 
 
 def link(mockup_id: int, name: str) -> str | None:
     """The mockup's file linked under OUT for the review server, or None when it isn't there."""
-    src = DATA / str(mockup_id) / name
+    src = room_dir(mockup_id) / name
     if not src.is_file():
         return None
     dst = OUT / "rooms" / str(mockup_id) / name
@@ -44,7 +34,7 @@ def link(mockup_id: int, name: str) -> str | None:
 
 def room(m: dict) -> dict:
     i = m["id"]
-    meta_path = DATA / str(i) / "meta.json"
+    meta_path = room_dir(i) / "meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
     renders = [
         {

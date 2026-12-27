@@ -520,5 +520,5 @@ def test_the_models_that_write_it(monkeypatch):
         monkeypatch.setenv("AI_COPY_MODEL", copy)
         monkeypatch.setenv("AI_VISION_MODEL", "v-model")
         get_settings.cache_clear()
-        assert st.copy_provider().vision_models == models
+        assert st.copy_provider(1).vision_models == models
     get_settings.cache_clear()

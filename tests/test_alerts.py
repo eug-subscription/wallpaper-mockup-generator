@@ -14,14 +14,17 @@ from api import about, alerts
 from api import db as dbmod
 from api.main import app
 from api.models import Alert, Product, Render
+from tests.database import OWNER
 from tests.test_library import TOKEN, env  # noqa: F401 - env is a fixture
 
-HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+HEADERS = {"Authorization": f"Bearer {TOKEN}", "X-User-Email": OWNER}
 pytestmark = pytest.mark.usefixtures("env")  # SQLite and DATA_DIR in tmp_path, for every test
 
 
 def product(db, status="review", sku="TESY-1", updated_at=None) -> Product:
-    p = Product(sku=sku, name="Leaves", kind="mural", design_file="designs/1/d.jpg", design_w=10, design_h=10)
+    p = Product(
+        workspace_id=1, sku=sku, name="Leaves", kind="mural", design_file="designs/1/d.jpg", design_w=10, design_h=10
+    )
     p.status = status
     db.add(p)
     db.flush()
@@ -32,29 +35,29 @@ def product(db, status="review", sku="TESY-1", updated_at=None) -> Product:
 
 
 def test_repeats_count_up_while_unread():
-    with dbmod.session() as db:
-        a = alerts.record(db, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'a'")
-        b = alerts.record(db, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'b'")
+    with dbmod.session(1) as db:
+        a = alerts.record(db, 1, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'a'")
+        b = alerts.record(db, 1, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'b'")
         assert a.id == b.id and b.count == 2 and b.message == "KeyError: 'b'"
         alerts.mark_seen(db, [b.id])
-        c = alerts.record(db, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'c'")
+        c = alerts.record(db, 1, "api", "api:GET /x:KeyError", "Server error", "KeyError: 'c'")
         assert c.id != a.id and c.count == 1  # once read, the next one is news again
         # an hour after the last one, also a new row
         c.last_at = datetime.now(UTC) - timedelta(hours=2)
         db.flush()
-        assert alerts.record(db, "api", "api:GET /x:KeyError", "Server error").id != c.id
+        assert alerts.record(db, 1, "api", "api:GET /x:KeyError", "Server error").id != c.id
 
 
 def test_once_records_a_key_a_single_time():
-    with dbmod.session() as db:
-        a = alerts.record(db, "disk", "disk:2026-12-10", "Low", once=True)
+    with dbmod.session(1) as db:
+        a = alerts.record(db, 1, "disk", "disk:2026-12-10", "Low", once=True)
         assert a is not None
         alerts.mark_seen(db, [a.id])
-        assert alerts.record(db, "disk", "disk:2026-12-10", "Low", once=True) is None
+        assert alerts.record(db, 1, "disk", "disk:2026-12-10", "Low", once=True) is None
 
 
 def test_job_titles_name_what_failed():
-    with dbmod.session() as db:
+    with dbmod.session(1) as db:
         p = product(db)
         r = Render(product_id=p.id, slot=1, need="wide", label="Living room, wide", status="failed")
         db.add(r)
@@ -90,12 +93,15 @@ def fake_rq(monkeypatch, jobs_by_queue: dict[str, list]):
     monkeypatch.setattr(alerts.Job, "fetch_many", lambda ids, connection: [every.get(i) for i in ids])
 
 
-def job(id_, func, args, exc, ended_ago=timedelta(minutes=1), type_=Result.Type.FAILED):
+def job(id_, func, args, exc, ended_ago=timedelta(minutes=1), type_=Result.Type.FAILED, workspace=None, meta=None):
+    """A failed job; without `workspace`, one queued before there were any."""
     result = SimpleNamespace(exc_string=exc, type=type_) if exc is not None else None
     return SimpleNamespace(
         id=id_,
         func_name=func,
         args=args,
+        kwargs={"workspace": workspace} if workspace else {},
+        meta=meta or {},
         ended_at=datetime.now(UTC) - ended_ago,
         latest_result=lambda: result,
     )
@@ -115,7 +121,7 @@ def test_failed_jobs_become_alerts_once(tmp_path, monkeypatch):
             ],
         },
     )
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         assert alerts.failed_jobs(db, None) == (2, [])  # both ran their failure callbacks, if any
         assert alerts.failed_jobs(db, None) == (0, [])  # the next minute: nothing new
         rows = {a.key: a for a in db.scalars(select(Alert))}
@@ -127,14 +133,14 @@ def test_failed_jobs_become_alerts_once(tmp_path, monkeypatch):
 
 
 def test_failures_on_the_ai_queue_are_told(monkeypatch):
-    with dbmod.session() as db:
+    with dbmod.session(1) as db:
         pid = product(db).id
     failed = [
         job("t", "worker.jobs.write_text", (pid,), TRACE),
         job("s", "worker.jobs.describe_squares", (pid,), TRACE),
     ]
     fake_rq(monkeypatch, {"ai": failed})
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         assert alerts.failed_jobs(db, None) == (2, [])
         told = {a.title: a.link for a in db.scalars(select(Alert))}
     assert told == {
@@ -148,12 +154,12 @@ def test_a_job_that_fails_again_is_told_again(monkeypatch):
     # shown for 90 days, and, if its process was killed, never put right
     first = job("prepare-7", "worker.jobs.prepare", (7,), TRACE, ended_ago=timedelta(minutes=30))
     fake_rq(monkeypatch, {"prepare": [first]})
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         assert alerts.failed_jobs(db, None) == (1, [])
     again = job("prepare-7", "worker.jobs.prepare", (7,), KILLED, ended_ago=timedelta(minutes=1))
     fake_rq(monkeypatch, {"prepare": [again]})
-    with dbmod.session() as db:
-        assert alerts.failed_jobs(db, None) == (1, [("prepare", (7,))])
+    with dbmod.every_workspace("watch") as db:
+        assert alerts.failed_jobs(db, None) == (1, [("prepare", (7,), 1)])
         assert alerts.failed_jobs(db, None) == (0, [])  # told once
 
 
@@ -161,7 +167,7 @@ def test_a_job_that_fails_again_is_told_again(monkeypatch):
 def test_a_job_that_failed_before_but_not_this_time_is_not_told(monkeypatch, since):
     # RQ keeps prepare-7 among the failed after a later run succeeds or waits for a retry: that isn't a new failure
     fake_rq(monkeypatch, {"prepare": [job("prepare-7", "worker.jobs.prepare", (7,), "", type_=since)]})
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         assert alerts.failed_jobs(db, None) == (0, [])
 
 
@@ -169,7 +175,7 @@ def test_the_ai_service_being_down_is_told_in_plain_words(monkeypatch):
     trace = "AIError: chat failed on every model: gemini-a: kie: code 500\n\nengine.ai.base.AIUnavailable: "
     trace += "The AI service is temporarily unavailable\n"
     fake_rq(monkeypatch, {"prepare": [job("prepare-7", "worker.jobs.prepare", (7,), trace)]})
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         assert alerts.failed_jobs(db, None) == (1, [])
         a = db.scalars(select(Alert)).one()
         assert a.message == "The AI service is temporarily unavailable" and "code 500" in a.detail
@@ -205,7 +211,7 @@ def test_a_database_error_is_named_not_linked(monkeypatch, error, message):
     # SQLAlchemy ends its errors with a link to its docs, which was all the bell said (27 Dec 2026)
     trace = f"Traceback (most recent call last):\nsqlalchemy.exc.{error}\n{LINK}\n"
     fake_rq(monkeypatch, {"default": [job("w1", "worker.jobs.watch", (), trace)]})
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         assert alerts.failed_jobs(db, None) == (1, [])
         a = db.scalars(select(Alert)).one()
         assert a.message == message and a.detail == trace
@@ -234,13 +240,13 @@ def test_watch_looks_again_after_a_dropped_connection(monkeypatch):
     # what the dropped look had found is undone with it, so the next one tells it, once, and puts it right
     from worker import jobs
 
-    with dbmod.session() as db:
+    with dbmod.session(1) as db:
         pid = product(db, "saving", "SAVE-1").id
     fake_rq(monkeypatch, {"default": [job("k1", "worker.jobs.save_product", (pid,), KILLED)]})
     waits = dropping(monkeypatch, 1)
-    assert jobs.watch()["uncalled"] == [("save_product", (pid,))]
+    assert jobs.watch()["uncalled"] == [("save_product", (pid,), 1)]
     assert waits == jobs.WATCH_WAITS[:1]
-    with dbmod.session() as db:
+    with dbmod.session(1) as db:
         assert db.scalars(select(Alert)).one().count == 1
         assert db.get(Product, pid).status == "review"
 
@@ -262,11 +268,11 @@ def test_a_recurring_failure_counts_up_on_one_row(monkeypatch):
         for i, m in enumerate((50, 35))
     ]
     fake_rq(monkeypatch, {"default": runs})
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         assert alerts.failed_jobs(db, None) == (2, [])
     runs.append(job("s2", "worker.jobs.sync_drive", (), TRACE, ended_ago=timedelta(minutes=20)))
     fake_rq(monkeypatch, {"default": runs})
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         assert alerts.failed_jobs(db, None) == (1, [])
         rows = list(db.scalars(select(Alert)))
     assert len(rows) == 1 and rows[0].count == 3 and rows[0].title == "The check of Drive for new mockups failed"
@@ -275,14 +281,14 @@ def test_a_recurring_failure_counts_up_on_one_row(monkeypatch):
 def test_failures_told_before_the_new_keys_arent_told_again(monkeypatch):
     # alerts were keyed by job id until 11 Dec 2026: a failure told then isn't told (or put right) again on deploy
     fake_rq(monkeypatch, {"default": [job("k1", "worker.jobs.save_product", (3,), KILLED)]})
-    with dbmod.session() as db:
-        alerts.record(db, "job", "job:k1", "Saving to Drive failed for a product", "Work-horse terminated")
+    with dbmod.every_workspace("watch") as db:
+        alerts.record(db, 1, "job", "job:k1", "Saving to Drive failed for a product", "Work-horse terminated")
         assert alerts.failed_jobs(db, None) == (0, [])
 
 
 def test_stuck_products_are_told_once():
     long_ago = datetime.now(UTC) - timedelta(minutes=45)
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         stuck = product(db, "rendering", "STUCK-1", long_ago)
         product(db, "rendering", "FRESH-1")  # just started
         product(db, "review", "DONE-1", long_ago)  # not busy
@@ -294,22 +300,22 @@ def test_stuck_products_are_told_once():
 
 def test_low_disk_once_a_day(tmp_path, monkeypatch):
     monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=2 * 1024**3))
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         assert alerts.disk(db, tmp_path) is True
         assert alerts.disk(db, tmp_path) is False
         assert db.scalar(select(Alert)).title == "Disk space is low: 2.0 GB free"
     monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=50 * 1024**3))
-    with dbmod.session() as db:
+    with dbmod.every_workspace("watch") as db:
         assert alerts.disk(db, tmp_path) is False
 
 
 def test_watch_prunes_old_alerts(tmp_path, monkeypatch):
     fake_rq(monkeypatch, {})
     monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=50 * 1024**3))
-    with dbmod.session() as db:
-        old = alerts.record(db, "api", "api:old", "Old")
+    with dbmod.every_workspace("watch") as db:
+        old = alerts.record(db, 1, "api", "api:old", "Old")
         old.last_at = datetime.now(UTC) - timedelta(days=100)
-        alerts.record(db, "api", "api:new", "New")
+        alerts.record(db, 1, "api", "api:new", "New")
         db.flush()
         assert alerts.watch(db, None, tmp_path) == {
             "jobs": 0,
@@ -330,7 +336,7 @@ def test_killed_jobs_are_put_right(monkeypatch):
     from worker import jobs
 
     monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=50 * 1024**3))
-    with dbmod.session() as db:
+    with dbmod.session(1) as db:
         saving, picking = product(db, "saving", "SAVE-1"), product(db, "selecting", "PICK-1")
         again = product(db, "saving", "SAVE-2")  # its first Save raised (callback run); this is the next one, running
         rendering = product(db, "rendering", "REND-1")
@@ -350,12 +356,12 @@ def test_killed_jobs_are_put_right(monkeypatch):
         },
     )
     result = jobs.watch()
-    assert result["jobs"] == 4 and [name for name, _ in result["uncalled"]] == [
+    assert result["jobs"] == 4 and [name for name, *_ in result["uncalled"]] == [
         "save_product",
         "select_product",
         "render_slot",
     ]
-    with dbmod.session() as db:
+    with dbmod.session(1) as db:
         saved = db.get(Product, ids["saving"])
         assert saved.status == "review" and saved.error.startswith("Save failed: Stopped: the job's process was killed")
         assert db.get(Product, ids["picking"]).status == "failed"
@@ -364,7 +370,7 @@ def test_killed_jobs_are_put_right(monkeypatch):
         assert db.get(Product, ids["again"]).status == "saving"  # left alone
         db.get(Product, ids["saving"]).status = "saving"  # Saved again
     assert jobs.watch()["uncalled"] == []  # once only
-    with dbmod.session() as db:
+    with dbmod.session(1) as db:
         assert db.get(Product, ids["saving"]).status == "saving"
 
 
@@ -378,7 +384,7 @@ def test_a_killed_job_that_cant_be_put_right_leaves_the_rest(monkeypatch):
 
     monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=50 * 1024**3))
     monkeypatch.setitem(jobs.ON_FAILURE, "save_product", broken)
-    with dbmod.session() as db:
+    with dbmod.session(1) as db:
         saving, picking = product(db, "saving", "SAVE-1").id, product(db, "selecting", "PICK-1").id
     fake_rq(
         monkeypatch,
@@ -390,7 +396,7 @@ def test_a_killed_job_that_cant_be_put_right_leaves_the_rest(monkeypatch):
         },
     )
     assert len(jobs.watch()["uncalled"]) == 2
-    with dbmod.session() as db:
+    with dbmod.session(1) as db:
         assert db.get(Product, picking).status == "failed"
 
 
@@ -402,7 +408,7 @@ def client():
 def test_endpoints_list_count_and_mark_read(client):
     assert client.get("/alerts").json() == {"unread": 0, "alerts": []}
     body = {"key": "/products/[id]:TypeError", "title": "Page error on /products/[id]", "message": "TypeError: x"}
-    assert client.post("/alerts", json=body).json()["id"]
+    assert client.post("/alerts", json=body).json() == {"recorded": True}
     client.post("/alerts", json=body)
     listed = client.get("/alerts").json()
     assert listed["unread"] == 1 and listed["alerts"][0]["count"] == 2 and listed["alerts"][0]["kind"] == "web"

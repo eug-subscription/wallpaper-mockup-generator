@@ -204,13 +204,13 @@ def shop(app_env, monkeypatch):  # noqa: F811
     drive = FakeDrive()
     monkeypatch.setattr(products, "writer_for", lambda conn: drive)
     ai = CopyAI()
-    monkeypatch.setattr(jobs, "copy_provider", lambda meter: ai)
+    monkeypatch.setattr(jobs, "copy_provider", lambda ws, meter: ai)
     connect_drive(key)
     return SimpleNamespace(client=client, run=run, data_dir=data_dir, key=key, fake=fake, drive=drive, ai=ai)
 
 
 def connect_shopify(key: str, fake: FakeShop) -> None:
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.add(
             ShopifyConnection(
                 store=STORE,
@@ -242,7 +242,7 @@ def save(shop, pid) -> dict:
 
 
 def sj(pid) -> dict:
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         return dict(s.get(Product, pid).shopify_json)
 
 
@@ -324,7 +324,7 @@ def test_first_save_makes_a_draft(shop):
 
 def endings(pid) -> dict[int, dict]:
     """Each image's Shopify square and the endings stored for its room and for itself."""
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         out = {}
         for r in s.query(Render).filter_by(product_id=pid):
             room = s.get(Mockup, r.mockup_id) if r.mockup_id else None
@@ -358,7 +358,7 @@ def test_the_text_is_written_before_save(shop):
 def test_the_first_save_keeps_a_text_written_meanwhile(shop, monkeypatch):
     # the background finishes while Save is making the Drive folder: the store is added to it, not put in its place
     connect_shopify(shop.key, shop.fake)
-    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: None)
+    monkeypatch.setattr(jobs, "enqueue_text", lambda ws, pid, n: None)
     p = new_product(shop.client, shop.run)
     pid = p["id"]
     assert sj(pid) == {}
@@ -380,7 +380,7 @@ def test_shopify_failing_early_keeps_a_text_written_meanwhile(shop, monkeypatch)
     # the background finishes after Save's Shopify step has read the product, and then the shop doesn't answer: noting
     # the error wiped the text (review R3)
     connect_shopify(shop.key, shop.fake)
-    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: None)
+    monkeypatch.setattr(jobs, "enqueue_text", lambda ws, pid, n: None)
     p = new_product(shop.client, shop.run)
     pid = p["id"]
     approve(shop, p, (1,))
@@ -405,7 +405,7 @@ def test_a_damaged_room_never_blocks_a_draft(shop, monkeypatch):
     pid = p["id"]
     approve(shop, p, (1, 2, 4))
     rooms = [r["mockup_id"] for r in p["renders"] if r["slot"] in (1, 2, 4)]
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         for mid in rooms:  # never described: prepared before the endings existed
             m = s.get(Mockup, mid)
             m.descriptor_json = {k: v for k, v in m.descriptor_json.items() if k != "shopify_crops"}
@@ -467,7 +467,7 @@ def test_save_waits_for_the_background_text(shop, monkeypatch, finishes):
     # running when Save gets to it: its text is used; failed, or not started (settle_text takes it off the queue): Save
     # writes it itself
     connect_shopify(shop.key, shop.fake)
-    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: None)
+    monkeypatch.setattr(jobs, "enqueue_text", lambda ws, pid, n: None)
     p = new_product(shop.client, shop.run)
     settled = []
 
@@ -520,7 +520,7 @@ def test_a_square_of_its_own_gets_its_own_ending(shop):
     shop.run()
     assert len(shop.ai.squares) == asked + 1  # only the Shopify square counts
 
-    with dbmod.session() as s:  # slot 2's room was described again once its dog was found, so its default square moved
+    with dbmod.session(1) as s:  # slot 2's room was described again once its dog was found, so its default square moved
         room = s.get(Mockup, s.get(Render, before[2]["id"]).mockup_id)
         dog = {"kind": "dog", "box": [0.8, 0.8, 0.15, 0.15]}
         rest = {k: v for k, v in room.descriptor_json.items() if k != "shopify_crops"}
@@ -543,7 +543,7 @@ def test_a_text_without_names_gets_its_new_alts_from_a_small_call(shop):
     pid = p["id"]
     approve(shop, p, (1,))
     save(shop, pid)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         row = s.get(Product, pid)
         text = {k: v for k, v in row.shopify_json["text"].items() if k != "alt_names"}
         row.shopify_json = row.shopify_json | {"text": text}
@@ -710,7 +710,7 @@ def test_kept_text_is_checked_against_the_shop_again(shop):
     pid = p["id"]
     approve(shop, p, (1,))
     save(shop, pid)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         row = s.get(Product, pid)
         text = row.shopify_json["text"] | {"colours": ["Gold"], "themes": ["Modern"], "tags": ["Blue", "Floral"]}
         text["title"] = "Another Mural Wallpaper"
@@ -718,7 +718,9 @@ def test_kept_text_is_checked_against_the_shop_again(shop):
     colours = shop.fake.entries["shopify--color-pattern"]
     del colours[next(k for k, v in colours.items() if v == "Gold")]
     shop.fake.tags.remove("Floral")
-    assert shopify_draft.run(pid, shop.data_dir, shopify_connection.client_for, writer=None) is None  # nothing to write
+    assert (
+        shopify_draft.run(1, pid, shop.data_dir, shopify_connection.client_for, writer=None) is None
+    )  # nothing to write
     d = shop.fake.products[sj(pid)["product_id"]]
     assert ("shopify", "color-pattern") not in d["metafields"]  # removed, not set to an empty list
     assert ("shopify", "theme") in d["metafields"]
@@ -788,7 +790,7 @@ def test_looking_for_a_draft_never_gets_in_the_way(shop):
     draft["status"] = "ACTIVE"
     changed, seen = look(shop, pid)
     assert changed and seen["status"] == "ACTIVE" and not seen["left_alone"] and not seen["pending"]
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Product, pid).status = "saving"
     asked = len(shop.fake.done("DraftStatus"))
     del shop.fake.products[draft["id"]]
@@ -806,15 +808,15 @@ def test_the_clean_up_waits_for_an_unfinished_draft(shop):
     assert "isn't finished" in save(shop, pid)["error"]
     later = now() + timedelta(days=31)
     for _ in range(2):  # every day, but told once
-        with dbmod.session() as s:
+        with dbmod.session(1) as s:
             assert cleanup.clear_old(s, shop.data_dir, at=later) == {"cleared": [], "kept": [pid], "freed_mb": 0}
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         a = s.query(Alert).one()
         assert a.title == "EM1's Shopify draft isn't finished" and a.link == f"/products/{pid}" and a.count == 1
         assert "press Save. The last Save stopped at: Shopify answered 500 to SetSkus." in a.message
     p = save(shop, pid)
     assert p["error"] is None and not p["shopify"]["pending"] and len(shop.fake.drafts()) == 1
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         assert cleanup.clear_old(s, shop.data_dir, at=now() + timedelta(days=31))["cleared"] == [pid]
 
 
@@ -830,7 +832,7 @@ def test_a_draft_that_cant_be_finished_doesnt_hold_up_the_clean_up(shop):
     del shop.fake.products[gone["id"]]
     assert look(shop, q["id"])[1]["gone"]  # deleted on purpose, for all the app knows: it isn't kept for that
     shop.client.delete("/shopify")
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         done = cleanup.clear_old(s, shop.data_dir, at=now() + timedelta(days=31))
     assert sorted(done["cleared"]) == [p["id"], q["id"]] and not done["kept"]
     connect_shopify(shop.key, shop.fake)
@@ -949,9 +951,11 @@ def test_a_save_stopped_in_its_shopify_step_stays_saved(shop):
     approve(shop, p, (1,))
     shop.fake.fail["UpdateDraft"] = ["down"]
     save(shop, pid)
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         s.get(Product, pid).status = "saving"
-    jobs.on_save_failure(SimpleNamespace(args=(pid,)), None, RuntimeError, RuntimeError("killed"), None)
+    jobs.on_save_failure(
+        SimpleNamespace(args=(pid,), kwargs={"workspace": 1}), None, RuntimeError, RuntimeError("killed"), None
+    )
     p = shop.client.get(f"/products/{pid}").json()
     assert p["status"] == "saved" and "killed" in p["error"] and p["shopify"]["pending"]
     assert save(shop, pid)["error"] is None
@@ -970,7 +974,7 @@ def test_a_product_saved_before_shopify_gets_no_draft(shop):
 
 def test_the_chat_model_down_leaves_drive_saved(shop, monkeypatch):
     connect_shopify(shop.key, shop.fake)
-    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: None)  # its job failed too
+    monkeypatch.setattr(jobs, "enqueue_text", lambda ws, pid, n: None)  # its job failed too
     p = new_product(shop.client, shop.run)
     pid = p["id"]
     approve(shop, p, (1,))
@@ -986,7 +990,7 @@ def test_the_chat_model_down_leaves_drive_saved(shop, monkeypatch):
 def test_a_missing_ai_key_leaves_drive_saved(shop, monkeypatch):
     # the provider is made only once there's something to write: without a key it can't be made at all
     connect_shopify(shop.key, shop.fake)
-    monkeypatch.setattr(jobs, "enqueue_text", lambda pid: None)  # its job failed too
+    monkeypatch.setattr(jobs, "enqueue_text", lambda ws, pid, n: None)  # its job failed too
     monkeypatch.setattr(jobs, "copy_provider", copy_provider)
     monkeypatch.setenv("KIE_API_KEY", "")
     get_settings.cache_clear()
@@ -1054,7 +1058,7 @@ def test_settings_connect_check_disconnect(shop):
     check = v["check"]["models"]["mural"]
     assert (check["variants"], check["paragraphs"], check["fixed_starts"]) == (68, 2, "👉 PEEL AND STICK WALLPAPER")
     assert "secret" not in json.dumps(v)  # never sent back
-    with dbmod.session() as s:
+    with dbmod.session(1) as s:
         stored = s.query(ShopifyConnection).one()
         assert "secret" not in stored.client_secret_enc
 

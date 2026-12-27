@@ -23,6 +23,7 @@ RUN useradd --system --uid 10001 --home-dir /app app && mkdir -p /data && chown 
 ENTRYPOINT ["docker-entrypoint.sh"]
 
 EXPOSE 8000
-# The cost estimate runs once (api/costs.py), and approved rooms with no alt-text endings are queued to get them
-# (api/alt_tails.py); neither stops the API from starting.
-CMD ["sh", "-c", "alembic -c api/alembic.ini upgrade head && (python -m api.costs estimate || true) && (python -m api.queue rooms || true) && exec uvicorn api.main:app --host 0.0.0.0 --port 8000"]
+# After the migrations, Funky's files are brought under its workspace (api/workspaces.py): the worker waits for the API,
+# so no job starts before its saved AI answers are there. The cost estimate runs once (api/costs.py), and approved
+# rooms with no alt-text endings are queued to get them (api/alt_tails.py); neither stops the API from starting.
+CMD ["sh", "-c", "alembic -c api/alembic.ini upgrade head && python -m api.workspaces files && (python -m api.costs estimate || true) && (python -m api.queue rooms || true) && exec uvicorn api.main:app --host 0.0.0.0 --port 8000"]

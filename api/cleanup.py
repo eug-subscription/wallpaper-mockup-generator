@@ -1,7 +1,8 @@
 """Clean-up (HANDOVER §2.2, owner, 10 Dec 2026): 30 days after a product was last saved or changed, the app deletes
 its review images (renders/<id>/), its copies of the exported files (exports/<id>/) and the design file as uploaded.
 The product stays in the list, read-only, with its record, the design's preview (at most 1024 px) and thumbnail, and
-its Drive link. Nothing in Drive is touched (CLAUDE.md non-negotiable 3). Run daily by worker/cron.py.
+its Drive link. Nothing in Drive is touched (CLAUDE.md non-negotiable 3). Run daily by worker/cron.py, as one job per
+workspace, so a product that can't be cleared is its own shop's error.
 
 A product whose Shopify draft isn't finished is kept, as Save needs its images to finish it, and told once under the
 bell (owner, 27 Dec 2026). It goes once the draft is finished, or can't be: Shopify disconnected, or the product no
@@ -17,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api import alerts, products, shopify_draft
+from api.db import workspace_of
 from api.models import Product, Render, now
 from api.storage import export_dir, render_dir
 
@@ -70,20 +72,21 @@ def keep_unfinished(db: Session, p: Product) -> None:
     why = f" The last Save stopped at: {p.shopify_json['error']}." if (p.shopify_json or {}).get("error") else ""
     alerts.record(
         db,
+        workspace_of(db),
         "stuck",
         f"draft-unfinished:{p.id}",
         f"{p.sku}'s Shopify draft isn't finished",
         f"Its images are kept past the 30 days so it can be: open it and press Save.{why}",
-        link=f"/products/{p.id}",
+        link=f"/products/{p.number}",
         once=True,
     )
     db.commit()
 
 
 def clear_old(db: Session, data_dir: Path, at: datetime | None = None) -> dict:
-    """Clear every idle product last saved or changed more than KEEP ago, each committed on its own, except those with
-    a Shopify draft to finish (keep_unfinished). A product that can't be cleared is skipped, and the run fails at the
-    end so it shows under the bell; the rest are cleared."""
+    """Clear the workspace's every idle product last saved or changed more than KEEP ago, each committed on its own,
+    except those with a Shopify draft to finish (keep_unfinished). A product that can't be cleared is skipped, and the
+    run fails at the end so it shows under the bell; the rest are cleared."""
     cutoff = (at or now()) - KEEP
     rows = list(
         db.scalars(
@@ -94,7 +97,7 @@ def clear_old(db: Session, data_dir: Path, at: datetime | None = None) -> dict:
     shop = shopify_draft.connection(db)
     for p in rows:
         if last_activity(db, p) < cutoff:
-            pid = p.id
+            pid, number = p.id, p.number
             if shopify_draft.unfinished(p, products.renders_of(db, pid), shop):
                 keep_unfinished(db, p)
                 kept.append(pid)
@@ -104,7 +107,7 @@ def clear_old(db: Session, data_dir: Path, at: datetime | None = None) -> dict:
             except Exception as e:  # noqa: BLE001 - one product mustn't stop the rest
                 db.rollback()
                 log.exception("clean-up of product %s failed", pid)
-                failed.append(f"product #{pid} ({e})")
+                failed.append(f"product #{number} ({e})")
                 continue
             cleared.append(pid)
     log.info(

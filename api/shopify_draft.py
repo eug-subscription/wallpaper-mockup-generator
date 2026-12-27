@@ -159,7 +159,8 @@ def slot_key(slot: int) -> str:
 
 
 def connection(db) -> ShopifyConnection | None:
-    return db.scalars(select(ShopifyConnection).order_by(ShopifyConnection.id.desc())).first()
+    """The workspace's own: never another's."""
+    return db.scalar(select(ShopifyConnection))
 
 
 def admin_url(store: str, product_id: str) -> str:
@@ -215,7 +216,7 @@ def look(db, product_id: int, client_for: Callable[[ShopifyConnection], Shopify]
     nothing does. An unfinished draft isn't looked for: Save, which it needs anyway, finds out by itself."""
     p, conn = db.get(Product, product_id), connection(db)
     if p is None:
-        raise LookupError(f"no product {product_id}")
+        raise LookupError("product not found")
     sj = p.shopify_json or {}
     if not _in_reach(p, conn) or not sj.get("done") or not sj.get("product_id") or p.status == "saving":
         return False
@@ -269,7 +270,7 @@ def gets_draft(p: Product, conn: ShopifyConnection | None) -> bool:
 
 def facts_of(p: Product) -> dict:
     """What the text is written from: only what the app knows (SHOPIFY_PLAN.md, "How it works" 1)."""
-    return {"id": p.id, "sku": p.sku, "name": p.name, "kind": p.kind, "design": p.design_json or {}}
+    return {"number": p.number, "sku": p.sku, "name": p.name, "kind": p.kind, "design": p.design_json or {}}
 
 
 def shop_lists(shop: Shopify) -> dict:
@@ -282,10 +283,11 @@ def shop_lists(shop: Shopify) -> dict:
     return {"tags": tags, **entries}
 
 
-def texts_taken(shop: Shopify, product_id: int) -> dict[str, set[str]]:
+def texts_taken(ws: int, shop: Shopify, product_id: int) -> dict[str, set[str]]:
     """The titles, SEO titles and meta descriptions this product's must differ from: the shop's products', and those
-    written for the app's other products that have no draft in the shop yet (two designs uploaded close together)."""
-    with session() as db:
+    written for the workspace's other products that have no draft in the shop yet (two designs uploaded close
+    together)."""
+    with session(ws) as db:
         rows = db.execute(
             select(Product.shopify_json).where(Product.id != product_id, Product.cleared_at.is_(None))
         ).scalars()
@@ -375,17 +377,17 @@ def placement(current: list[str], order: list[str], media: dict[str, str], new: 
 # --- the text, before Save ---------------------------------------------------------------------------------------
 
 
-def write_text(product_id: int, client_for: Callable[[ShopifyConnection], Shopify], writer) -> str:
+def write_text(ws: int, product_id: int, client_for: Callable[[ShopifyConnection], Shopify], writer) -> str:
     """Write the product's text in the background and keep it in the app only (non-negotiable 3: the shop is read, for
     its lists and titles, and nothing is written there). `store` stays unset: Save sets it."""
-    with session() as db:
+    with session(ws) as db:
         p, conn = db.get(Product, product_id), connection(db)
         facts = facts_of(p)
     shop = client_for(conn)
     lists = shop_lists(shop)
-    taken = texts_taken(shop, product_id)
+    taken = texts_taken(ws, shop, product_id)
     text = clean_text(writer.text(facts, lists, taken), lists, facts, taken)
-    with session() as db:
+    with session(ws) as db:
         p = db.get(Product, product_id, with_for_update=True)
         if (p.shopify_json or {}).get("text"):
             return "written already"
@@ -397,6 +399,7 @@ def write_text(product_id: int, client_for: Callable[[ShopifyConnection], Shopif
 
 
 def run(
+    ws: int,
     product_id: int,
     data_dir: Path,
     client_for: Callable[[ShopifyConnection], Shopify],
@@ -406,7 +409,7 @@ def run(
     """Save's Shopify step, after Drive; `writer` (shopify_text.CopyWriter) writes the text. Returns a message for the
     product page when the draft couldn't be finished or was left alone, else None. Records what it did as it goes, so it
     never raises for Shopify's sake."""
-    with session() as db:
+    with session(ws) as db:
         p = db.get(Product, product_id)
         sj = dict(p.shopify_json or {})
         conn = connection(db)
@@ -428,6 +431,7 @@ def run(
             files[GUIDE] = exports / p.guides_json["shopify"]["name"]
         read = ((conn.check_json or {}).get("models") or {}).get(p.kind) or {}
         step = Step(
+            ws,
             product_id,
             sj,
             facts_of(p),
@@ -436,7 +440,7 @@ def run(
             (conn.models_json.get(p.kind) or {}) | {"read": read},
             (conn.materials_json or {}).get("id"),
             writer,
-            lambda slots: alt_tails.tails(product_id, data_dir, writer.provider, slots),
+            lambda slots: alt_tails.tails(ws, product_id, data_dir, writer.provider, slots),
             sleep,
         )
     try:
@@ -465,8 +469,9 @@ def _left_alone_note(sj: dict, keys: list[str]) -> str | None:
 class Step:
     """One run of the Shopify step for one product. `sj` is its shopify_json, written back after every stage."""
 
-    def __init__(self, product_id, sj, facts, keys, files, model, materials_id, writer, tails, sleep):
-        self.product_id, self.sj, self.facts, self.keys, self.files = product_id, sj, facts, keys, files
+    def __init__(self, ws, product_id, sj, facts, keys, files, model, materials_id, writer, tails, sleep):
+        self.ws, self.product_id, self.sj, self.facts = ws, product_id, sj, facts
+        self.keys, self.files = keys, files
         self.model_ref, self.materials_id, self.writer, self.sleep = model, materials_id, writer, sleep
         self.tails = tails  # the room photos' alt-text endings, by slot
         self.shop: Shopify | None = None
@@ -480,7 +485,7 @@ class Step:
                 self.sj.pop(k, None)
             else:
                 self.sj[k] = v
-        with session() as db:
+        with session(self.ws) as db:
             p = db.get(Product, self.product_id, with_for_update=True)
             if "text" not in self.sj and (text := (p.shopify_json or {}).get("text")):
                 self.sj["text"] = text  # the background wrote it after this run read the rest
@@ -586,13 +591,13 @@ class Step:
         asked once more. Never after that: a draft made again keeps the text it had."""
         if not self.sj.get("text"):
             queue.settle_text(self.product_id, self.sleep)
-            with session() as db:
+            with session(self.ws) as db:
                 if text := (db.get(Product, self.product_id).shopify_json or {}).get("text"):
                     self.sj["text"] = text
         text = self.sj.get("text")
         if text and any(self.sj.get(k) for k in ("product_id", "copy", "remade_at")):
             return
-        taken = texts_taken(self.shop, self.product_id)
+        taken = texts_taken(self.ws, self.shop, self.product_id)
         clash = repeated(text, taken) if text else []
         if not text or clash:
             raw = self.writer.text(self.facts, self.lists, taken, instead_of=clash)
@@ -766,7 +771,7 @@ class Step:
                 "name": "available",
                 "reason": "correction",
                 "quantities": quantities,
-                "referenceDocumentUri": f"mockup-generator://products/{self.product_id}",
+                "referenceDocumentUri": f"mockup-generator://products/{self.facts['number']}",
             }
             self.shop.mutate(SET_STOCK, {"input": payload, "key": key})
 

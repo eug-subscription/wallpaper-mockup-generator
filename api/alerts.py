@@ -6,6 +6,11 @@ so its product, slot or mockup isn't left busy), the API's own unhandled errors,
 server errors (POST /alerts), products stuck in a busy state, and low disk space. The same error again within an hour,
 while unread, counts up on its row instead of adding one: for a job, the same job with the same arguments failing
 the same way (11 Dec 2026).
+
+Each is its workspace's: the one whose job, request or product it was. The same error in two workspaces is two alerts.
+Those no workspace caused (low disk, the web app's own errors, the jobs that run for all of them) have none, and only a
+platform admin sees them, under the bell until /admin has a place for them (WORKSPACES_PLAN.md, step 3); so too the
+traceback, which can name internal ids.
 """
 
 import shutil
@@ -20,7 +25,10 @@ from rq.results import Result
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from api.models import Alert, Product, Render, now
+from api.db import every_workspace
+from api.models import FUNKY, Alert, Mockup, Product, Render, now
+from api.settings import get_settings
+from api.storage import without_folders
 
 REPEAT_WINDOW = timedelta(hours=1)
 STUCK_AFTER = timedelta(minutes=30)
@@ -28,6 +36,12 @@ JOBS_SINCE = timedelta(hours=24)  # a failure already in the registry for longer
 KEEP = timedelta(days=90)
 DISK_LOW_BYTES = 5 * 1024**3
 QUEUES = ("default", "prepare", "ai")
+# the jobs that are no workspace's own: what they do when they fail
+SERVER_JOBS = {
+    "watch": "The check for errors failed",
+    "sync_all": "Starting the check of Drive for new mockups failed",
+    "clean_up_all": "Starting the daily clean-up of old products failed",
+}
 BUSY = {"selecting": "picking rooms", "rendering": "rendering", "saving": "saving to Drive"}
 # RQ's own notes on a failed job for which it ran no failure callback (rq 3.0.1): its process was killed (out of
 # memory, or stuck past its timeout), or it never started. worker.jobs.watch runs the callback then.
@@ -39,6 +53,7 @@ DB_NO_CONNECTION = ("connection failed", "failed to resolve host", "connection t
 
 def record(
     db: Session,
+    ws: int | None,
     kind: str,
     key: str,
     title: str,
@@ -48,16 +63,18 @@ def record(
     once: bool = False,
     at: datetime | None = None,
 ) -> Alert | None:
-    """Add an alert, or count up the same unread one from the last hour. With `once`, nothing if the key was ever
+    """Add an alert of the workspace (None: the platform admin's), or count up the same unread one of its from the last
+    hour. With `once`, nothing if the key was ever
     recorded (a state that holds, like a stuck product, is told once). `at`: when it happened, if not now (a job's
     failure, which watch reads up to a minute later)."""
     key = key[:200]
     t = at or now()
-    if once and db.scalar(select(Alert.id).where(Alert.key == key).limit(1)) is not None:
+    same = Alert.workspace_id == ws, Alert.key == key
+    if once and db.scalar(select(Alert.id).where(*same).limit(1)) is not None:
         return None
     a = db.scalar(
         select(Alert)
-        .where(Alert.key == key, Alert.seen_at.is_(None), Alert.last_at >= t - REPEAT_WINDOW)
+        .where(*same, Alert.seen_at.is_(None), Alert.last_at >= t - REPEAT_WINDOW)
         .order_by(Alert.id.desc())
         .limit(1)
     )
@@ -67,6 +84,7 @@ def record(
         a.message, a.detail = message[:1000], detail[-8000:]
         return a
     a = Alert(
+        workspace_id=ws,
         kind=kind,
         key=key,
         title=title[:300],
@@ -106,18 +124,22 @@ def job_message(exc: str) -> str:
     return line.removeprefix("engine.ai.base.AIUnavailable: ") or "Stopped"  # already plain words
 
 
-def _product(db: Session, product_id: int | None) -> tuple[str, str | None]:
+def _product(db: Session, product_id: int | None, number: int | None = None) -> tuple[str, str | None]:
+    """A product's name and page. `number`: what its job says it is, for one that's gone."""
     p = db.get(Product, product_id) if product_id is not None else None
     if p is None:
-        return "a product", None
-    return p.sku or f"product #{p.id}", f"/products/{p.id}"
+        return f"product #{number}" if number else "a product", None
+    return p.sku or f"product #{p.number}", f"/products/{p.number}"
 
 
-def describe_job(db: Session, func_name: str, args: tuple) -> tuple[str, str | None]:
-    """A failed job's title and the page it's about."""
+def describe_job(db: Session, func_name: str, args: tuple, meta: dict | None = None) -> tuple[str, str | None]:
+    """A failed job's title and the page it's about, by the shop's own numbers: `meta` has them (api/queue.py), so a
+    mockup deleted since is still named. A job queued before workspaces has none, and its mockup's id is its number."""
     name = func_name.rsplit(".", 1)[-1]
     if name == "prepare" and args:
-        return f"Preparing mockup #{args[0]} failed", f"/library/{args[0]}"
+        m = db.get(Mockup, args[0])
+        number = (meta or {}).get("mockup") or (m.number if m is not None else args[0])
+        return f"Preparing mockup #{number} failed", f"/library/{number}"
     of_a_product = {
         "select_product": "Picking the rooms",
         "save_product": "Saving to Drive",
@@ -125,11 +147,11 @@ def describe_job(db: Session, func_name: str, args: tuple) -> tuple[str, str | N
         "describe_squares": "Describing the photos for Shopify",
     }
     if name in of_a_product and args:
-        label, link = _product(db, args[0])
+        label, link = _product(db, args[0], (meta or {}).get("product"))
         return f"{of_a_product[name]} failed for {label}", link
     if name in ("render_slot", "try_room") and args:
         r = db.get(Render, args[0])
-        label, link = _product(db, r.product_id if r else None)
+        label, link = _product(db, r.product_id if r else None, (meta or {}).get("product"))
         what = "A render" if name == "render_slot" else "A Swap preview"
         return f"{what} failed on {label}", link
     if name == "sync_drive":
@@ -140,7 +162,13 @@ def describe_job(db: Session, func_name: str, args: tuple) -> tuple[str, str | N
         return "Describing the rooms for Shopify failed", "/library"
     if name == "clean_up":
         return "The daily clean-up of old products failed", "/products"
-    return f"A background job failed ({name})", None
+    return SERVER_JOBS.get(name, f"A background job failed ({name})"), None
+
+
+def workspace_of_job(name: str, kwargs: dict | None) -> int | None:
+    """The workspace a job ran in (api/queue.py gives it): none for those that are no workspace's own, and Funky's for
+    one queued before workspaces."""
+    return None if name in SERVER_JOBS else (kwargs or {}).get("workspace", FUNKY)
 
 
 def job_key(name: str, args: tuple, exc: str) -> str:
@@ -150,11 +178,12 @@ def job_key(name: str, args: tuple, exc: str) -> str:
     return f"job:{name}({', '.join(map(repr, args))}):{last_line(exc) or 'Stopped'}"[:200]
 
 
-def failed_jobs(db: Session, connection: Redis) -> tuple[int, list[tuple[str, tuple]]]:
-    """An alert for each failure in the failed registries not told before. Returns how many were added, and those of
-    them RQ ran no failure callback for, as (function name, arguments): each failure is told once, so it's put right
-    once. A failure is told once an alert with its key was recorded at or after it ended; alerts are dated by when the
-    job failed. Before 11 Dec 2026 the key was `job:<id>`, which is still read, so those aren't told twice."""
+def failed_jobs(db: Session, connection: Redis) -> tuple[int, list[tuple[str, tuple, int | None]]]:
+    """An alert for each failure in the failed registries not told before, in its job's workspace. Returns how many
+    were added, and those of them RQ ran no failure callback for, as (function name, arguments, workspace): each
+    failure is told once, so it's put right once. A failure is told once an alert with its key was recorded at or after
+    it ended; alerts are dated by when the job failed. Before 11 Dec 2026 the key was `job:<id>`, which is still read,
+    so those aren't told twice."""
     since = now() - JOBS_SINCE
     failures = []
     for name in QUEUES:
@@ -171,22 +200,23 @@ def failed_jobs(db: Session, connection: Redis) -> tuple[int, list[tuple[str, tu
                 continue
             exc = (result.exc_string if result is not None else None) or ""
             func_name = job.func_name.rsplit(".", 1)[-1]
-            failures.append((_utc(ended), job.id, func_name, tuple(job.args or ()), exc))
-    keys = {k for _, jid, fn, args, exc in failures for k in (job_key(fn, args, exc), f"job:{jid}")}
+            ws = workspace_of_job(func_name, job.kwargs)
+            failures.append((_utc(ended), job.id, func_name, tuple(job.args or ()), ws, job.meta, exc))
+    keys = {k for _, jid, fn, args, _, _, exc in failures for k in (job_key(fn, args, exc), f"job:{jid}")}
     told = {}
     if keys:
-        rows = db.execute(select(Alert.key, func.max(Alert.last_at)).where(Alert.key.in_(keys)).group_by(Alert.key))
-        told = {k: _utc(t) for k, t in rows}
+        last = select(Alert.workspace_id, Alert.key, func.max(Alert.last_at)).where(Alert.key.in_(keys))
+        told = {(ws, k): _utc(t) for ws, k, t in db.execute(last.group_by(Alert.workspace_id, Alert.key))}
     added, uncalled = 0, []
-    for ended, jid, func_name, args, exc in sorted(failures, key=lambda f: f[0]):
+    for ended, jid, func_name, args, ws, meta, exc in sorted(failures, key=lambda f: f[0]):
         key = job_key(func_name, args, exc)
-        if any(k in told and ended <= told[k] for k in (key, f"job:{jid}")):
+        if any((ws, k) in told and ended <= told[ws, k] for k in (key, f"job:{jid}")):
             continue
-        title, link = describe_job(db, func_name, args)
-        record(db, "job", key, title, job_message(exc), exc, link, at=ended)
+        title, link = describe_job(db, func_name, args, meta)
+        record(db, ws, "job", key, title, job_message(exc), exc, link, at=ended)
         added += 1
         if exc.startswith(NO_CALLBACK):
-            uncalled.append((func_name, args))
+            uncalled.append((func_name, args, ws))
     return added, uncalled
 
 
@@ -198,6 +228,7 @@ def stuck_products(db: Session) -> int:
         label, link = _product(db, p.id)
         a = record(
             db,
+            p.workspace_id,
             "stuck",
             f"stuck:{p.id}:{p.status}:{p.updated_at:%Y%m%d%H%M%S}",
             f"{label} has been {BUSY[p.status]} for over 30 minutes",
@@ -216,6 +247,7 @@ def disk(db: Session, data_dir: Path) -> bool:
     gb = free / 1024**3
     a = record(
         db,
+        None,
         "disk",
         f"disk:{now():%Y-%m-%d}",  # once a day
         f"Disk space is low: {gb:.1f} GB free",
@@ -226,8 +258,8 @@ def disk(db: Session, data_dir: Path) -> bool:
 
 
 def watch(db: Session, connection: Redis, data_dir: Path) -> dict:
-    """worker.jobs.watch, every minute: new failed jobs (and those RQ ran no failure callback for, which the worker
-    then puts right), stuck products, low disk; alerts past 90 days go."""
+    """worker.jobs.watch, every minute, across the workspaces: new failed jobs (and those RQ ran no failure callback
+    for, which the worker then puts right), stuck products, low disk; alerts past 90 days go."""
     pruned = db.execute(delete(Alert).where(Alert.last_at < now() - KEEP)).rowcount
     added, uncalled = failed_jobs(db, connection)
     return {
@@ -239,13 +271,16 @@ def watch(db: Session, connection: Redis, data_dir: Path) -> dict:
     }
 
 
-def row(a: Alert) -> dict[str, Any]:
+def row(a: Alert, detail: bool) -> dict[str, Any]:
+    data_dir = get_settings().data_dir
+    message = a.message if detail else a.message.split("\n")[0]  # a database error's next lines have ids in them
     return {
-        "id": a.id,
+        # one of the platform admin's has no number of its own, so it goes by one that no workspace's can be
+        "id": -a.id if a.workspace_id is None else a.number,
         "kind": a.kind,
-        "title": a.title,
-        "message": a.message,
-        "detail": a.detail,
+        "title": without_folders(data_dir, a.title),
+        "message": without_folders(data_dir, message),
+        "detail": a.detail if detail else "",
         "link": a.link,
         "count": a.count,
         "first_at": a.first_at.isoformat(),
@@ -254,14 +289,35 @@ def row(a: Alert) -> dict[str, Any]:
     }
 
 
-def listing(db: Session, limit: int = 50) -> dict[str, Any]:
-    unread = db.scalar(select(func.count()).select_from(Alert).where(Alert.seen_at.is_(None))) or 0
-    rows = db.scalars(select(Alert).order_by(Alert.last_at.desc(), Alert.id.desc()).limit(limit)) if limit else []
-    return {"unread": unread, "alerts": [row(a) for a in rows]}
+def _newest(db: Session, limit: int, *whose) -> tuple[int, list[Alert]]:
+    unread = db.scalar(select(func.count()).select_from(Alert).where(*whose, Alert.seen_at.is_(None))) or 0
+    newest = select(Alert).where(*whose).order_by(Alert.last_at.desc(), Alert.id.desc()).limit(limit)
+    return unread, list(db.scalars(newest)) if limit else []
 
 
-def mark_seen(db: Session, ids: list[int]) -> int:
-    """Mark read the alerts the bell's panel showed (it used to mark every unread one, shown or not)."""
-    if not ids:
-        return 0
-    return db.execute(update(Alert).where(Alert.id.in_(ids), Alert.seen_at.is_(None)).values(seen_at=now())).rowcount
+def listing(db: Session, limit: int = 50, admin: bool = False) -> dict[str, Any]:
+    """The bell: the workspace's errors, newest first, and how many are unread. For a platform admin, with those no
+    workspace caused, and the details."""
+    unread, rows = _newest(db, limit)
+    if admin:
+        with every_workspace("admin") as server:
+            more, theirs = _newest(server, limit, Alert.workspace_id.is_(None))
+        unread += more
+        rows = sorted(rows + theirs, key=lambda a: (_utc(a.last_at), a.id), reverse=True)[:limit]
+    return {"unread": unread, "alerts": [row(a, admin) for a in rows]}
+
+
+def mark_seen(db: Session, numbers: list[int], admin: bool = False) -> int:
+    """Mark read the alerts the bell's panel showed, by the numbers it has them by (it used to mark every unread one,
+    shown or not)."""
+
+    def mark(on: Session, *which) -> int:
+        return on.execute(update(Alert).where(*which, Alert.seen_at.is_(None)).values(seen_at=now())).rowcount
+
+    seen = 0
+    if admin and (server_ids := [-n for n in numbers if n < 0]):
+        with every_workspace("admin") as server:
+            seen += mark(server, Alert.workspace_id.is_(None), Alert.id.in_(server_ids))
+    if own := [n for n in numbers if n > 0]:
+        seen += mark(db, Alert.number.in_(own))
+    return seen

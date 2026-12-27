@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://mockups:mockups@postgres:5432/mockups"
     redis_url: str = "redis://redis:6379/0"
     internal_api_token: SecretStr = SecretStr("")  # web -> api
+    # the platform admins' Google accounts, comma-separated; until step 2 of WORKSPACES_PLAN.md they work in Funky's
+    # workspace, and no one else gets in
+    admin_emails: str = ""
+    # Funky's library folder, read once by migration 0009: since then each workspace has its own (Workspace)
     mockups_folder_id: str = ""
     testset_folder_id: str = ""
     # Service-account key: base64 JSON in production, a file locally (secrets/drive-sa.json).

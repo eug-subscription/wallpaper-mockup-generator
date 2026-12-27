@@ -13,18 +13,27 @@ thumb_plate.jpg, thumb_pattern.jpg, thumb_mural.jpg   640 px copies of preview_p
 preview_pattern.jpg, preview_mural.jpg   a review design on the wall, 1600 px; render_*.jpg at full size
 record/               the mockup's model answers, replayed when it's prepared again (engine/prep/record.py)
 
-Review designs (the test set's Patterns and Murals) live in review_designs/{pattern,mural}/ (scripts/review_designs.py).
-
 Per product (Phase 4): designs/<id>/design.<ext> is the design as uploaded, untouched, and preview.jpg a copy at most
 1024 px for the product page; renders/<id>/ holds the review grid's previews (<render id>-v<version>.jpg, 1600 px) and
 full-size views (<render id>-v<version>-full.jpg); exports/<id>/{Etsy,Shopify}/ the files written at Save, as
 uploaded to Drive. renders/<id>/, exports/<id>/ and the design file go 30 days after the product was last saved
 or changed (api/cleanup.py); preview.jpg and thumb.jpg stay.
 
-AI and SAM results are cached by content hash in cache/ai and cache/sam3, so re-preparing (a fix, a template
-version bump) repeats no paid call whose input is unchanged.
+The numbers in these folders are internal ids: no two workspaces share one, and none reaches the browser.
+
+What each workspace has of its own is in workspaces/<id>/ (WORKSPACES_PLAN.md):
+
+cache/ai, cache/sam3  AI and SAM results by content hash, so re-preparing (a fix, a template version bump) repeats no
+                      paid call whose input is unchanged. Never shared: a free, instant answer would tell a shop that
+                      another had the same file
+review_designs/{pattern,mural}/   the designs each library card shows its room with (scripts/review_designs.py)
+guides/{etsy,shopify}.png         the templates of its "How to measure your wall" images; without one, none are made
+
+Funky's were in cache/ and review_designs/, and its guides in the code (engine/guide/), until workspaces: they're copied
+as the API starts (api/workspaces.py), and the originals stay until step 2 is live, for a way back.
 """
 
+import re
 from pathlib import Path
 
 PREVIEW_SIDE = 1600
@@ -47,15 +56,24 @@ PREVIEWS = (
 DESIGN_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
 
 
-def review_designs(data_dir: Path) -> dict[str, list[Path]]:
+def workspace_dir(data_dir: Path, ws: int) -> Path:
+    return Path(data_dir) / "workspaces" / str(ws)
+
+
+def review_designs(data_dir: Path, ws: int) -> dict[str, list[Path]]:
     """The designs each preparation renders for the admin's review, by kind (pattern, mural), sorted by name."""
-    root = Path(data_dir) / "review_designs"
+    root = workspace_dir(data_dir, ws) / "review_designs"
     return {
         kind: sorted(
             p for p in (root / kind).glob("*") if p.suffix.lower() in DESIGN_SUFFIXES and not p.name.startswith(".")
         )
         for kind in ("pattern", "mural")
     }
+
+
+def without_folders(data_dir: Path, text: str | None) -> str | None:
+    """An error as the browser sees it: a file by its name alone, as the folders here have internal ids."""
+    return re.sub(rf"{re.escape(str(data_dir))}/\S*/", "", text) if text else text
 
 
 def thumb_name(directory: Path) -> str | None:
@@ -70,8 +88,15 @@ def mockup_dir(data_dir: Path, mockup_id: int) -> Path:
     return Path(data_dir) / "mockups" / str(mockup_id)
 
 
-def cache_dir(data_dir: Path, kind: str) -> Path:
-    return Path(data_dir) / "cache" / kind
+def cache_dir(data_dir: Path, ws: int, kind: str) -> Path:
+    """The workspace's saved AI answers, by kind: ai or sam3."""
+    return workspace_dir(data_dir, ws) / "cache" / kind
+
+
+def guide_template(data_dir: Path, ws: int, platform: str) -> Path | None:
+    """The workspace's measuring-guide template for a platform (etsy, shopify), if it has one."""
+    path = workspace_dir(data_dir, ws) / "guides" / f"{platform}.png"
+    return path if path.is_file() else None
 
 
 def design_dir(data_dir: Path, product_id: int) -> Path:
