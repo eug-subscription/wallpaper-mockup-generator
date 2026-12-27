@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
 import { TIME_ZONE } from "@/lib/display";
 import { QA_LABEL, RENDER_LABEL, productColor, productLabel, roomLabel } from "@/lib/product-display";
+import { useTab } from "@/lib/tab";
 import { previewUrl, type DriveStatus, type ProductDetail, type RenderView, type Tagged } from "@/lib/types";
 import { inCm } from "@/lib/units";
 import { approveAll, decide, requestFull, retryPicking, saveToDrive } from "../actions";
@@ -28,13 +29,13 @@ import { type Frame, Viewer } from "./viewer";
 
 const SLOTS = 10;
 const GUIDES = [
-  { platform: "etsy", shop: "Etsy · Lotus Wallpapers" },
-  { platform: "shopify", shop: "Shopify · Funky Designs" },
+  { platform: "etsy", label: "Etsy" },
+  { platform: "shopify", label: "Shopify" },
 ] as const;
 const RESOLUTION_LABEL = { soft: "Low resolution", close_ups: "Soft close-ups" };
 
 export function ReviewView({ product: p, drive }: { product: ProductDetail; drive: DriveStatus }) {
-  const { pending, error, run } = useAction();
+  const { pending, error, run, tab } = useAction();
   // full-size views asked for, as "id:version": a new version, or one that came or failed, isn't waited for (it used
   // to be kept by id alone, so the card's button and the page's refresh could wait for good)
   const [waitingFull, setWaitingFull] = useState<string[]>([]);
@@ -147,7 +148,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
               <Alert.Description>{message}</Alert.Description>
             </Alert.Content>
             {p.status === "failed" && !cleared && (
-              <Button size="sm" isPending={pending} onPress={() => run(() => retryPicking(p.id))}>
+              <Button size="sm" isPending={pending} onPress={() => run(() => retryPicking(tab, p.id))}>
                 Try again
               </Button>
             )}
@@ -211,7 +212,14 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
             {p.guides &&
               p.renders.length > 0 &&
               GUIDES.filter((g) => p.guides?.[g.platform] !== undefined).map((g) => (
-                <GuideCard key={g.platform} product={p} {...g} saved={p.guides?.[g.platform] ?? false} />
+                <GuideCard
+                  key={g.platform}
+                  product={p}
+                  platform={g.platform}
+                  // with the name the workspace sells under there (Settings › Shops)
+                  shop={[g.label, p.shops[g.platform]].filter(Boolean).join(" · ")}
+                  saved={p.guides?.[g.platform] ?? false}
+                />
               ))}
           </div>
         </section>
@@ -317,7 +325,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                 variant="secondary"
                 isDisabled={toApprove === 0}
                 isPending={pending}
-                onPress={() => run(() => approveAll(p.id))}
+                onPress={() => run(() => approveAll(tab, p.id))}
               >
                 Approve all{toApprove ? <span className="hidden sm:inline">&nbsp;({toApprove})</span> : null}
               </Button>
@@ -325,7 +333,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                 size="sm"
                 isDisabled={(p.status !== "review" && p.status !== "saved") || saveBlocker !== null}
                 isPending={pending}
-                onPress={() => run(() => saveToDrive(p.id))}
+                onPress={() => run(() => saveToDrive(tab, p.id))}
               >
                 {toSave === 0 && draftGone ? (
                   "Make it again"
@@ -352,18 +360,19 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
 // is shown again (Draft in Shopify opens another).
 function DraftWatch({ productId, active }: { productId: number; active: boolean }) {
   const router = useRouter();
+  const tab = useTab();
   useEffect(() => {
     if (!active) return;
     const look = async () => {
       if (document.hidden) return;
-      const res = await fetch(`/api/products/${productId}/draft`, { method: "POST" }).catch(() => null);
+      const res = await fetch(`/api/products/${productId}/draft?w=${encodeURIComponent(tab)}`, { method: "POST" }).catch(() => null);
       const body = res?.ok ? await res.json().catch(() => null) : null;
       if (body?.changed) router.refresh();
     };
     look();
     document.addEventListener("visibilitychange", look);
     return () => document.removeEventListener("visibilitychange", look);
-  }, [productId, active, router]);
+  }, [productId, active, router, tab]);
   return null;
 }
 
@@ -593,7 +602,7 @@ function SlotCard({
   onView: (open?: Frame | "swap") => void;
   onTool: (name: ToolName) => void;
 }) {
-  const { pending, error, run } = useAction();
+  const { pending, error, run, tab } = useAction();
   const shown = r.status === "done" || r.status === "qa_failed";
   const busy = BUSY.has(r.status);
   const canEdit = editable && shown;
@@ -657,7 +666,7 @@ function SlotCard({
                   variant={r.decision === "approved" ? "primary" : "secondary"}
                   isDisabled={saving || r.status !== "done"}
                   isPending={pending}
-                  onPress={() => run(() => decide(r.id, r.decision === "approved" ? "pending" : "approved"))}
+                  onPress={() => run(() => decide(tab, r.id, r.decision === "approved" ? "pending" : "approved"))}
                 >
                   {r.decision === "approved" ? "Approved" : "Approve"}
                 </Button>
@@ -666,7 +675,7 @@ function SlotCard({
                   variant={r.decision === "rejected" ? "danger" : "danger-soft"}
                   isDisabled={saving || busy}
                   isPending={pending}
-                  onPress={() => run(() => decide(r.id, r.decision === "rejected" ? "pending" : "rejected"))}
+                  onPress={() => run(() => decide(tab, r.id, r.decision === "rejected" ? "pending" : "rejected"))}
                 >
                   {r.decision === "rejected" ? "Rejected" : "Reject"}
                 </Button>
@@ -707,7 +716,7 @@ function SlotCard({
                 onPress={() =>
                   r.full
                     ? window.open(previewUrl(product, r.full), "_blank", "noopener")
-                    : run(() => requestFull(r.id), () => onWaitFull(r))
+                    : run(() => requestFull(tab, r.id), () => onWaitFull(r))
                 }
               >
                 <ArrowUpRightFromSquare />

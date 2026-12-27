@@ -125,7 +125,7 @@ function SlotView({
   prev?: () => void;
   next?: () => void;
 }) {
-  const { pending, error, run, clearError } = useAction();
+  const { pending, error, run, tab, clearError } = useAction();
   const stage = useRef<HTMLDivElement>(null);
   const size = useSize(stage);
   const [z, setZ] = useState(FIT);
@@ -199,7 +199,7 @@ function SlotView({
         cur && { ...cur, choices: cur.choices.map((c) => (ids.includes(c.mockup_id) ? { ...c, failed: false } : c)) },
     );
     setTryError(null);
-    void tryRooms(r.id, ids).then((res) => !res.ok && giveUp(ids, res.error));
+    void settle(tryRooms(tab, r.id, ids)).then((res) => !res.ok && giveUp(ids, res.error));
   };
   const pickRoom = (c: SwapChoice | null) => {
     setSwapping((s) => s && { ...s, pick: c ? c.mockup_id : null });
@@ -211,7 +211,7 @@ function SlotView({
     const to = ids[Math.min(Math.max(ids.indexOf(swapping?.pick ?? null) + d, 0), ids.length - 1)];
     pickRoom(listed.find((c) => c.mockup_id === to) ?? null);
   };
-  const takeRoom = () => picked && run(() => swap(r.id, picked.mockup_id), () => setSwapping(null));
+  const takeRoom = () => picked && run(() => swap(tab, r.id, picked.mockup_id), () => setSwapping(null));
   const startSwap = () => {
     setChoices(null);
     setTryError(null);
@@ -223,21 +223,21 @@ function SlotView({
   useEffect(() => {
     if (!swapOn) return;
     let live = true;
-    void slotChoices(r.id, all).then((c) => {
+    void slotChoices(tab, r.id, all).then((c) => {
       if (!live || !c) return;
       setChoices(c);
       if (all) return;
       const best = c.choices.filter((x) => !x.try && !x.failed).map((x) => x.mockup_id);
       if (best.length) {
         setTried((t) => [...new Set([...t, ...best])]);
-        void tryRooms(r.id, best).then((res) => live && !res.ok && giveUp(best, res.error));
+        void settle(tryRooms(tab, r.id, best)).then((res) => live && !res.ok && giveUp(best, res.error));
       }
       setSwapping((sw) => (sw && sw.pick === undefined ? { ...sw, pick: c.choices[0]?.mockup_id ?? null } : sw));
     });
     return () => {
       live = false;
     };
-  }, [swapOn, all, r.id]);
+  }, [swapOn, all, r.id, tab]);
   // while previews are being made, look again every 1.5 s, until none has come for TRY_WAIT_MS
   useEffect(() => {
     if (!swapOn || !waiting) return;
@@ -248,10 +248,10 @@ function SlotView({
         giveUp("all", "The previews are taking too long. Pick a room to ask again.");
         return;
       }
-      void slotChoices(r.id, all).then((c) => c && setChoices(c));
+      void slotChoices(tab, r.id, all).then((c) => c && setChoices(c));
     }, 1500);
     return () => clearInterval(t);
-  }, [swapOn, all, waiting, r.id]);
+  }, [swapOn, all, waiting, r.id, tab]);
 
   // the image as large as fits the stage; 100% is one pixel of the full-size render per screen pixel (in Swap, of
   // the candidate's preview)
@@ -281,12 +281,12 @@ function SlotView({
     return [clientX - b.left - b.width / 2, clientY - b.top - b.height / 2];
   };
 
-  const approve = () => run(() => decide(r.id, r.decision === "approved" ? "pending" : "approved"));
-  const reject = () => run(() => decide(r.id, r.decision === "rejected" ? "pending" : "rejected"));
+  const approve = () => run(() => decide(tab, r.id, r.decision === "approved" ? "pending" : "approved"));
+  const reject = () => run(() => decide(tab, r.id, r.decision === "rejected" ? "pending" : "rejected"));
   const openFull = () =>
     r.full
       ? window.open(previewUrl(product, r.full), "_blank", "noopener")
-      : run(() => requestFull(r.id), () => onWaitFull(r));
+      : run(() => requestFull(tab, r.id), () => onWaitFull(r));
 
   // the wheel zooms the image, not the page (a passive listener can't prevent scrolling)
   useEffect(() => {
@@ -345,7 +345,7 @@ function SlotView({
     if (!fullSrc) {
       if (asked.current !== `${r.id}:${r.version}` && shown && !busy && !waitsFull(r) && !r.full_failed) {
         asked.current = `${r.id}:${r.version}`;
-        run(() => requestFull(r.id), () => onWaitFull(r));
+        run(() => requestFull(tab, r.id), () => onWaitFull(r));
       }
       return;
     }
@@ -376,7 +376,7 @@ function SlotView({
     const [fx, fy, fw, fh] = r.frame;
     const platform = frame!;
     run(async () => {
-      const res = await settle(moveCrop(r.id, platform, [fx + pos[0] * fw, fy + pos[1] * fh]));
+      const res = await settle(moveCrop(tab, r.id, platform, [fx + pos[0] * fw, fy + pos[1] * fh]));
       if (!res.ok) setMoved(null); // back where it was
       return res;
     });
@@ -549,7 +549,7 @@ function SlotView({
                 variant="ghost"
                 isDisabled={busy || pending}
                 selectedKey={r.etsy_shape ?? "landscape"}
-                onSelectionChange={(k) => run(() => setEtsyShape(r.id, k as EtsyShape))}
+                onSelectionChange={(k) => run(() => setEtsyShape(tab, r.id, k as EtsyShape))}
               >
                 {SHAPES.map((s) => (
                   <Segment.Item key={s.id} id={s.id}>
@@ -754,7 +754,7 @@ function SlotView({
                 onOpen={setOpen}
                 className="w-96"
               >
-                <ScalePanel r={r} pending={pending} onApply={(v) => run(() => setRepeat(r.id, v))} />
+                <ScalePanel r={r} pending={pending} onApply={(v) => run(() => setRepeat(tab, r.id, v))} />
               </PopTool>
             )}
             <Tool

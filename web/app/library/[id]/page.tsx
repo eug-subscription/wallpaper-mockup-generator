@@ -4,6 +4,7 @@ import { Spinner } from "@heroui/react";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { api } from "@/lib/api";
+import { InWorkspace } from "@/lib/in-workspace";
 import { placeOf } from "@/lib/library-tabs";
 import { loadMockup } from "@/lib/load-mockup";
 import type { Library } from "@/lib/types";
@@ -21,5 +22,9 @@ async function MockupData({ params, searchParams }: PageProps<"/library/[id]">) 
   await connection();
   const [{ id }, list] = await Promise.all([params, searchParams]);
   const [m, { mockups }] = await Promise.all([loadMockup(id), api<Library>("/mockups")]);
-  return <DetailView m={m} place={placeOf(mockups, m.id, list)} />;
+  return (
+    <InWorkspace>
+      <DetailView m={m} place={placeOf(mockups, m.id, list)} />
+    </InWorkspace>
+  );
 }

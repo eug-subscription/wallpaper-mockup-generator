@@ -1,5 +1,28 @@
 // Shapes returned by the API (api/main.py). Shared by server and client components.
 
+// GET /me: who's signed in, and the workspace they work in; for a platform admin, every one they can open.
+export type WorkspaceName = { tag: string; name: string };
+export type Me = {
+  email: string;
+  admin: boolean;
+  workspace: WorkspaceName | null; // none: a platform admin with none open
+  workspaces?: WorkspaceName[];
+};
+
+// GET /setup: how far a workspace's setting up has got.
+export type Setup = {
+  drive: boolean;
+  output: boolean;
+  library: boolean;
+  shopify: boolean;
+  photos: number;
+  approved: number;
+  products: number;
+};
+
+// GET /admin/workspaces, for the platform admin alone.
+export type AdminWorkspace = WorkspaceName & Setup & { paused: boolean; members: string[] };
+
 export type MockupState = "new" | "preparing" | "ready" | "needs_fix" | "excluded" | "failed";
 
 // A record with images: its number, and its workspace's tag, which every image address carries (`w`). The browser keeps
@@ -64,11 +87,13 @@ export type Library = {
   mockups: MockupSummary[];
 };
 
-export type ActionResult = { ok: true } | { ok: false; error: string };
+// A button's press that came to nothing. `stale`: another workspace is open now; `to`: access has ended, and where to go.
+export type Failed = { ok: false; error: string; stale?: boolean; to?: string };
+export type ActionResult = { ok: true } | Failed;
 
 // A Drive check from the library (worker.jobs.sync_drive's counts), or "waiting" while it's behind other jobs.
 export type SyncAnswer = { status: "done" | "failed" | "waiting"; result: Record<string, number> | null };
-export type SyncResult = ({ ok: true } & SyncAnswer) | { ok: false; error: string };
+export type SyncResult = ({ ok: true } & SyncAnswer) | Failed;
 
 // Image URL through the web app's own proxy (app/files), versioned so a re-prepared mockup isn't cached stale.
 export function fileUrl(m: Tagged & { prepared_at: string | null }, name: string): string {
@@ -157,6 +182,7 @@ export type ProductDetail = ProductSummary & {
   // the "How to measure your wall" images the shop has a template for: whether each is in Drive; null when there are none
   // (no template, or a product saved before they existed)
   guides: { etsy?: boolean; shopify?: boolean } | null;
+  shops: { etsy: string; shopify: string }; // the names the workspace sells under; "" when not set
   renders: RenderView[];
   // the Shopify draft (api/shopify_draft.py); null for a product that gets none (saved before Shopify was connected)
   shopify: ProductShopify | null;
@@ -226,7 +252,46 @@ export type ShopifySetup = {
 };
 
 export type ExportFormat = "webp" | "jpg";
-export type AppSettings = { pattern_repeat_in: number; auto_prepare: boolean; export_format: ExportFormat };
+export type AppSettings = {
+  pattern_repeat_in: number;
+  auto_prepare: boolean;
+  export_format: ExportFormat;
+  etsy_shop_name: string;
+  shopify_shop_name: string;
+};
+
+// GET /library/folder: Settings › Library (api/library_folder.py)
+export type DriveFolder = { id: string; name: string | null };
+export type LibraryFolder = {
+  folder: DriveFolder | null;
+  new_folder: DriveFolder | null; // picked, and waiting to be checked, and confirmed if it replaces one
+  robot: string | null; // the address to share it with
+  subfolders: string[];
+};
+export type FolderCheck = {
+  folder: DriveFolder;
+  photos: Record<string, number>; // by subfolder
+  outside: number; // in none of them, so never used
+  prepared: number;
+  leaving: number; // prepared mockups whose photo isn't in it
+  waiting: boolean; // for the shop to confirm
+  switched: boolean; // it's the library now
+};
+
+// GET /shopify/claims: what the shop says on every Shopify draft (api/shopify_claims.py)
+export type ClaimLists = Record<"methods" | "materials" | "sustainability" | "tags", string[]>;
+export type ShopifyClaims = ClaimLists & {
+  tags_not_kids: string[];
+  meta_ending: string;
+  stock: number | null;
+  guide_alt: string;
+  spelling: "us" | "uk" | null;
+};
+export type ShopifyClaimsView = ShopifyClaims & { set: boolean };
+
+// GET /review-designs
+export type ReviewDesign = { name: string; at: number };
+export type ReviewDesigns = { tag: string; most: number; pattern: ReviewDesign[]; mural: ReviewDesign[] };
 
 // GET /about: how the app is set up, for Settings (api/about.py)
 export type About = {

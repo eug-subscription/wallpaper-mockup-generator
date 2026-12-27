@@ -1,14 +1,16 @@
 "use client";
 // Settings (HANDOVER §7.2 screen 8): grouped rows, as in macOS settings (owner, 10 Dec 2026). The pattern repeat and
 // the export format can change here; the rest says how the app is set up.
-import { NumberField, Separator } from "@heroui/react";
-import { ItemCard, Segment } from "@heroui-pro/react";
+import { NumberField } from "@heroui/react";
+import { Segment } from "@heroui-pro/react";
 import Link from "next/link";
-import { type ReactNode, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { when } from "@/lib/product-display";
 import { settle } from "@/lib/settle";
+import { useTab } from "@/lib/tab";
 import type { About, AppSettings, ExportFormat } from "@/lib/types";
 import { setExportFormat, setPatternRepeat } from "./actions";
+import { Row, rows } from "./row";
 import { Section } from "./section";
 
 const cm = (inches: number) => `${Math.round(inches * 2.54)} cm`;
@@ -40,33 +42,6 @@ const SLOT_NOTES: Record<string, string> = {
   detail: "Texture and scale. With no detail photo left, one is a close-up of the wide room in slot 1 or 2.",
   themed: "A kids’ design gets a kids’ room, a tropical one a coastal wall, and so on.",
 };
-
-function Row({
-  title,
-  description,
-  children,
-  icon,
-}: {
-  title: ReactNode;
-  description?: ReactNode;
-  children?: ReactNode;
-  icon?: ReactNode;
-}) {
-  return (
-    <ItemCard>
-      {icon && <ItemCard.Icon className="text-xs font-medium tabular-nums">{icon}</ItemCard.Icon>}
-      <ItemCard.Content>
-        <ItemCard.Title className="whitespace-normal">{title}</ItemCard.Title>
-        {description && <ItemCard.Description className="whitespace-normal">{description}</ItemCard.Description>}
-      </ItemCard.Content>
-      {children && <ItemCard.Action className="text-sm tabular-nums">{children}</ItemCard.Action>}
-    </ItemCard>
-  );
-}
-
-function rows(items: ReactNode[]): ReactNode[] {
-  return items.flatMap((item, i) => (i ? [<Separator key={`s${i}`} />, item] : [item]));
-}
 
 export function SettingsView({ settings, about }: { settings: AppSettings; about: About }) {
   const { version, ai, disk, exports: ex } = about;
@@ -192,6 +167,7 @@ export function SettingsView({ settings, about }: { settings: AppSettings; about
 
 // Saved as it changes: a step of the buttons, or a typed value when the field loses focus.
 function RepeatRow({ initial }: { initial: number }) {
+  const tab = useTab();
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [, start] = useTransition();
@@ -199,7 +175,7 @@ function RepeatRow({ initial }: { initial: number }) {
     if (Number.isNaN(v) || v === value) return;
     setValue(v);
     start(async () => {
-      const r = await settle(setPatternRepeat(v));
+      const r = await settle(setPatternRepeat(tab, v));
       setError(r.ok ? null : r.error);
     });
   };
@@ -232,13 +208,14 @@ function RepeatRow({ initial }: { initial: number }) {
 
 // WebP by default (owner, 10 Dec 2026: both shops take it); JPG to switch back. Applies to the next files saved.
 function FormatRow({ initial, quality }: { initial: ExportFormat; quality: Record<ExportFormat, number> }) {
+  const tab = useTab();
   const [format, setFormat] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [, start] = useTransition();
   const choose = (f: ExportFormat) => {
     setFormat(f);
     start(async () => {
-      const r = await settle(setExportFormat(f));
+      const r = await settle(setExportFormat(tab, f));
       setError(r.ok ? null : r.error);
     });
   };

@@ -4,20 +4,21 @@ import { DropZone, Segment } from "@heroui-pro/react";
 import { Alert, Button, Card, Description, Input, Label, NumberField, TextField, Tooltip } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { type ComponentProps, startTransition, useLayoutEffect, useRef, useState } from "react";
+import { markStale, useTab } from "@/lib/tab";
 import { inCm, numberOr, resolutionWarning } from "@/lib/units";
 
 type Kind = "pattern" | "mural";
 type DropEvent = Parameters<NonNullable<ComponentProps<typeof DropZone.Area>["onDrop"]>>[0];
 
 const TURNED_SIDE = 2048; // a turned preview's long side at most: sharp at 2x in the drop zone
-// the API's limit (api/products.py MAX_DESIGN_BYTES), checked here first: a larger file was sent whole, cut short on
+// the API's limit (api/design_files.py MAX_BYTES), checked here first: a larger file was sent whole, cut short on
 // the way, and answered with a parser error (codebase review W4)
 const MAX_DESIGN_BYTES = 200 * 2 ** 20;
 const TOO_BIG = "The design is over 200 MB, the largest file the app takes.";
 
 // what a failed upload says when the answer has no message of its own
 function uploadFailed(status: number): string {
-  if (status === 401) return "You've been signed out. Reload the page to sign in, then upload again.";
+  if (status === 401 || status === 403) return "You've been signed out. Reload the page to sign in, then upload again.";
   if (status === 413) return TOO_BIG;
   return `Upload failed (${status}).`;
 }
@@ -54,6 +55,7 @@ export function NewProductForm({ defaultRepeat }: { defaultRepeat: number }) {
 
 function Form({ defaultRepeat, onUploaded }: { defaultRepeat: number; onUploaded: () => void }) {
   const router = useRouter();
+  const tab = useTab();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [size, setSize] = useState<[number, number] | null>(null); // the file's own
@@ -126,8 +128,9 @@ function Form({ defaultRepeat, onUploaded }: { defaultRepeat: number; onUploaded
     if (kind === "pattern") form.set("repeat_in", String(repeat));
     if (rotation) form.set("rotation", String(rotation));
     try {
-      const res = await fetch("/api/products", { method: "POST", body: form });
-      const body = (await res.json().catch(() => ({}))) as { id?: number; error?: string };
+      const res = await fetch(`/api/products?w=${encodeURIComponent(tab)}`, { method: "POST", body: form });
+      const body = (await res.json().catch(() => ({}))) as { id?: number; error?: string; stale?: boolean };
+      if (body.stale) markStale(); // another workspace is open now: refused, and the form stays as it is
       if (!res.ok || !body.id) throw new Error(body.error ?? uploadFailed(res.status));
       startTransition(() => {
         router.push(`/products/${body.id}`);

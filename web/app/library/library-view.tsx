@@ -20,11 +20,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
-import { KIND_LABEL, PREP_COST, fileName, kindOf, timeUntil, title, usedFor, type Kind } from "@/lib/display";
+import { KIND_LABEL, fileName, kindOf, prepCost, timeUntil, title, usedFor, type Kind } from "@/lib/display";
 import { Hover } from "@/lib/hover";
 import { BLOCKING, issueLabel } from "@/lib/issues";
 import { TABS, listSearch, type KindFilter } from "@/lib/library-tabs";
 import { settle } from "@/lib/settle";
+import { useTab } from "@/lib/tab";
 import {
   fileUrl,
   type ActionResult,
@@ -54,14 +55,9 @@ function useAction() {
       const r = await settle(fn());
       setError(r.ok ? null : r.error);
       if (r.ok) then?.();
-      router.refresh();
+      if (r.ok || !r.stale) router.refresh();
     });
   return { pending, error, setError, run };
-}
-
-function dollars(n: number): string {
-  const d = n * PREP_COST;
-  return d < 1 ? `$${d.toFixed(2)}` : `$${Math.round(d)}`;
 }
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -96,6 +92,7 @@ export function LibraryView({
   initialKind: KindFilter;
 }) {
   const router = useRouter();
+  const own = useTab(); // the workspace this page was opened in
   const [tab, setTab] = useState(
     initialTab === "gaps" || TABS.some((t) => t.id === initialTab) ? initialTab : "review",
   );
@@ -122,10 +119,10 @@ export function LibraryView({
   };
   const sync = () =>
     startSync(async () => {
-      const r = await settle(syncDrive());
+      const r = await settle(syncDrive(own));
       setError(r.ok ? null : r.error);
       if (r.ok) setChecked(syncText(r));
-      router.refresh();
+      if (r.ok || !r.stale) router.refresh();
     });
 
   return (
@@ -219,9 +216,9 @@ export function LibraryView({
             <Button
               variant="secondary"
               isPending={pending}
-              onPress={() => run(() => prepareMany(shown.slice(0, toPrepare).map((m) => m.id)))}
+              onPress={() => run(() => prepareMany(own, shown.slice(0, toPrepare).map((m) => m.id)))}
             >
-              {tab === "failed" ? "Prepare again" : "Prepare"} · about {dollars(toPrepare)}
+              {tab === "failed" ? "Prepare again" : "Prepare"} · about {prepCost(toPrepare)}
             </Button>
           </div>
         )}
@@ -237,7 +234,7 @@ export function LibraryView({
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {shown.map((m) =>
               tab === "new" ? (
-                <PhotoCard key={m.id} m={m} href={href(m)} pending={pending} onPrepare={() => run(() => prepare(m.id))} />
+                <PhotoCard key={m.id} m={m} href={href(m)} pending={pending} onPrepare={() => run(() => prepare(own, m.id))} />
               ) : (
                 <MockupCard key={m.id} m={m} href={href(m)} pending={pending} run={run} review={tab === "review"} />
               ),
@@ -251,12 +248,13 @@ export function LibraryView({
 
 // Switching it on also prepares every photo not prepared yet, at the next Drive check, so it asks first.
 function AutoPrepare({ on, unprepared, run }: { on: boolean; unprepared: number; run: Run }) {
+  const own = useTab();
   const [asking, setAsking] = useState(false);
   return (
     <>
       <Switch
         isSelected={on}
-        onChange={(v) => (v && unprepared > 0 ? setAsking(true) : run(() => setAutoPrepare(v)))}
+        onChange={(v) => (v && unprepared > 0 ? setAsking(true) : run(() => setAutoPrepare(own, v)))}
       >
         <Switch.Content>
           <span className="text-sm">Auto-prepare new photos</span>
@@ -275,14 +273,14 @@ function AutoPrepare({ on, unprepared, run }: { on: boolean; unprepared: number;
             <AlertDialog.Body>
               <p>
                 It also prepares the {plural(unprepared, "photo")} not prepared yet, at the next Drive check (within 15
-                minutes). That’s about {dollars(unprepared)} in AI calls.
+                minutes). That’s about {prepCost(unprepared)} in AI calls.
               </p>
             </AlertDialog.Body>
             <AlertDialog.Footer>
               <Button slot="close" variant="tertiary">
                 Cancel
               </Button>
-              <Button slot="close" onPress={() => run(() => setAutoPrepare(true))}>
+              <Button slot="close" onPress={() => run(() => setAutoPrepare(own, true))}>
                 Turn on
               </Button>
             </AlertDialog.Footer>
@@ -356,6 +354,7 @@ function MockupCard({
   run: Run;
   review: boolean;
 }) {
+  const own = useTab();
   const note = cardNote(m);
   const chips = m.state === "needs_fix" || m.fixed || m.excluded_by_admin;
   return (
@@ -391,7 +390,7 @@ function MockupCard({
         {review && (
           <div className="mt-auto flex gap-2 pt-1">
             {m.state === "ready" && (
-              <Button size="sm" variant="secondary" isPending={pending} onPress={() => run(() => approve(m.id))}>
+              <Button size="sm" variant="secondary" isPending={pending} onPress={() => run(() => approve(own, m.id))}>
                 Approve
               </Button>
             )}
@@ -405,6 +404,7 @@ function MockupCard({
 
 // Exclude, with an optional reason, as on the mockup's page.
 function ExcludeButton({ id, pending, run }: { id: number; pending: boolean; run: Run }) {
+  const own = useTab();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   return (
@@ -418,7 +418,7 @@ function ExcludeButton({ id, pending, run }: { id: number; pending: boolean; run
             className="grid gap-3"
             onSubmit={(e) => {
               e.preventDefault();
-              run(() => exclude(id, reason), () => setOpen(false));
+              run(() => exclude(own, id, reason), () => setOpen(false));
             }}
           >
             <Popover.Heading className="text-sm font-medium">Exclude this room?</Popover.Heading>

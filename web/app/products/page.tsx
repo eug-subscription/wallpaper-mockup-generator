@@ -6,6 +6,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { api } from "@/lib/api";
+import { InWorkspace } from "@/lib/in-workspace";
 import { PRODUCTS_VIEW_COOKIE } from "@/lib/product-display";
 import type { ProductSummary } from "@/lib/types";
 import { ProductsView } from "./products-view";
@@ -38,10 +39,12 @@ async function ProductsData({ searchParams }: Pick<PageProps<"/products">, "sear
   ]);
   const text = (v: string | string[] | undefined) => (typeof v === "string" ? v : "");
   return (
-    <ProductsView
-      products={products}
-      initialView={jar.get(PRODUCTS_VIEW_COOKIE)?.value === "grid" ? "grid" : "list"}
-      initial={{ tab: text(params.tab), kind: text(params.kind), q: text(params.q) }}
-    />
+    <InWorkspace>
+      <ProductsView
+        products={products}
+        initialView={jar.get(PRODUCTS_VIEW_COOKIE)?.value === "grid" ? "grid" : "list"}
+        initial={{ tab: text(params.tab), kind: text(params.kind), q: text(params.q) }}
+      />
+    </InWorkspace>
   );
 }

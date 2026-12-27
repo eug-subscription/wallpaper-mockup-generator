@@ -1,9 +1,21 @@
 // Server-side calls to the API with the internal token (HANDOVER §4.3). Never import this from a client component:
 // the token must stay on the server.
+//
+// Each says who's asking, and which workspace a platform admin has open (a cookie, set on /admin; a member has only
+// their own, whatever it says). Whatever changes something also says which workspace its page was opened in (`tab`),
+// and the API refuses it when that's not the one open now (WORKSPACES_PLAN.md).
 
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { cache } from "react";
 import { auth, googleSignIn } from "@/auth";
+import { API_URL, tokenHeader } from "./api-base";
+import type { Me } from "./types";
 
-const API_URL = process.env.API_URL ?? "http://localhost:8000";
+export const OPEN_COOKIE = "workspace"; // the tag of the workspace a platform admin has open
+
+// Why the API refused someone (its X-Refused header, api/workspaces.py)
+export type Refusal = "no-access" | "paused" | "none-open" | "other-open";
 
 export class ApiError extends Error {
   constructor(
@@ -15,34 +27,52 @@ export class ApiError extends Error {
   }
 }
 
-// Who's asking, which decides the workspace the API answers for (it refuses an address with none), and is recorded on
-// approvals, fixes and the audit log: the signed-in account with Google sign-in (auth.ts); behind the password, the
-// first ADMIN_EMAILS address.
+// The signed-in account with Google sign-in (auth.ts); behind the password, the first ADMIN_EMAILS address. It decides
+// the workspace, and is recorded on approvals, fixes and the history log.
 async function actingUser(): Promise<string> {
   if (googleSignIn()) return (await auth())?.user?.email ?? "";
   return (process.env.ADMIN_EMAILS ?? "").split(",")[0]?.trim() ?? "";
 }
 
-async function headers(extra?: HeadersInit): Promise<Headers> {
-  const h = new Headers(extra);
-  h.set("Authorization", `Bearer ${process.env.INTERNAL_API_TOKEN ?? ""}`);
-  const user = await actingUser();
-  if (user) h.set("X-User-Email", user);
-  return h;
-}
+type Asked = RequestInit & { tab?: string; opened?: string };
 
-export async function apiRaw(path: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(`${API_URL}${path}`, { ...init, cache: "no-store", headers: await headers(init.headers) });
-}
-
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiRaw(path: string, { tab, opened, ...init }: Asked = {}): Promise<Response> {
   const h = new Headers(init.headers);
-  if (init.body) h.set("Content-Type", "application/json");
-  const res = await apiRaw(path, { ...init, headers: h });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-    const detail = typeof body.detail === "string" ? body.detail : res.statusText;
-    throw new ApiError(res.status, detail);
-  }
-  return (await res.json()) as T;
+  for (const [k, v] of Object.entries(tokenHeader())) h.set(k, v);
+  h.set("X-User-Email", await actingUser());
+  h.set("X-Workspace", opened ?? (await cookies()).get(OPEN_COOKIE)?.value ?? "");
+  if (tab) h.set("X-Tab", tab);
+  return fetch(`${API_URL}${path}`, { ...init, cache: "no-store", headers: h });
 }
+
+export function refusalOf(res: Response): Refusal | null {
+  return res.headers.get("x-refused") as Refusal | null;
+}
+
+// Where someone refused goes: the sign-in page, which says why; a platform admin with no workspace open, to /admin.
+export function wayOut(why: Refusal | null): string | null {
+  if (why === "no-access") return "/signin?error=removed";
+  if (why === "paused") return "/signin?error=paused";
+  return why === "none-open" ? "/admin" : null;
+}
+
+export async function detailOf(res: Response): Promise<string> {
+  const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+  return typeof body.detail === "string" ? body.detail : res.statusText || `The API answered ${res.status}.`;
+}
+
+// For pages: the answer, or the way out for someone refused.
+export async function api<T>(path: string): Promise<T> {
+  const res = await apiRaw(path);
+  if (res.ok) return (await res.json()) as T;
+  const out = wayOut(refusalOf(res));
+  if (out) redirect(out);
+  throw new ApiError(res.status, await detailOf(res));
+}
+
+// Who's signed in and where, asked once per request: for the top bar, and for each page (lib/in-workspace.tsx). Null
+// when it can't be told, or they're refused: the page itself then says so.
+export const whoami = cache(async (): Promise<Me | null> => {
+  const res = await apiRaw("/me").catch(() => null);
+  return res?.ok ? ((await res.json()) as Me) : null;
+});

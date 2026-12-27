@@ -18,12 +18,12 @@ export function RenameDialog({
 }) {
   const [sku, setSku] = useState(oldSku);
   const [name, setName] = useState(oldName);
-  const { pending, error, run } = useAction();
+  const { pending, error, run, tab } = useAction();
   const changed = sku.trim() !== oldSku || name.trim() !== oldName;
   const ready = sku.trim() !== "" && name.trim() !== "" && changed;
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (ready) run(() => rename(productId, sku.trim(), name.trim()), onClose);
+    if (ready) run(() => rename(tab, productId, sku.trim(), name.trim()), onClose);
   };
   return (
     <Modal.Backdrop isOpen onOpenChange={(open) => !open && onClose()}>

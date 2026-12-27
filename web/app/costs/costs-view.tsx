@@ -91,7 +91,7 @@ export function CostsView({ byPeriod, initialPeriod }: Props) {
         <div className="flex flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">Costs</h1>
           <p className="text-sm text-muted">
-            What this app spent on AI, recorded call by call. Other projects on the same accounts aren&apos;t counted.
+            What your photos and products spent on AI, recorded call by call.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -137,7 +137,7 @@ export function CostsView({ byPeriod, initialPeriod }: Props) {
               note={
                 <Hover
                   label="About the balance"
-                  tip="Credits left on the kie.ai account. Other projects share it, so their use comes off it too."
+                  tip="Credits left on the app’s kie.ai account, which pays for more than what’s counted here."
                 >
                   <span className="underline decoration-dotted underline-offset-2">
                     {count.format(Math.round(c.balance.credits))} credits, whole account
@@ -431,7 +431,7 @@ function Details({ c, period }: { c: Costs; period: CostPeriod }) {
                     paid call): Gemini at about $0.001 each, Nano Banana by size ($0.045 at 4K, $0.03 at 2K), SAM 3 at
                     $0.005.
                   </li>
-                  <li>Only this app&apos;s calls are counted, not other projects that share the same accounts.</li>
+                  <li>Only the calls your own photos and products caused are counted.</li>
                 </ul>
               </section>
             </Drawer.Body>

@@ -5,15 +5,17 @@ import { Bell } from "@gravity-ui/icons";
 import { Badge, Button, Drawer, Spinner, Tooltip } from "@heroui/react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { markStale, useStale } from "@/lib/tab";
 import type { AlertItem, AlertList } from "@/lib/types";
 
 const POLL_MS = 60_000;
 const TIME = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 const DAY_TIME = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-async function load(limit: number): Promise<AlertList | null> {
+async function load(tab: string, limit: number): Promise<AlertList | null> {
   try {
-    const res = await fetch(`/api/alerts?limit=${limit}`, { cache: "no-store" });
+    const res = await fetch(`/api/alerts?limit=${limit}&w=${encodeURIComponent(tab)}`, { cache: "no-store" });
+    if (res.status === 409) markStale(); // another workspace is open now: its errors aren't this tab's
     return res.ok ? ((await res.json()) as AlertList) : null;
   } catch {
     return null;
@@ -25,7 +27,9 @@ function when(iso: string): string {
   return d.toDateString() === new Date().toDateString() ? `Today, ${TIME.format(d)}` : DAY_TIME.format(d);
 }
 
-export function AlertsBell() {
+// `tab`: the workspace this tab was opened in.
+export function AlertsBell({ tab }: { tab: string }) {
+  const stale = useStale();
   const [unread, setUnread] = useState(0);
   // "failed": the list couldn't be loaded (it used to say "No errors.")
   const [items, setItems] = useState<AlertItem[] | "failed" | null>(null);
@@ -33,10 +37,11 @@ export function AlertsBell() {
 
   // the count: now, every minute while the tab is shown, and when it's shown again
   useEffect(() => {
+    if (stale) return;
     let alive = true;
     const tick = async () => {
       if (document.visibilityState !== "visible") return;
-      const list = await load(0);
+      const list = await load(tab, 0);
       if (alive && list) setUnread(list.unread);
     };
     void tick();
@@ -47,19 +52,24 @@ export function AlertsBell() {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, []);
+  }, [tab, stale]);
 
   const openChange = async (next: boolean) => {
     setOpen(next);
     if (!next) return;
     setItems(null);
-    const list = await load(Math.min(200, Math.max(50, unread))); // every unread one, up to 200
+    const list = await load(tab, Math.min(200, Math.max(50, unread))); // every unread one, up to 200
     if (!list) return setItems("failed");
     setItems(list.alerts); // the unread keep their dot while the panel is open
     const shown = list.alerts.filter((a) => !a.seen).map((a) => a.id);
     if (shown.length > 0) {
-      await fetch("/api/alerts", { method: "POST", body: JSON.stringify({ ids: shown }) }).catch(() => null);
-      setUnread(Math.max(0, list.unread - shown.length));
+      const res = await fetch(`/api/alerts?w=${encodeURIComponent(tab)}`, {
+        method: "POST",
+        body: JSON.stringify({ ids: shown }),
+      }).catch(() => null);
+      // a platform admin's look leaves the workspace's own unread for its members
+      const { seen = 0 } = res?.ok ? ((await res.json()) as { seen?: number }) : {};
+      setUnread(Math.max(0, list.unread - seen));
     }
   };
 

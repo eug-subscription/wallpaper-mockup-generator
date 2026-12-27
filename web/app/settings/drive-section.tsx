@@ -1,6 +1,6 @@
 "use client";
-// Settings › Google Drive: connect Drive (OAuth drive.file, as the Funky Design account), pick the output folder in
-// Google Picker, reconnect or disconnect.
+// Settings › Google Drive: connect Drive (OAuth drive.file, as the workspace's own Google account), pick the output
+// folder in Google Picker, reconnect or disconnect.
 import { ArrowUpRightFromSquare, ChevronDown } from "@gravity-ui/icons";
 import { AlertDialog, Button, Chip, Dropdown, Label, Separator } from "@heroui/react";
 import { ItemCard } from "@heroui-pro/react";
@@ -8,113 +8,37 @@ import { buttonVariants } from "@heroui/styles";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { day } from "@/lib/product-display";
+import type { PickerKeys } from "@/lib/picker";
 import { settle } from "@/lib/settle";
+import { useTab } from "@/lib/tab";
 import type { DriveStatus } from "@/lib/types";
-import { disconnect, pickerToken, setFolder } from "./actions";
+import { disconnect, setFolder } from "./actions";
 import { Section } from "./section";
-
-// Just the parts of Google's Picker API used here (https://developers.google.com/drive/picker).
-type PickerData = { action: string; docs?: { id: string; name: string }[] };
-type PickerBuilder = {
-  addView(v: unknown): PickerBuilder;
-  setOAuthToken(t: string): PickerBuilder;
-  setDeveloperKey(k: string): PickerBuilder;
-  setAppId(id: string): PickerBuilder;
-  setTitle(t: string): PickerBuilder;
-  setCallback(cb: (d: PickerData) => void): PickerBuilder;
-  build(): { setVisible(v: boolean): void };
-};
-type DocsView = {
-  setIncludeFolders(v: boolean): DocsView;
-  setSelectFolderEnabled(v: boolean): DocsView;
-  setMimeTypes(m: string): DocsView;
-};
-type GoogleNS = {
-  picker: {
-    DocsView: new (viewId: string) => DocsView;
-    PickerBuilder: new () => PickerBuilder;
-    ViewId: { FOLDERS: string };
-    Action: { PICKED: string };
-  };
-};
-type Gapi = { load(name: string, cb: () => void): void };
-declare global {
-  interface Window {
-    gapi?: Gapi;
-    google?: GoogleNS;
-  }
-}
-
-function loadPicker(): Promise<GoogleNS> {
-  return new Promise((resolve, reject) => {
-    const ready = () => window.gapi!.load("picker", () => resolve(window.google!));
-    if (window.gapi) return ready();
-    const s = document.createElement("script");
-    s.src = "https://apis.google.com/js/api.js";
-    s.onload = ready;
-    s.onerror = () => reject(new Error("Google Picker didn't load."));
-    document.head.appendChild(s);
-  });
-}
+import { useFolderPick } from "./use-folder-pick";
 
 export function DriveSection({
   drive,
-  pickerKey,
-  appId,
+  keys,
   canConnect,
   justConnected,
   error: initialError,
 }: {
   drive: DriveStatus;
-  pickerKey: string;
-  appId: string;
+  keys: PickerKeys;
   canConnect: boolean;
   justConnected: boolean;
   error: string | null;
 }) {
   const router = useRouter();
-  const [pending, start] = useTransition();
-  const [error, setError] = useState<string | null>(initialError);
+  const tab = useTab();
+  const [disconnecting, start] = useTransition();
+  const { pick, picking, error: pickError, setError } = useFolderPick(keys, "Pick the output folder", setFolder);
+  const error = pickError ?? initialError;
+  const pending = disconnecting || picking;
   const [asking, setAsking] = useState(false);
   const configured = drive.configured && canConnect;
-  const CONNECT = "/api/drive/connect"; // a route handler that sends the browser to Google's consent screen
-
-  const pick = () =>
-    start(async () => {
-      setError(null);
-      if (!pickerKey || !appId) {
-        setError("GOOGLE_PICKER_API_KEY and GOOGLE_CLOUD_PROJECT_NUMBER are not set.");
-        return;
-      }
-      const t = await settle(pickerToken());
-      if (!t.ok) return setError(t.error);
-      try {
-        const google = await loadPicker();
-        const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS)
-          .setIncludeFolders(true)
-          .setSelectFolderEnabled(true)
-          .setMimeTypes("application/vnd.google-apps.folder");
-        new google.picker.PickerBuilder()
-          .addView(view)
-          .setOAuthToken(t.token)
-          .setDeveloperKey(pickerKey)
-          .setAppId(appId)
-          .setTitle("Pick “Auto-Generated Designs + Mockups”")
-          .setCallback((data) => {
-            const doc = data.docs?.[0];
-            if (data.action !== google.picker.Action.PICKED || !doc) return;
-            start(async () => {
-              const r = await settle(setFolder(doc.id));
-              setError(r.ok ? null : r.error);
-              router.replace("/settings");
-            });
-          })
-          .build()
-          .setVisible(true);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Google Picker failed.");
-      }
-    });
+  // a route handler that sends the browser to Google's consent screen, for this page's workspace
+  const CONNECT = `/api/drive/connect?w=${encodeURIComponent(tab)}`;
 
   const by = [drive.connected_by && `by ${drive.connected_by}`, drive.connected_at && `on ${day(drive.connected_at)}`];
   return (
@@ -137,8 +61,8 @@ export function DriveSection({
               <ItemCard.Title>Not connected</ItemCard.Title>
               <ItemCard.Description className="whitespace-normal">
                 {configured
-                  ? "Sign in as the Funky Design account, then pick “Auto-Generated Designs + Mockups”."
-                  : "Google isn’t set up yet: the OAuth client and encryption key are missing (HANDOVER §11, step 12)."}
+                  ? "Sign in with the Google account whose Drive finished products go to, then pick a folder for them."
+                  : "Google isn’t set up on the server yet."}
               </ItemCard.Description>
             </ItemCard.Content>
             {configured && (
@@ -226,9 +150,9 @@ export function DriveSection({
                 variant="danger"
                 onPress={() =>
                   start(async () => {
-                    const r = await settle(disconnect());
+                    const r = await settle(disconnect(tab));
                     setError(r.ok ? null : r.error);
-                    router.refresh();
+                    if (r.ok || !r.stale) router.refresh();
                   })
                 }
               >

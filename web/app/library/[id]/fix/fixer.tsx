@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { inchesText, issueLabel } from "@/lib/issues";
 import { settle } from "@/lib/settle";
+import { useTab } from "@/lib/tab";
 import { fileUrl, type FixInput, type MockupDetail, type Stroke } from "@/lib/types";
 import { numberOr } from "@/lib/units";
 import { saveFix } from "../../actions";
@@ -74,6 +75,7 @@ function ZoomTool({ label, k, onPress, isDisabled, children }: {
 // `back`: the mockup's page, with the library list it was opened from.
 export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
   const router = useRouter();
+  const tab = useTab();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>(m.issues.some((i) => CORNER_ISSUES.has(i)) ? "corners" : "add");
@@ -354,7 +356,7 @@ export function Fixer({ m, back }: { m: MockupDetail; back: string }) {
 
   const save = () =>
     start(async () => {
-      const r = await settle(saveFix(m.id, fix));
+      const r = await settle(saveFix(tab, m.id, fix));
       if (r.ok) router.push(back);
       else setError(r.error);
     });

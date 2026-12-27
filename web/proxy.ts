@@ -1,10 +1,11 @@
-// Who gets in. With Google sign-in set up (auth.ts), the ADMIN_EMAILS accounts; a page sends anyone else to /signin.
-// Without it, HTTP basic auth with WEB_PASSWORD as before (empty = open, local only), so a deploy before the sign-in
+// Who gets in. With Google sign-in set up (auth.ts), whoever has signed in: whether they still have access is the API's
+// to say, on each request it gets, so it isn't asked here for every image. A page sends anyone else to /signin, which
+// always opens: a session lasts 30 days, and someone whose access has ended would go round in circles. Without it, HTTP basic auth with WEB_PASSWORD as before (empty = open, local only), so a deploy before the sign-in
 // values are on the server keeps the password.
 import { timingSafeEqual } from "node:crypto";
 import type { NextAuthRequest } from "next-auth";
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
-import { auth, googleSignIn, isAllowed } from "@/auth";
+import { auth, googleSignIn } from "@/auth";
 
 function same(a: string, b: string): boolean {
   const x = Buffer.from(a);
@@ -32,13 +33,9 @@ type SignedInCheck = (request: NextAuthRequest, event: NextFetchEvent) => Respon
 
 const signInRules: SignedInCheck = (request) => {
   const { pathname, search } = request.nextUrl;
-  if (pathname.startsWith("/api/auth/")) return NextResponse.next(); // Auth.js's own routes
-  // checked on every request too, so an address taken out of ADMIN_EMAILS loses access at once
-  const signedIn = isAllowed(request.auth?.user?.email);
-  if (pathname === "/signin") {
-    return signedIn ? NextResponse.redirect(new URL("/", request.nextUrl)) : NextResponse.next();
-  }
-  if (signedIn) return NextResponse.next();
+  // Auth.js's own routes, and the sign-in page
+  if (pathname.startsWith("/api/auth/") || pathname === "/signin") return NextResponse.next();
+  if (request.auth?.user?.email) return NextResponse.next();
   if (request.method !== "GET") return new NextResponse("Sign-in required", { status: 401 });
   const to = new URL("/signin", request.nextUrl);
   if (pathname !== "/") to.searchParams.set("from", pathname + search);

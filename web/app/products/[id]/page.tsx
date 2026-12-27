@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { api, ApiError } from "@/lib/api";
+import { InWorkspace } from "@/lib/in-workspace";
 import type { DriveStatus, ProductDetail } from "@/lib/types";
 import { ReviewView } from "./review-view";
 
@@ -26,5 +27,9 @@ async function ProductData({ params }: Pick<PageProps<"/products/[id]">, "params
     }),
     api<DriveStatus>("/drive"),
   ]);
-  return <ReviewView product={product} drive={drive} />;
+  return (
+    <InWorkspace>
+      <ReviewView product={product} drive={drive} />
+    </InWorkspace>
+  );
 }

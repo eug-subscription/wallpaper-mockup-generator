@@ -8,6 +8,7 @@ import { KIND_LABEL, PREP_COST, TIME_ZONE, fileName, kindOf, timeUntil, title } 
 import { BLOCKING, STATE_COLOR, STATE_LABEL, inchesText, issueHelp, issueLabel } from "@/lib/issues";
 import type { Place } from "@/lib/library-tabs";
 import { settle } from "@/lib/settle";
+import { useTab } from "@/lib/tab";
 import { fileUrl, type ActionResult, type MockupDetail } from "@/lib/types";
 import { approve, exclude, newPlate, prepare, roomLooksRight, saveFix, sizeLooksRight } from "../actions";
 
@@ -85,6 +86,7 @@ function placeText({ tab, label, position, total }: Place): string {
 // `place`: where it stands in the library list it was opened from, for Previous and Next (also ← and →).
 export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
   const router = useRouter();
+  const tab = useTab();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
@@ -101,7 +103,7 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
       const r = await settle(fn());
       setError(r.ok ? null : r.error);
       if (r.ok && then) then();
-      else router.refresh();
+      else if (r.ok || !r.stale) router.refresh();
     });
   const step = (id: number | null) => (id === null ? null : () => router.push(`/library/${id}${place.search}`));
   const prev = step(place.prev);
@@ -246,7 +248,7 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
                 </Card.Description>
               </Card.Header>
               <Card.Content className="gap-2">
-                <Button fullWidth isPending={pending} onPress={() => run(() => roomLooksRight(m.id))}>
+                <Button fullWidth isPending={pending} onPress={() => run(() => roomLooksRight(tab, m.id))}>
                   Room looks right
                 </Button>
                 <p className="text-xs text-muted">If it doesn’t, press Redo blank wall or exclude the room.</p>
@@ -262,7 +264,7 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
                 </Card.Description>
               </Card.Header>
               <Card.Content className="gap-2">
-                <Button fullWidth isPending={pending} onPress={() => run(() => sizeLooksRight(m.id))}>
+                <Button fullWidth isPending={pending} onPress={() => run(() => sizeLooksRight(tab, m.id))}>
                   Size looks right
                 </Button>
                 <p className="text-xs text-muted">If it doesn’t, exclude the room or set the corners in the fixer.</p>
@@ -272,7 +274,7 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
           <Card>
             <Card.Content className="gap-2">
               {m.state === "ready" && !m.approved && (
-                <Button fullWidth isPending={pending} onPress={() => run(() => approve(m.id), decided)}>
+                <Button fullWidth isPending={pending} onPress={() => run(() => approve(tab, m.id), decided)}>
                   Approve
                 </Button>
               )}
@@ -286,12 +288,12 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
                 variant="outline"
                 isDisabled={busy}
                 isPending={pending}
-                onPress={() => run(() => prepare(m.id))}
+                onPress={() => run(() => prepare(tab, m.id))}
               >
                 {m.state === "new" ? "Prepare" : "Prepare again"}
               </Button>
               {(m.plate_kind === "clean" || m.issues.includes("plate_changed_room")) && !m.approved && !busy && (
-                <Button fullWidth variant="outline" isPending={pending} onPress={() => run(() => newPlate(m.id))}>
+                <Button fullWidth variant="outline" isPending={pending} onPress={() => run(() => newPlate(tab, m.id))}>
                   Redo blank wall · about ${PREP_COST.toFixed(2)}
                 </Button>
               )}
@@ -307,7 +309,7 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
                     fullWidth
                     variant="outline"
                     isPending={pending}
-                    onPress={() => run(() => saveFix(m.id, { soft_edges: sharp }))}
+                    onPress={() => run(() => saveFix(tab, m.id, { soft_edges: sharp }))}
                   >
                     {sharp ? "Soften edges" : "Sharpen edges"}
                     {upToDate && " · free"}
@@ -324,7 +326,7 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
                   fullWidth
                   variant="ghost"
                   isPending={pending}
-                  onPress={() => run(() => saveFix(m.id, { reset: true }))}
+                  onPress={() => run(() => saveFix(tab, m.id, { reset: true }))}
                 >
                   Remove my fixes
                 </Button>
@@ -339,7 +341,7 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
                     onChange={(e) => setReason(e.target.value)}
                     className="min-w-0 flex-1"
                   />
-                  <Button variant="danger-soft" isPending={pending} onPress={() => run(() => exclude(m.id, reason), decided)}>
+                  <Button variant="danger-soft" isPending={pending} onPress={() => run(() => exclude(tab, m.id, reason), decided)}>
                     Exclude
                   </Button>
                 </div>

@@ -3,6 +3,7 @@ import { Spinner } from "@heroui/react";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { api } from "@/lib/api";
+import { InWorkspace } from "@/lib/in-workspace";
 import { COST_PERIODS, type CostPeriod, type Costs } from "@/lib/types";
 import { CostsView } from "./costs-view";
 
@@ -23,5 +24,9 @@ async function CostsData({ searchParams }: Pick<PageProps<"/costs">, "searchPara
   ]);
   const byPeriod = Object.fromEntries(all.map((c) => [c.period, c])) as Record<CostPeriod, Costs>;
   const initial = COST_PERIODS.some(([p]) => p === period) ? (period as CostPeriod) : "month";
-  return <CostsView byPeriod={byPeriod} initialPeriod={initial} />;
+  return (
+    <InWorkspace>
+      <CostsView byPeriod={byPeriod} initialPeriod={initial} />
+    </InWorkspace>
+  );
 }

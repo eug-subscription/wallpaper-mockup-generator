@@ -1,6 +1,7 @@
 // Server errors in the web app go under the bell (API POST /alerts; owner, 10 Dec 2026: errors shown in the app).
 // An ApiError isn't sent: the API has already recorded its own failures, and a 4xx is an answer, not a fault.
 import type { Instrumentation } from "next";
+import { API_URL, tokenHeader } from "@/lib/api-base";
 
 export const onRequestError: Instrumentation.onRequestError = async (error, request, context) => {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
@@ -8,9 +9,9 @@ export const onRequestError: Instrumentation.onRequestError = async (error, requ
   if (e.name === "ApiError") return;
   const where = context.routePath;
   try {
-    await fetch(`${process.env.API_URL ?? "http://localhost:8000"}/alerts`, {
+    await fetch(`${API_URL}/alerts`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${process.env.INTERNAL_API_TOKEN ?? ""}`, "Content-Type": "application/json" },
+      headers: { ...tokenHeader(), "Content-Type": "application/json" },
       body: JSON.stringify({
         key: `${where}:${e.name}`.slice(0, 200),
         title: `Page error on ${where}`.slice(0, 300),

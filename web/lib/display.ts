@@ -22,6 +22,12 @@ export function usedFor(name: string, kind: Kind): boolean {
 
 export const PREP_COST = 0.15; // dollars per preparation, roughly: the AI calls (HANDOVER §12)
 
+// About what preparing `n` photos costs.
+export function prepCost(n: number): string {
+  const d = n * PREP_COST;
+  return d < 1 ? `$${d.toFixed(2)}` : `$${Math.round(d)}`;
+}
+
 export const KIND_LABEL: Record<MockupKind, string> = { murals: "Mural", patterns: "Pattern", universal: "Universal" };
 
 // Dates and times are shown in the shop's time zone: pages are drawn first on the server (UTC), then in the browser,

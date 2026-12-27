@@ -3,6 +3,7 @@
 import { Spinner } from "@heroui/react";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { InWorkspace } from "@/lib/in-workspace";
 import { mockupHref } from "@/lib/library-tabs";
 import { loadMockup } from "@/lib/load-mockup";
 import { Fixer } from "./fixer";
@@ -22,5 +23,9 @@ async function FixData({ params, searchParams }: PageProps<"/library/[id]/fix">)
   if (!m.files.includes("preview_plate.jpg") || !m.files.includes("preview_mask.png")) {
     return <p className="m-12 text-muted">This mockup has no template to fix yet. Prepare it first.</p>;
   }
-  return <Fixer m={m} back={mockupHref(m.id, await searchParams)} />;
+  return (
+    <InWorkspace>
+      <Fixer m={m} back={mockupHref(m.id, await searchParams)} />
+    </InWorkspace>
+  );
 }

@@ -9,6 +9,7 @@ import { type ComponentProps, useState, useTransition } from "react";
 import { Hover } from "@/lib/hover";
 import { DECISION_COLOR } from "@/lib/product-display";
 import { settle } from "@/lib/settle";
+import { useTab } from "@/lib/tab";
 import { previewUrl, type ActionResult, type Box, type RenderView, type Tagged } from "@/lib/types";
 import { inCm, numberOr } from "@/lib/units";
 import { moveMural, setRepeat } from "../actions";
@@ -18,8 +19,10 @@ export type Run = (fn: () => Promise<ActionResult>, then?: () => void) => void;
 
 export const BUSY = new Set(["queued", "rendering"]);
 
+// Runs an action and shows what went wrong; `tab` is the page's workspace, which every action names.
 export function useAction() {
   const router = useRouter();
+  const tab = useTab();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const run: Run = (fn, then) =>
@@ -27,9 +30,9 @@ export function useAction() {
       const r = await settle(fn());
       setError(r.ok ? null : r.error);
       if (r.ok) then?.();
-      router.refresh();
+      if (r.ok || !r.stale) router.refresh();
     });
-  return { pending, error, run, clearError: () => setError(null) };
+  return { pending, error, run, tab, clearError: () => setError(null) };
 }
 
 // An icon-only button, named by its tooltip, with its key if it has one.
@@ -144,7 +147,7 @@ export function ToolDialog({
   tool: ToolName;
   onClose: () => void;
 }) {
-  const { pending, error, run } = useAction();
+  const { pending, error, run, tab } = useAction();
   return (
     <Modal.Backdrop isOpen onOpenChange={(open) => !open && onClose()}>
       <Modal.Container size={tool === "move" ? "lg" : "md"}>
@@ -159,7 +162,7 @@ export function ToolDialog({
           <Modal.Body>
             {tool === "move" && <MovePanel product={product} r={r} pending={pending} run={run} />}
             {tool === "scale" && (
-              <ScalePanel r={r} pending={pending} onApply={(v) => run(() => setRepeat(r.id, v), onClose)} />
+              <ScalePanel r={r} pending={pending} onApply={(v) => run(() => setRepeat(tab, r.id, v), onClose)} />
             )}
             {error && <p className="text-sm text-danger">{error}</p>}
           </Modal.Body>
@@ -185,6 +188,7 @@ function MovePanel({ product, r, pending, run }: { product: Tagged; r: RenderVie
 }
 
 export function MoveControls({ r, pending, run }: { r: RenderView; pending: boolean; run: Run }) {
+  const tab = useTab();
   const [step, setStep] = useState(6);
   const [x, y] = r.offset ?? [0, 0];
   const busy = BUSY.has(r.status);
@@ -204,7 +208,7 @@ export function MoveControls({ r, pending, run }: { r: RenderView; pending: bool
               label={`${label} ${step} in`}
               variant="secondary"
               isDisabled={busy || pending}
-              onPress={() => run(() => moveMural(r.id, [x + dx, y + dy]))}
+              onPress={() => run(() => moveMural(tab, r.id, [x + dx, y + dy]))}
             >
               <Icon />
             </Tool>

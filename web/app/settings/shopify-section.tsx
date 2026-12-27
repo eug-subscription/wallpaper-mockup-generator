@@ -20,6 +20,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useState, useTransition } from "react";
 import { day, when } from "@/lib/product-display";
 import { settle } from "@/lib/settle";
+import { useTab } from "@/lib/tab";
 import type { ShopifyModelCheck, ShopifySetup, ShopifyStatus } from "@/lib/types";
 import { checkShopify, disconnectShopify, saveShopify } from "./actions";
 import { Section } from "./section";
@@ -60,6 +61,7 @@ function modelFacts(c: ShopifyModelCheck | undefined): string {
 
 export function ShopifySection({ shopify: s }: { shopify: ShopifyStatus }) {
   const router = useRouter();
+  const tab = useTab();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -77,9 +79,9 @@ export function ShopifySection({ shopify: s }: { shopify: ShopifyStatus }) {
 
   const recheck = () =>
     start(async () => {
-      const r = await settle(checkShopify());
+      const r = await settle(checkShopify(tab));
       setError(r.ok ? null : r.error);
-      router.refresh();
+      if (r.ok || !r.stale) router.refresh();
     });
 
   return (
@@ -211,9 +213,9 @@ export function ShopifySection({ shopify: s }: { shopify: ShopifyStatus }) {
                 variant="danger"
                 onPress={() =>
                   start(async () => {
-                    const r = await settle(disconnectShopify());
+                    const r = await settle(disconnectShopify(tab));
                     setError(r.ok ? null : r.error);
-                    router.refresh();
+                    if (r.ok || !r.stale) router.refresh();
                   })
                 }
               >
@@ -230,6 +232,7 @@ export function ShopifySection({ shopify: s }: { shopify: ShopifyStatus }) {
 // Connect or edit: checked by the API before it's saved, so a saved connection works.
 function ShopifyDialog({ shopify: s, onClose }: { shopify: ShopifyStatus; onClose: () => void }) {
   const router = useRouter();
+  const tab = useTab();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [v, setV] = useState<ShopifySetup>({
@@ -249,7 +252,7 @@ function ShopifyDialog({ shopify: s, onClose }: { shopify: ShopifyStatus; onClos
     e.preventDefault();
     if (!ready) return;
     start(async () => {
-      const r = await settle(saveShopify(v));
+      const r = await settle(saveShopify(tab, v));
       if (!r.ok) return setError(r.error);
       router.refresh();
       onClose();
@@ -267,7 +270,7 @@ function ShopifyDialog({ shopify: s, onClose }: { shopify: ShopifyStatus; onClos
             <Form id="shopify" className="flex flex-col gap-4" onSubmit={submit}>
               <TextField variant="secondary" value={v.store} onChange={set("store")} isRequired autoFocus>
                 <Label>Store</Label>
-                <Input placeholder="ae2fac.myshopify.com" />
+                <Input placeholder="your-store.myshopify.com" />
                 <Description>Its myshopify.com address, not the shop’s own domain.</Description>
               </TextField>
               <TextField variant="secondary" value={v.client_id} onChange={set("client_id")} isRequired>
@@ -290,7 +293,7 @@ function ShopifyDialog({ shopify: s, onClose }: { shopify: ShopifyStatus; onClos
               </TextField>
               <TextField variant="secondary" value={v.materials} onChange={set("materials")} isRequired>
                 <Label>Materials guide</Label>
-                <Input placeholder="FunkyDesignsmaterials.jpg" />
+                <Input placeholder="materials-guide.jpg" />
                 <Description>Its file name in the shop’s Files, or its link.</Description>
               </TextField>
               {error && <p className="text-sm text-danger">{error}</p>}

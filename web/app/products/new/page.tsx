@@ -2,8 +2,10 @@
 import { Spinner } from "@heroui/react";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { SetUpFirst } from "@/app/set-up-first";
 import { api } from "@/lib/api";
-import type { AppSettings } from "@/lib/types";
+import { InWorkspace } from "@/lib/in-workspace";
+import type { AppSettings, Setup } from "@/lib/types";
 import { NewProductForm } from "./new-product-form";
 
 export default function NewProductPage() {
@@ -25,6 +27,16 @@ export default function NewProductPage() {
 
 async function FormWithDefaults() {
   await connection();
-  const settings = await api<AppSettings>("/settings");
-  return <NewProductForm defaultRepeat={settings.pattern_repeat_in} />;
+  const [settings, setup] = await Promise.all([api<AppSettings>("/settings"), api<Setup>("/setup")]);
+  // without an approved room there's nothing to pick from: a set of 10 would come back empty
+  const ready = setup.library && setup.approved > 0;
+  return (
+    <InWorkspace>
+      {ready ? (
+        <NewProductForm defaultRepeat={settings.pattern_repeat_in} />
+      ) : (
+        <SetUpFirst setup={setup} page="new product" />
+      )}
+    </InWorkspace>
+  );
 }
