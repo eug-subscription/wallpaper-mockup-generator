@@ -11,6 +11,7 @@ import {
 } from "@gravity-ui/icons";
 import { ActionBar, Loader, TextShimmer } from "@heroui-pro/react";
 import { Alert, Breadcrumbs, Button, Card, Chip, Modal, Separator, Skeleton, Tooltip } from "@heroui/react";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AutoRefresh } from "@/lib/auto-refresh";
 import { TIME_ZONE } from "@/lib/display";
@@ -58,12 +59,15 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   // an image with one of its two files in Drive (a Save that failed between them) is still to save
   const saved = p.renders.filter((r) => r.saved && !r.to_save).length;
   const toSave = p.renders.filter((r) => r.to_save).length;
-  // the Shopify draft isn't finished (a Save that failed in Shopify), or images saved since aren't on it
+  // the Shopify draft isn't finished (a Save that failed in Shopify), images saved since aren't on it, or it was
+  // deleted in Shopify, and Save makes it again
   const shopifyTodo = !!p.shopify?.pending;
+  const draftGone = !!p.shopify?.gone;
+  const textProblems = cleared ? [] : (p.shopify?.text_problems ?? []);
   const draftUrl = p.shopify?.url ?? null;
   // a change in review clears p.error, but the draft is still unfinished, so why stays until Save finishes it
   const shopifyError =
-    shopifyTodo && p.status !== "saving" && p.shopify?.error
+    shopifyTodo && !draftGone && p.status !== "saving" && p.shopify?.error
       ? `The Shopify draft isn’t finished: ${p.shopify.error}. Save again to finish it.`
       : null;
   const message = error ?? p.error ?? shopifyError;
@@ -92,6 +96,7 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-6 pt-8 pb-32">
       <AutoRefresh active={live} seconds={2} />
+      <DraftWatch productId={p.id} active={!!draftUrl && !shopifyTodo && !cleared && !live} />
       <header className="flex flex-col gap-5">
         <Breadcrumbs>
           <Breadcrumbs.Item href="/products">Products</Breadcrumbs.Item>
@@ -144,6 +149,26 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
             {p.status === "failed" && !cleared && (
               <Button size="sm" isPending={pending} onPress={() => run(() => retryPicking(p.id))}>
                 Try again
+              </Button>
+            )}
+          </Alert>
+        )}
+        {textProblems.length > 0 && (
+          <Alert status="warning" className="bg-surface-secondary">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>Check the Shopify draft’s text before you publish it</Alert.Title>
+              <Alert.Description>
+                <ul className="list-disc pl-4">
+                  {textProblems.map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+              </Alert.Description>
+            </Alert.Content>
+            {draftUrl && (
+              <Button size="sm" variant="secondary" onPress={() => window.open(draftUrl, "_blank", "noopener")}>
+                Draft in Shopify
               </Button>
             )}
           </Alert>
@@ -254,7 +279,9 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
               <span className="px-2 text-sm text-muted tabular-nums">
                 {saveBlocker ??
                   (toSave === 0
-                    ? "The Shopify draft isn’t finished"
+                    ? draftGone
+                      ? "Draft deleted in Shopify"
+                      : "The Shopify draft isn’t finished"
                     : saved
                       ? `${saved} saved, ${toSave} to save`
                       : `${approved} of ${rooms} approved`)}
@@ -300,11 +327,18 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
                 isPending={pending}
                 onPress={() => run(() => saveToDrive(p.id))}
               >
-                {/* on phones the counts give way, so the note beside them stays readable */}
-                Save
-                <span className="hidden sm:inline">
-                  &nbsp;{toSave === 0 && shopifyTodo ? "to Shopify" : `${toSave || ""} ${saved ? "more" : "to Drive"}`}
-                </span>
+                {toSave === 0 && draftGone ? (
+                  "Make it again"
+                ) : (
+                  <>
+                    {/* on phones the counts give way, so the note beside them stays readable */}
+                    Save
+                    <span className="hidden sm:inline">
+                      &nbsp;
+                      {toSave === 0 && shopifyTodo ? "to Shopify" : `${toSave || ""} ${saved ? "more" : "to Drive"}`}
+                    </span>
+                  </>
+                )}
               </Button>
             </ActionBar.Content>
           </>
@@ -312,6 +346,25 @@ export function ReviewView({ product: p, drive }: { product: ProductDetail; driv
       </ActionBar>
     </main>
   );
+}
+
+// A finished draft can be deleted in Shopify, which the app only learns by asking: as the page opens, and when its tab
+// is shown again (Draft in Shopify opens another).
+function DraftWatch({ productId, active }: { productId: number; active: boolean }) {
+  const router = useRouter();
+  useEffect(() => {
+    if (!active) return;
+    const look = async () => {
+      if (document.hidden) return;
+      const res = await fetch(`/api/products/${productId}/draft`, { method: "POST" }).catch(() => null);
+      const body = res?.ok ? await res.json().catch(() => null) : null;
+      if (body?.changed) router.refresh();
+    };
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, [productId, active, router]);
+  return null;
 }
 
 // A product cleared after 30 days (api/cleanup.py): what happened, its Drive folder, and its slots as a list.

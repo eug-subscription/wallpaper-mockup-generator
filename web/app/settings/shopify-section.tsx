@@ -43,13 +43,19 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-// what Check found about a model: its SKU and variants, and where its fixed blocks start (the draft keeps those)
+// what Check found about a model: its SKU and variants, the opening paragraphs each draft replaces with its own, and
+// where the fixed text starts, which each draft keeps
 function modelFacts(c: ShopifyModelCheck | undefined): string {
   if (!c) return "";
   if (!c.ok) return c.error ?? "Not found";
   const facts = [c.sku, c.variants && `${c.variants} variants`, c.channels && `${c.channels} channels`];
-  const fixed = c.fixed_starts ? `fixed text starts “${c.fixed_starts}”` : "no fixed text found";
-  return [...facts.filter(Boolean), fixed].join(" · ");
+  const opening = c.paragraphs === 1 ? "first paragraph," : `first ${c.paragraphs} paragraphs, up to`;
+  const text = !c.fixed_starts
+    ? "no fixed text found"
+    : c.last_paragraph // a Check from before 27 Dec 2026 has none
+      ? `drafts replace its ${opening} “${c.last_paragraph}”, and keep the rest, from “${c.fixed_starts}”`
+      : `fixed text starts “${c.fixed_starts}”`;
+  return [...facts, text].filter(Boolean).join(" · ");
 }
 
 export function ShopifySection({ shopify: s }: { shopify: ShopifyStatus }) {

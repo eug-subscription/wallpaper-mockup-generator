@@ -2,6 +2,10 @@
 its review images (renders/<id>/), its copies of the exported files (exports/<id>/) and the design file as uploaded.
 The product stays in the list, read-only, with its record, the design's preview (at most 1024 px) and thumbnail, and
 its Drive link. Nothing in Drive is touched (CLAUDE.md non-negotiable 3). Run daily by worker/cron.py.
+
+A product whose Shopify draft isn't finished is kept, as Save needs its images to finish it, and told once under the
+bell (owner, 27 Dec 2026). It goes once the draft is finished, or can't be: Shopify disconnected, or the product no
+longer a draft at a Save.
 """
 
 import logging
@@ -12,7 +16,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import products
+from api import alerts, products, shopify_draft
 from api.models import Product, Render, now
 from api.storage import export_dir, render_dir
 
@@ -49,6 +53,10 @@ def clear_product(db: Session, data_dir: Path, p: Product, user: str = "clean-up
     targets = [render_dir(data_dir, p.id), export_dir(data_dir, p.id), design]
     freed = sum(_size(t) for t in targets)
     p.cleared_at = now()
+    sj = p.shopify_json or {}
+    if sj.get("store") and not sj.get("done") and not sj.get("left_alone"):  # Save can't finish it any more
+        by_hand = ": finish it by hand in Shopify" if sj.get("product_id") else ""
+        p.error = f"The Shopify draft was never finished, and the images are gone from the app{by_hand}."
     products.audit(db, user, "product.cleared", "product", p.id, freed_bytes=freed)
     db.commit()
     for t in targets[:2]:
@@ -57,19 +65,40 @@ def clear_product(db: Session, data_dir: Path, p: Product, user: str = "clean-up
     return freed
 
 
+def keep_unfinished(db: Session, p: Product) -> None:
+    """Say, once, that the product is past its 30 days with a Shopify draft that isn't finished."""
+    why = f" The last Save stopped at: {p.shopify_json['error']}." if (p.shopify_json or {}).get("error") else ""
+    alerts.record(
+        db,
+        "stuck",
+        f"draft-unfinished:{p.id}",
+        f"{p.sku}'s Shopify draft isn't finished",
+        f"Its images are kept past the 30 days so it can be: open it and press Save.{why}",
+        link=f"/products/{p.id}",
+        once=True,
+    )
+    db.commit()
+
+
 def clear_old(db: Session, data_dir: Path, at: datetime | None = None) -> dict:
-    """Clear every idle product last saved or changed more than KEEP ago, each committed on its own. A product that
-    can't be cleared is skipped, and the run fails at the end so it shows under the bell; the rest are cleared."""
+    """Clear every idle product last saved or changed more than KEEP ago, each committed on its own, except those with
+    a Shopify draft to finish (keep_unfinished). A product that can't be cleared is skipped, and the run fails at the
+    end so it shows under the bell; the rest are cleared."""
     cutoff = (at or now()) - KEEP
     rows = list(
         db.scalars(
             select(Product).where(Product.cleared_at.is_(None), Product.status.in_(IDLE), Product.updated_at < cutoff)
         )
     )
-    cleared, failed, freed = [], [], 0
+    cleared, kept, failed, freed = [], [], [], 0
+    shop = shopify_draft.connection(db)
     for p in rows:
         if last_activity(db, p) < cutoff:
             pid = p.id
+            if shopify_draft.unfinished(p, products.renders_of(db, pid), shop):
+                keep_unfinished(db, p)
+                kept.append(pid)
+                continue
             try:
                 freed += clear_product(db, data_dir, p)
             except Exception as e:  # noqa: BLE001 - one product mustn't stop the rest
@@ -78,7 +107,12 @@ def clear_old(db: Session, data_dir: Path, at: datetime | None = None) -> dict:
                 failed.append(f"product #{pid} ({e})")
                 continue
             cleared.append(pid)
-    log.info("clean-up: %d products cleared, %.1f MB freed", len(cleared), freed / 2**20)
+    log.info(
+        "clean-up: %d products cleared, %.1f MB freed, %d kept for their Shopify draft",
+        len(cleared),
+        freed / 2**20,
+        len(kept),
+    )
     if failed:
         raise RuntimeError(f"couldn't clear {', '.join(failed)}; {len(cleared)} other(s) cleared")
-    return {"cleared": cleared, "freed_mb": round(freed / 2**20, 1)}
+    return {"cleared": cleared, "kept": kept, "freed_mb": round(freed / 2**20, 1)}

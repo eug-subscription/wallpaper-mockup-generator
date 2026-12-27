@@ -2,6 +2,7 @@
 and what the chat model is told. No paid calls."""
 
 import json
+import re
 
 import httpx
 import numpy as np
@@ -289,6 +290,48 @@ def test_the_draft_is_made_whatever_failed():
     assert t["alt_names"] == NAMES[:2]  # the good ones, once each
     empty = st.clean_text({}, LISTS, f | {"name": "2 EV200 grey waves"})  # no answer
     assert empty["title"] == "2 EV200 gray waves" and empty["alt_names"] == ["2 EV200 gray waves"]
+
+
+def test_only_what_the_draft_still_gets_wrong_is_told():
+    f = facts()
+    wrong = (
+        good_answer()
+        | {
+            "title": "Blue Mural",
+            "seo_title": "Blue Wave Wall Mural Wallpaper | Abstract Small Red Sun over Sea and Sky",  # cut to fit
+            "tags": ["Abstract", "Brand new"],  # dropped
+            "alt_names": ["Photo of blue waves", *NAMES[:3]],  # dropped
+            "metallic": ["gold"],  # its line is added
+        }
+    )
+    failed = check(wrong)
+    assert {re.split("[:,]", p)[0] for p in failed} == {"title", "seo_title", "tags", "alt_names", "paragraph 2"}
+    t = st.clean_text(wrong | {"unfixed": failed}, LISTS, f, NOTHING_TAKEN)
+    assert t["unfixed"] == ["title: 10 characters, it must have 35 to 60: make it longer"]
+    assert st.clean_text(good_answer() | {"unfixed": []}, LISTS, f)["unfixed"] == []
+
+    taken = {"title": {st.norm(good_answer()["title"])}, "seo_title": set(), "meta": set()}
+    t = st.clean_text(good_answer() | {"unfixed": check(taken=taken)}, LISTS, f, taken)
+    assert st.still_wrong(t["unfixed"]) == [
+        "Title: another product in the shop has this one: add another true detail of this design"
+    ]
+
+
+def test_failed_checks_by_the_names_people_know():
+    stored = [  # as texts from before 27 Dec 2026 have them
+        "alt_names: 3, there must be 4 or 5",
+        'alt_names, "Photo of blue waves": say what it shows, not that it is a photo',
+        "tags: not on the list: Beach",
+        "seo_title: no word twice (blue)",
+        'paragraph 2: take out "vinyl" (nothing about what it\'s made of or how it goes up)',
+        "paragraphs: 5 phrases in **bold**, there must be 2 to 4 different ones",
+    ]
+    assert st.still_wrong(stored) == [
+        "SEO title: no word twice (blue)",
+        'Description, paragraph 2: take out "vinyl" (nothing about what it\'s made of or how it goes up)',
+        "Description: 5 phrases in **bold**, there must be 2 to 4 different ones",
+    ]
+    assert st.still_wrong(None) == []
 
 
 def test_cut_leaves_no_dots():

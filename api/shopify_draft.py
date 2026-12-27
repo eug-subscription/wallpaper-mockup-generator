@@ -50,6 +50,7 @@ from api.shopify_text import (
     picks,
     repeated,
     room_alts,
+    still_wrong,
     taken_by,
     us_spelling_html,
 )
@@ -93,7 +94,7 @@ CHUNK = 100
 # --- GraphQL documents (API 2026-10; checked on the dev store, 19 Dec 2026) ----------------------------------------
 
 STATUS = "query DraftStatus($id: ID!) { product(id: $id) { id status } }"
-MODEL = """query ModelProduct($id: ID!) { product(id: $id) { id title
+MODEL = """query ModelProduct($id: ID!) { product(id: $id) { id title descriptionHtml
   resourcePublicationsV2(first: 50) { nodes { isPublished publication { id } } }
   variants(first: 1) { nodes { sku inventoryItem { inventoryLevels(first: 1) { nodes { location { id } } } } } } } }"""
 TAGS = """query ShopTags($after: String) { productTags(first: 250, after: $after) { nodes
@@ -177,13 +178,20 @@ def saved_keys(p: Product, renders: list[Render]) -> list[str]:
     return keys + ([GUIDE] if (p.guides_json or {}).get("shopify", {}).get("drive_file_id") else [])
 
 
-def pending(p: Product, renders: list[Render], conn: ShopifyConnection | None) -> bool:
-    """Shopify work Save can still do: the product's draft isn't finished, or images saved since aren't in place on it
-    (`placed`: an image is added first, then moved, and either can fail). Never
-    for a product that gets no draft, one in another store, or one left alone (not a draft any more). An image added
-    to the draft once is done, even if removed by hand since (owner, 19 Dec 2026)."""
+def _in_reach(p: Product, conn: ShopifyConnection | None) -> bool:
+    """Whether the app can work on the product's draft at all: never for a product that gets no draft, one in another
+    store, one left alone (not a draft any more), or one whose images are gone from the app (cleared)."""
     sj = p.shopify_json or {}
-    if not sj.get("store") or conn is None or conn.store != sj["store"] or sj.get("left_alone"):
+    here = bool(sj.get("store")) and conn is not None and conn.store == sj["store"]
+    return here and not sj.get("left_alone") and p.cleared_at is None
+
+
+def unfinished(p: Product, renders: list[Render], conn: ShopifyConnection | None) -> bool:
+    """The product's draft isn't finished, or images saved since aren't in place on it (`placed`: an image is added
+    first, then moved, and either can fail). An image added to the draft once is done, even if removed by hand since
+    (owner, 19 Dec 2026)."""
+    sj = p.shopify_json or {}
+    if not _in_reach(p, conn):
         return False
     keys = saved_keys(p, renders)
     if not keys:
@@ -191,19 +199,62 @@ def pending(p: Product, renders: list[Render], conn: ShopifyConnection | None) -
     return not sj.get("done") or any(k not in (sj.get("placed") or []) for k in keys)
 
 
+def gone(p: Product, conn: ShopifyConnection | None) -> bool:
+    """The finished draft was deleted in Shopify, as `look` found: Save makes it again (owner, 27 Dec 2026)."""
+    return bool((p.shopify_json or {}).get("gone")) and _in_reach(p, conn)
+
+
+def pending(p: Product, renders: list[Render], conn: ShopifyConnection | None) -> bool:
+    """Shopify work Save can still do, with or without images to save: a draft to finish, or to make again."""
+    return unfinished(p, renders, conn) or gone(p, conn)
+
+
+def look(db, product_id: int, client_for: Callable[[ShopifyConnection], Shopify]) -> bool:
+    """Whether a finished draft is still in the shop, and still a draft: asked as its page opens, as the app can't know
+    otherwise that it was deleted there. Only reads Shopify. Returns whether that changed; with Shopify not answering,
+    nothing does. An unfinished draft isn't looked for: Save, which it needs anyway, finds out by itself."""
+    p, conn = db.get(Product, product_id), connection(db)
+    if p is None:
+        raise LookupError(f"no product {product_id}")
+    sj = p.shopify_json or {}
+    if not _in_reach(p, conn) or not sj.get("done") or not sj.get("product_id") or p.status == "saving":
+        return False
+    shop = client_for(conn)
+    db.commit()  # nothing held in the database while Shopify answers
+    try:
+        got = shop.query(STATUS, {"id": sj["product_id"]})["product"]
+    except ShopifyError as e:
+        log.info("product %s: its Shopify draft couldn't be looked for: %s", product_id, e)
+        return False
+    p = db.get(Product, product_id, with_for_update=True, populate_existing=True)
+    now_sj = p.shopify_json or {}
+    if p.status == "saving" or now_sj.get("product_id") != sj["product_id"]:
+        return False  # a Save started meanwhile: it looks for itself
+    seen = {k: v for k, v in now_sj.items() if k != "gone"}
+    seen |= {"gone": True} if got is None else {"status": got["status"]}
+    if seen == now_sj:
+        return False
+    p.shopify_json = seen
+    return True
+
+
 def view(p: Product, renders: list[Render], conn: ShopifyConnection | None) -> dict | None:
     """The product page's Shopify line: the draft's link in the admin (kept after the 30-day clean-up), its last error,
-    and whether Save has Shopify work left."""
+    whether Save has Shopify work left, whether the draft was deleted in Shopify, and which checks its text still
+    fails, to put right there before it's published (nothing once it isn't a draft any more)."""
     sj = p.shopify_json or {}
     if not sj.get("store"):
         return None
-    pid = sj.get("product_id")
+    pid, deleted = sj.get("product_id"), gone(p, conn)
+    draft = pid and not deleted and sj.get("status") == "DRAFT" and not sj.get("left_alone")
     return {
-        "url": admin_url(sj["store"], pid) if pid else None,
+        "url": admin_url(sj["store"], pid) if pid and not sj.get("gone") else None,
         "status": sj.get("status"),
         "error": sj.get("error"),
         "pending": pending(p, renders, conn),
         "left_alone": bool(sj.get("left_alone")),
+        "gone": deleted,
+        "text_problems": still_wrong((sj.get("text") or {}).get("unfixed")) if draft else [],
     }
 
 
@@ -264,16 +315,36 @@ def fixed_blocks(description: str) -> str:
     return description[LEADING_PARAGRAPHS.match(description).end() :]
 
 
-def split_description(description: str) -> tuple[int, str]:
-    """For Settings' Check: how many paragraphs about the design the model has, and its fixed blocks' first line."""
+def split_description(description: str) -> tuple[list[str], str]:
+    """The model's opening paragraphs, which each draft's own replace, and its fixed blocks' first line."""
+
+    def line(fragment: str) -> str:
+        return html.unescape(re.sub(r"<[^>]+>|&nbsp;", "", fragment).strip())[:120]
+
     head = LEADING_PARAGRAPHS.match(description).group(0)
-    count = len(
-        [p for p in re.findall(r"<p\b[^>]*>(.*?)</p>", head, re.S | re.I) if re.sub(r"<[^>]+>|&nbsp;", "", p).strip()]
-    )
-    first = next(
-        (s for s in (re.sub(r"<[^>]+>", "", x).strip() for x in fixed_blocks(description).split("\n")) if s), ""
-    )
-    return count, html.unescape(first)[:120]
+    opening = [s for s in map(line, re.findall(r"<p\b[^>]*>(.*?)</p>", head, re.S | re.I)) if s]
+    return opening, next((s for s in map(line, fixed_blocks(description).split("\n")) if s), "")
+
+
+NO_FIXED_TEXT = "has no fixed text (materials, sizes, delivery) after its opening paragraphs"
+
+
+def lost_text(description: str, read: dict) -> str | None:
+    """What's wrong with a model's description when its drafts would lose text that belongs on every one: its fixed
+    blocks turned into ordinary paragraphs, all of them or only the first. The app replaces the opening paragraphs, so
+    those would silently go. `read` is what Check last found (model_check); a change that loses nothing is fine."""
+    opening, first = split_description(description)
+    if not first:
+        return NO_FIXED_TEXT
+    before = read.get("fixed_starts")
+    if not before or first == before or not opening:
+        return None
+    if before in opening or len(opening) > (read.get("paragraphs") or 0):
+        return (
+            "has changed since the last Check: its fixed text now starts further down, and the app replaces every "
+            f"ordinary paragraph before it (the last is “{opening[-1]}”)"
+        )
+    return None
 
 
 # --- the images' order ---------------------------------------------------------------------------------------------
@@ -312,7 +383,8 @@ def write_text(product_id: int, client_for: Callable[[ShopifyConnection], Shopif
         facts = facts_of(p)
     shop = client_for(conn)
     lists = shop_lists(shop)
-    text = clean_text(writer.text(facts, lists, texts_taken(shop, product_id)), lists, facts)
+    taken = texts_taken(shop, product_id)
+    text = clean_text(writer.text(facts, lists, taken), lists, facts, taken)
     with session() as db:
         p = db.get(Product, product_id, with_for_update=True)
         if (p.shopify_json or {}).get("text"):
@@ -354,13 +426,14 @@ def run(
             files[DESIGN] = exports / p.design_export_json["name"]
         if GUIDE in keys:
             files[GUIDE] = exports / p.guides_json["shopify"]["name"]
+        read = ((conn.check_json or {}).get("models") or {}).get(p.kind) or {}
         step = Step(
             product_id,
             sj,
             facts_of(p),
             keys,
             files,
-            conn.models_json.get(p.kind) or {},
+            (conn.models_json.get(p.kind) or {}) | {"read": read},
             (conn.materials_json or {}).get("id"),
             writer,
             lambda slots: alt_tails.tails(product_id, data_dir, writer.provider, slots),
@@ -443,6 +516,7 @@ class Step:
                 "id": got["id"],
                 "sku": got["variants"]["nodes"][0]["sku"],
                 "location": levels[0]["location"]["id"],
+                "description": got["descriptionHtml"] or "",
                 "publications": [
                     n["publication"]["id"] for n in got["resourcePublicationsV2"]["nodes"] if n["isPublished"]
                 ],
@@ -478,11 +552,12 @@ class Step:
                     "status",
                     "copy",
                     "pending_media",
+                    "gone",
                 ):
                     self.sj.pop(k, None)
                 self.record(remade_at=now().isoformat())
             elif got["status"] != "DRAFT":
-                self.record(status=got["status"], left_alone=True, error=None)
+                self.record(status=got["status"], left_alone=True, error=None, gone=None)
                 return _left_alone_note(self.sj, self.keys)
         self.write_text()
         if not self.sj.get("product_id"):
@@ -502,7 +577,7 @@ class Step:
         self.write_new_alts()
         self.attach_images()
         self.place_images()
-        self.record(done=True, status="DRAFT", error=None, done_at=now().isoformat())
+        self.record(done=True, status="DRAFT", error=None, done_at=now().isoformat(), gone=None)
         return None
 
     def write_text(self) -> None:
@@ -521,7 +596,7 @@ class Step:
         clash = repeated(text, taken) if text else []
         if not text or clash:
             raw = self.writer.text(self.facts, self.lists, taken, instead_of=clash)
-            self.record(text=clean_text(raw, self.lists, self.facts))
+            self.record(text=clean_text(raw, self.lists, self.facts, taken))
 
     def copy(self) -> None:
         """The model duplicated as a draft with the final title, without its images; run by Shopify in the background
@@ -537,6 +612,11 @@ class Step:
                 return
         if not state.get("operation"):
             model = self.model["id"]
+            if why := lost_text(self.model["description"], self.model_ref.get("read") or {}):
+                raise ShopifyError(
+                    f"the {self.facts['kind']} model product's description {why}. Put it back in Shopify, or, if it's "
+                    "right as it is, press Check in Settings › Shopify"
+                )
             since = (now() - timedelta(minutes=2)).isoformat()
             self.record(copy={"since": since})
             got = self.duplicate(model, title)
@@ -691,7 +771,8 @@ class Step:
             self.shop.mutate(SET_STOCK, {"input": payload, "key": key})
 
     def publish(self) -> None:
-        """On the model's sales channels (a copy is on none, dev store, 19 Dec 2026). Hidden until set to Active."""
+        """On the model's sales channels. A copy keeps them (dev store, 19 Dec 2026), so this is a safeguard. Hidden
+        until set to Active."""
         pubs = self.model["publications"]
         if pubs:
             self.shop.mutate(PUBLISH, {"id": self.draft, "input": [{"publicationId": i} for i in pubs]})

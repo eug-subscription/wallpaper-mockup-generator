@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from api.models import ShopifyConnection, now
 from api.settings import get_settings
 from api.shopify import Shopify, ShopifyError, ShopifyUnavailable, store_domain
-from api.shopify_draft import admin_url, connection, split_description
+from api.shopify_draft import NO_FIXED_TEXT, admin_url, connection, lost_text, split_description
 
 KINDS = {"mural": "Mural", "pattern": "Pattern"}  # each kind's model, and the product type it should have
 # what the app needs; a write scope includes its read scope, and Shopify's token lists only the write one
@@ -114,18 +114,23 @@ def _file_name(f: dict) -> str:
     return f["image"]["url"].split("?")[0].rsplit("/", 1)[-1]
 
 
-def model_check(p: dict | None, kind: str) -> dict:
-    """What Check says about a model product: found, its kind, a stock location, and where its fixed blocks start."""
+def model_check(p: dict | None, kind: str, before: dict | None = None) -> dict:
+    """What Check says about a model product: found, its kind, a stock location, and its description: the opening
+    paragraphs, which each draft's own replace, and where the fixed text starts, which each draft keeps. Save compares
+    the model with this before copying it (lost_text). `before` is what the last Check found."""
     if p is None:
         return {"ok": False, "error": "not found in the shop (paste its admin link)"}
-    paragraphs, first = split_description(p["descriptionHtml"] or "")
+    opening, first = split_description(p["descriptionHtml"] or "")
     location = [lv for v in p["variants"]["nodes"] for lv in v["inventoryItem"]["inventoryLevels"]["nodes"]]
     warnings = []
     if p["productType"] != KINDS[kind]:
         warnings.append(f"its product type is {p['productType'] or 'empty'}, not {KINDS[kind]}")
+    if first and (why := lost_text(p["descriptionHtml"], before or {})):
+        warnings.append(f"its description {why}, so check that nothing every draft needs is among those")
+    errors = [] if location else ["it has no stock location"]
     if not first:
-        warnings.append("its description has no fixed blocks after the paragraphs about the design")
-    error = None if location else "it has no stock location"
+        errors.append(f"its description {NO_FIXED_TEXT}, so drafts would have none")
+    error = "; ".join(errors) or None
     return {
         "ok": error is None,
         "error": error,
@@ -137,19 +142,21 @@ def model_check(p: dict | None, kind: str) -> dict:
         "sku": (p["variants"]["nodes"] or [{}])[0].get("sku"),
         "variants": p["variantsCount"]["count"],
         "channels": sum(n["isPublished"] for n in p["resourcePublicationsV2"]["nodes"]),
-        "paragraphs": paragraphs,
+        "paragraphs": len(opening),
+        "last_paragraph": opening[-1] if opening else "",
         "fixed_starts": first,
     }
 
 
-def run_check(shop: Shopify, models: dict[str, str], materials: str) -> dict:
+def run_check(shop: Shopify, models: dict[str, str], materials: str, before: dict | None = None) -> dict:
     """Check a connection: the token and its access, the shop's name, both model products and the materials guide.
-    `models` and `materials` are IDs or anything find_product and find_file take."""
+    `models` and `materials` are IDs or anything find_product and find_file take; `before` has the models as the last
+    Check found them."""
     name = shop.query(SHOP)["shop"]["name"]
     out: dict[str, Any] = {"shop_name": name, "missing_scopes": missing_scopes(shop.scopes), "models": {}}
     for kind in KINDS:
         out["models"][kind] = model_check(
-            find_product(shop, models.get(kind) or "") if models.get(kind) else None, kind
+            find_product(shop, models.get(kind) or "") if models.get(kind) else None, kind, (before or {}).get(kind)
         )
     f = find_file(shop, materials) if materials else None
     out["materials"] = (
@@ -226,14 +233,16 @@ def recheck(db: Session) -> ShopifyConnection:
     conn = connection(db)
     if conn is None:
         raise ShopifySettingsError("connect Shopify first")
+    before = (conn.check_json or {}).get("models") or {}
     try:
         check = run_check(
             client_for(conn),
             {k: m.get("id", "") for k, m in conn.models_json.items()},
             conn.materials_json.get("id", ""),
+            before,
         )
     except ShopifyError as e:
-        check = {"ok": False, "error": str(e)}
+        check = {"ok": False, "error": str(e), "models": before}  # kept: Save compares the models with them
     conn.check_json, conn.checked_at = check, now()
     if check.get("shop_name"):
         conn.shop_name = check["shop_name"]

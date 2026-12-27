@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import about, alerts, choose, costs, library, products, queue, shopify_connection
+from api import about, alerts, choose, costs, library, products, queue, shopify_connection, shopify_draft
 from api.costs import meter
 from api.db import session
 from api.drive_write import SCOPES, DriveWriteError, encrypt, exchange_code
@@ -569,6 +569,13 @@ def save_product(product_id: int, db: Db, user: User) -> dict:
     if saving:
         queue.enqueue_save(product_id)
     return products.product_view(db, product_id)
+
+
+@router.post("/products/{product_id}/shopify/look")
+def look_at_draft(product_id: int, db: Db) -> dict:
+    """Ask Shopify whether the product's finished draft is still there (a read), as its page opens: one deleted there
+    can be made again with Save. Returns whether anything changed, so the page knows to load again."""
+    return {"changed": _call(shopify_draft.look, db, product_id, shopify_connection.client_for)}
 
 
 class Decision(BaseModel):

@@ -722,9 +722,10 @@ def metal_line(metals: list[str]) -> str:
     return f"The {names} effect{'s are' if len(metals) > 1 else ' is'} {PRINTED}."
 
 
-def clean_text(raw: dict, lists: dict, facts: dict) -> dict:
+def clean_text(raw: dict, lists: dict, facts: dict, taken: dict[str, set[str]] | None = None) -> dict:
     """The answer as the draft takes it, whatever the checks said: cut to the limits, picks only from the shop's lists,
-    and what the code adds (the meta description's ending, the room and colour tags, a missing printed-artwork line)."""
+    and what the code adds (the meta description's ending, the room and colour tags, a missing printed-artwork line).
+    `unfixed` has the checks that failed twice and still fail once that's done, for the product page (still_wrong)."""
     t, offer = tidy(raw), offered(lists, facts)
     colours = picks(t["colors"], offer["colours"])[:MAX_PICKS]
     added = [*ROOM_TAGS, *(() if is_kids(facts) else (OFFICE_TAG,)), *colours]
@@ -734,21 +735,58 @@ def clean_text(raw: dict, lists: dict, facts: dict) -> dict:
         body[i] = f"{body[i]} {metal_line(metals)}"
     title = cut(t["title"] or us_spelling(_space(facts["name"])), TITLE[2])
     names = {norm(n): n for n in t["alt_names"] if not _name_problems(n, facts)}
-    return {
+    fields = {
         "title": title,
         "paragraphs": body,
         "seo_title": cut(t["seo_title"], SEO_TITLE[2]),
-        "seo_description": meta_description(t["meta_sentence"]),
         "short_description": _sentence(t["short_description"], SHORT[2]),
         "subtitle": cut(t["subtitle"], SUBTITLE[2]),
-        "colours": colours,
         "themes": picks(t["themes"], offer["themes"])[:MAX_PICKS],
-        # the shop's own list is looked through again: a colour or a room it has no tag for adds none
-        "tags": picks([*picks(t["tags"], offer["tags"]), *added], lists["tags"]),
-        "alts": {DESIGN: cut(t["design_alt"], ALT_MAX)},  # the rooms' are joined at Save (room_alts)
-        "alt_names": list(names.values())[: ALT_NAMES[1]] or [title],
-        "unfixed": (raw or {}).get("unfixed") or [],
     }
+    tags, design_alt = picks(t["tags"], offer["tags"]), cut(t["design_alt"], ALT_MAX)
+    unfixed = []
+    if (raw or {}).get("unfixed"):
+        meta = _sentence(t["meta_sentence"], META_SENTENCE[2]) if t["meta_sentence"] else ""
+        now = t | fields | {"meta_sentence": meta, "colors": colours, "tags": tags, "design_alt": design_alt}
+        left = problems(now, facts, offer, taken or {"title": set(), "seo_title": set(), "meta": set()})
+        unfixed = [p for p in left if not p.startswith("alt_names")]  # the bad ones are dropped, and nobody sees them
+    return (
+        fields
+        | {
+            "seo_description": meta_description(t["meta_sentence"]),
+            "colours": colours,
+            # the shop's own list is looked through again: a colour or a room it has no tag for adds none
+            "tags": picks([*tags, *added], lists["tags"]),
+            "alts": {DESIGN: design_alt},  # the rooms' are joined at Save (room_alts)
+            "alt_names": list(names.values())[: ALT_NAMES[1]] or [title],
+            "unfixed": unfixed,
+        }
+    )
+
+
+FIELD_NAMES = {  # as the product page and Shopify's admin call them
+    "title": "Title",
+    "seo_title": "SEO title",
+    "meta_sentence": "SEO description",
+    "short_description": "Short description",
+    "subtitle": "Subtitle",
+    "paragraphs": "Description",
+    "colors": "Colour",
+    "themes": "Theme",
+    "tags": "Tags",
+    "design_alt": "Alt text of the design on its own",
+}
+
+
+def still_wrong(unfixed: list[str] | None) -> list[str]:
+    """A text's `unfixed` for the product page, each field by the name people know it by. Texts from before 27 Dec 2026
+    have some that never reach a draft too: the design's short names, and picks that aren't on the shop's lists."""
+    out = []
+    for field, _, rest in (p.partition(": ") for p in unfixed or []):
+        if not field.startswith("alt_names") and not rest.startswith("not on the list"):
+            name = FIELD_NAMES.get(field) or re.sub(r"^paragraph (\d+)$", r"Description, paragraph \1", field)
+            out.append(f"{name}: {rest}")
+    return out
 
 
 def room_alts(names: list[str], tails: dict[str, str], alts: dict[str, str]) -> dict[str, str]:

@@ -165,6 +165,8 @@ export type ProductShopify = {
   error: string | null; // why the last Save couldn't finish it
   pending: boolean; // Save has Shopify work left
   left_alone: boolean; // not a draft any more: the app no longer adds to it
+  gone: boolean; // the finished draft was deleted in Shopify: Save makes it again
+  text_problems: string[]; // what the draft's text still gets wrong by the listing rules, to put right in Shopify
 };
 
 export type DriveStatus = {
@@ -188,7 +190,8 @@ export type ShopifyModelCheck = {
   sku?: string | null;
   variants?: number;
   channels?: number;
-  paragraphs?: number;
+  paragraphs?: number; // the opening ones, which each draft's own replace
+  last_paragraph?: string;
   fixed_starts?: string;
 };
 export type ShopifyStatus = {

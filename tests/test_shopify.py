@@ -5,6 +5,7 @@ model. The listing rules are in tests/test_shopify_text.py. Nothing here reaches
 import json
 import logging
 import re
+from datetime import timedelta
 from itertools import count
 from types import SimpleNamespace
 
@@ -12,10 +13,10 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 
+from api import cleanup, products, queue, shopify_connection, shopify_draft
 from api import db as dbmod
-from api import products, queue, shopify_connection, shopify_draft
 from api import shopify as shopify_mod
-from api.models import Mockup, Product, Render, ShopifyConnection
+from api.models import Alert, Mockup, Product, Render, ShopifyConnection, now
 from api.settings import get_settings
 from api.shopify import Shopify, ShopifyError, ShopifyUnavailable, ShopifyUnknown, store_domain
 from api.shopify_draft import DESIGN, GUIDE, MATERIALS, fixed_blocks, placement, sequence
@@ -156,7 +157,7 @@ def test_the_description():
         '<p>This <strong>abstract</strong> one.</p><p>Second.</p><p> </p>\n<div class="p1">👉 PEEL</div>\n<h3>X</h3>'
     )
     assert fixed_blocks(model) == '<div class="p1">👉 PEEL</div>\n<h3>X</h3>'
-    assert shopify_draft.split_description(model) == (2, "👉 PEEL")
+    assert shopify_draft.split_description(model) == (["This abstract one.", "Second."], "👉 PEEL")
     assert shopify_draft.paragraph_html("A **bold** <b> & co") == "<p>A <strong>bold</strong> &lt;b&gt; &amp; co</p>"
 
 
@@ -314,6 +315,8 @@ def test_first_save_makes_a_draft(shop):
         "error": None,
         "pending": False,
         "left_alone": False,
+        "gone": False,
+        "text_problems": [],
     }
     assert len(shop.fake.done("CopyModel")) == 1
     assert shop.client.post(f"/products/{pid}/save").status_code == 409  # nothing left to save
@@ -737,6 +740,181 @@ def test_a_deleted_draft_is_made_again(shop):
     assert again[0]["title"] == first["title"]  # the text kept from the first
     media = sj(pid)["media"]
     assert again[0]["media"] == [media[k] for k in ("01", DESIGN, MATERIALS, GUIDE, "02", "03")]
+
+
+def look(shop, pid) -> tuple[bool, dict]:
+    """The product page opening: whether anything changed, and what the page then shows of the draft."""
+    r = shop.client.post(f"/products/{pid}/shopify/look")
+    assert r.status_code == 200, r.text
+    return r.json()["changed"], shop.client.get(f"/products/{pid}").json()["shopify"]
+
+
+def test_a_deleted_draft_with_nothing_else_to_save(shop):
+    # every image was saved, so Save was refused ("approve another image first") and the draft couldn't be made again
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    approve(shop, p, range(1, 11))
+    save(shop, pid)
+    assert look(shop, pid)[0] is False  # still there
+    first = shop.fake.drafts()[0]
+    del shop.fake.products[first["id"]]
+    before = shop.drive.uploads[:]
+    changed, seen = look(shop, pid)
+    assert changed and seen["gone"] and seen["pending"] and seen["url"] is None and seen["text_problems"] == []
+    assert look(shop, pid)[0] is False  # told once
+    p = save(shop, pid)
+    again = shop.fake.drafts()
+    assert p["status"] == "saved" and p["error"] is None and len(again) == 1 and again[0]["id"] != first["id"]
+    assert len(again[0]["media"]) == len(first["media"]) == 13 and shop.drive.uploads == before  # nothing new in Drive
+    assert (
+        not p["shopify"]["gone"] and not p["shopify"]["pending"] and p["shopify"]["url"].endswith(again[0]["id"][-4:])
+    )
+    assert shop.client.post(f"/products/{pid}/save").status_code == 409  # and nothing is left to save
+
+
+def test_looking_for_a_draft_never_gets_in_the_way(shop):
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    assert look(shop, pid) == (False, None)  # not saved yet
+    approve(shop, p, (1,))
+    save(shop, pid)
+    draft = shop.fake.drafts()[0]
+    asked = len(shop.fake.done("DraftStatus"))
+    shop.fake.fail["DraftStatus"] = ["down"] * 9
+    assert look(shop, pid)[0] is False  # Shopify not answering says nothing about the draft
+    shop.fake.fail["DraftStatus"] = []
+    draft["status"] = "ACTIVE"
+    changed, seen = look(shop, pid)
+    assert changed and seen["status"] == "ACTIVE" and not seen["left_alone"] and not seen["pending"]
+    with dbmod.session() as s:
+        s.get(Product, pid).status = "saving"
+    asked = len(shop.fake.done("DraftStatus"))
+    del shop.fake.products[draft["id"]]
+    assert look(shop, pid)[0] is False and len(shop.fake.done("DraftStatus")) == asked  # Save looks for itself
+    assert shop.client.post("/products/999/shopify/look").status_code == 404
+
+
+def test_the_clean_up_waits_for_an_unfinished_draft(shop):
+    # its images were deleted after 30 days and Save refused, so the half-made draft could never be finished
+    connect_shopify(shop.key, shop.fake)
+    p = new_product(shop.client, shop.run)
+    pid = p["id"]
+    approve(shop, p, (1, 2))
+    shop.fake.fail["SetSkus"] = ["down"]
+    assert "isn't finished" in save(shop, pid)["error"]
+    later = now() + timedelta(days=31)
+    for _ in range(2):  # every day, but told once
+        with dbmod.session() as s:
+            assert cleanup.clear_old(s, shop.data_dir, at=later) == {"cleared": [], "kept": [pid], "freed_mb": 0}
+    with dbmod.session() as s:
+        a = s.query(Alert).one()
+        assert a.title == "EM1's Shopify draft isn't finished" and a.link == f"/products/{pid}" and a.count == 1
+        assert "press Save. The last Save stopped at: Shopify answered 500 to SetSkus." in a.message
+    p = save(shop, pid)
+    assert p["error"] is None and not p["shopify"]["pending"] and len(shop.fake.drafts()) == 1
+    with dbmod.session() as s:
+        assert cleanup.clear_old(s, shop.data_dir, at=now() + timedelta(days=31))["cleared"] == [pid]
+
+
+def test_a_draft_that_cant_be_finished_doesnt_hold_up_the_clean_up(shop):
+    connect_shopify(shop.key, shop.fake)
+    p, q = (new_product(shop.client, shop.run, sku=sku) for sku in ("EM1", "EM2"))
+    for x in (p, q):
+        approve(shop, x, (1,))
+    shop.fake.fail["SetSkus"] = ["down"]
+    save(shop, p["id"])
+    save(shop, q["id"])
+    gone = next(d for d in shop.fake.drafts() if d["id"] == sj(q["id"])["product_id"])
+    del shop.fake.products[gone["id"]]
+    assert look(shop, q["id"])[1]["gone"]  # deleted on purpose, for all the app knows: it isn't kept for that
+    shop.client.delete("/shopify")
+    with dbmod.session() as s:
+        done = cleanup.clear_old(s, shop.data_dir, at=now() + timedelta(days=31))
+    assert sorted(done["cleared"]) == [p["id"], q["id"]] and not done["kept"]
+    connect_shopify(shop.key, shop.fake)
+    v = shop.client.get(f"/products/{p['id']}").json()
+    assert "never finished" in v["error"] and "by hand in Shopify" in v["error"] and "Save again" not in v["error"]
+    assert not v["shopify"]["pending"]
+    v = shop.client.get(f"/products/{q['id']}").json()
+    assert v["error"] is None and v["shopify"]["url"] is None  # no link to a draft that's gone
+
+
+def test_the_page_says_what_the_text_still_gets_wrong(shop):
+    connect_shopify(shop.key, shop.fake)
+    shop.ai.changes = {"title": "Blue Mural", "tags": ["Abstract", "Beach"]}  # twice
+    p = new_product(shop.client, shop.run)
+    approve(shop, p, (1,))
+    assert shop.client.get(f"/products/{p['id']}").json()["shopify"] is None  # no draft yet
+    p = save(shop, p["id"])
+    assert shop.fake.drafts()[0]["title"] == "Blue Mural" and p["error"] is None
+    # not the tag: it was dropped, so the draft is fine there
+    assert p["shopify"]["text_problems"] == ["Title: 10 characters, it must have 35 to 60: make it longer"]
+    shop.fake.drafts()[0]["status"] = "ACTIVE"
+    assert look(shop, p["id"])[1]["text_problems"] == []
+
+
+def test_a_model_whose_fixed_text_would_be_lost(shop):
+    # the opening paragraphs are replaced on each draft: fixed text turned into ordinary paragraphs went without a word
+    c, fake = shop.client, shop.fake
+    connect_shopify(shop.key, fake)
+    assert c.post("/shopify/check").json()["check"]["models"]["mural"]["paragraphs"] == 2
+    model = fake.products[fake.mural]
+    whole = model["descriptionHtml"]
+    sizes = '<div class="p1">SIZES</div>'
+    model["descriptionHtml"] = "<p>The design.</p><p>Its rooms.</p><p>Delivered in 5 days.</p>" + sizes
+    p = new_product(c, shop.run)
+    pid = p["id"]
+    approve(shop, p, (1,))
+    p = save(shop, pid)
+    assert p["status"] == "saved" and p["shopify"]["pending"] and not fake.drafts()  # in Drive, and no draft made
+    assert "the mural model product's description has changed since the last Check" in p["error"]
+    assert "“Delivered in 5 days.”" in p["error"] and "press Check in Settings › Shopify" in p["error"]
+
+    model["descriptionHtml"] = "<p>The design.</p><p>Delivered in 5 days.</p>"
+    assert "has no fixed text" in save(shop, pid)["error"] and not fake.drafts()
+    checked = c.post("/shopify/check").json()["check"]
+    assert not checked["ok"] and "no fixed text" in checked["models"]["mural"]["error"]
+
+    model["descriptionHtml"] = whole  # put back
+    assert save(shop, pid)["error"] is None and fake.drafts()[0]["descriptionHtml"].endswith(FIXED)
+
+
+def test_check_accepts_a_model_changed_on_purpose(shop):
+    c, fake = shop.client, shop.fake
+    connect_shopify(shop.key, fake)
+    c.post("/shopify/check")
+    fake.products[fake.mural]["descriptionHtml"] = "<p>A.</p><p>B.</p><p>C.</p><div>SIZES</div>"
+    fake.fail["ShopName"] = ["down"] * 9
+    down = c.post("/shopify/check").json()["check"]
+    assert not down["ok"] and down["models"]["mural"]["paragraphs"] == 2  # what it found before is kept
+    fake.fail["ShopName"] = []
+    m = c.post("/shopify/check").json()["check"]["models"]["mural"]
+    assert m["ok"] and "“C.”" in m["warnings"][0] and (m["paragraphs"], m["last_paragraph"]) == (3, "C.")
+    p = new_product(c, shop.run)
+    approve(shop, p, (1,))
+    assert save(shop, p["id"])["error"] is None
+    assert fake.drafts()[0]["descriptionHtml"].endswith("</p><div>SIZES</div>")
+
+
+@pytest.mark.parametrize(
+    ("now_says", "loses"),
+    [
+        ("<p>One</p><p>Two</p><div>PEEL</div><div>SIZES</div>", False),  # as Check found it
+        ("<p>One</p><p>Two</p><div>PEEL AND STICK</div>", False),  # its first line reworded
+        ("<p>1</p><p>2</p><p>3</p><div>PEEL</div>", False),  # another paragraph about the design
+        ("<p>One</p><div>SIZES</div>", False),  # the owner took a block out
+        ("<p>One</p><p>Two</p><p>PEEL</p><div>SIZES</div>", True),
+        ("<p><b>PEEL</b></p><div>SIZES</div>", True),  # no more paragraphs than before, and still lost
+        ("<p>One</p><p>Two</p><p>PEEL</p>", True),
+        ("", True),
+    ],
+)
+def test_when_a_models_text_is_lost(now_says, loses):
+    read = {"paragraphs": 2, "fixed_starts": "PEEL"}
+    assert bool(shopify_draft.lost_text(now_says, read)) == loses
+    assert bool(shopify_draft.lost_text(now_says, {})) == ("<div>" not in now_says)  # never checked: only when none
 
 
 def test_a_deleted_model_product(shop):
