@@ -32,8 +32,10 @@ You'll see one difference: Settings › System lists a "Workspaces" folder.
 
 I restore it on this Mac in a throwaway database, run the migration, compare every record and page with today's version, run the way back, and compare again. Then I delete it.
 
+[A second review](workspaces-step-1-review-round2-2026-12-27.md) of the fixes found nothing more.
+
 ## Going live, once the rehearsal passes
-1. **On Elestio, check that `MOCKUPS_FOLDER_ID` is still set** on the pipeline. The migration reads it once, and without it Funky's Drive check would stop without an error.
+1. ~~On Elestio, check that `MOCKUPS_FOLDER_ID` is set on the pipeline.~~ Done, 27 Dec 2026: it's there, with the right folder. The migration reads it once.
 2. You press **Back up now** once more.
 3. With your OK, I push when nothing is preparing, rendering or saving. The gate runs, and Elestio deploys.
 4. I check the live app: links, library, products, costs, a sync.
