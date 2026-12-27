@@ -1,5 +1,5 @@
-"""What the web app's own code must keep to for the workspaces' sake (WORKSPACES_PLAN.md, step 2), read from its source: it
-has no tests of its own beyond the type check and lint."""
+"""What the web app's own code must keep to for the workspaces' sake (WORKSPACES_PLAN.md, step 2), read from its source:
+it has no tests of its own beyond the type check and lint."""
 
 import re
 from pathlib import Path

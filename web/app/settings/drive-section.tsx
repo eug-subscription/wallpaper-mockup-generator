@@ -78,7 +78,7 @@ export function DriveSection({
             <ItemCard>
               <ItemCard.Content>
                 <ItemCard.Title>{drive.email || "The Google account"}</ItemCard.Title>
-                <ItemCard.Description>Connected {by.filter(Boolean).join(" ")}</ItemCard.Description>
+                <ItemCard.Description className="wrap-anywhere whitespace-normal">Connected {by.filter(Boolean).join(" ")}</ItemCard.Description>
               </ItemCard.Content>
               <ItemCard.Action className="flex items-center gap-3">
                 <Chip size="sm" variant="soft" color="success" className="max-sm:hidden">
