@@ -24,12 +24,17 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
 4. Only mockups in state **Ready** can be selected. Never use AI-only rendering as a fallback.
 5. **Secrets:** never commit `.env`, `secrets/` or tokens; never log secrets or tokens; `.env.example` lists names only. Store the Drive refresh token encrypted.
 6. Real-world sizes are in **inches** internally (float). The UI shows inches, with cm alongside.
+7. **A workspace never sees, changes, or learns of another's data** (WORKSPACES_PLAN.md). So:
+   - Open the database with `session(ws)` (`api/db.py`), whose filter hides every other workspace's records. Raw SQL (`text()`) and queries on bare tables (`__table__`) get past the filter: never in `api/` or `worker/`, outside `api/db.py` and the migrations. Only the sign-in lookup, the launchers, the errors watch and the platform admin's own work across workspaces, by name (`every_workspace`).
+   - Give the browser a record's `number`, never its internal `id`, in file names and messages too. Look records up by number (`by_number`); another workspace's is "not found", never "forbidden".
+   - Give every job its workspace and the shop's own number (`api/queue.py`), and run it inside that workspace (`of_workspace`, `worker/jobs.py`).
+   - **Every API route and every background job has a two-workspace test** (`tests/test_workspaces.py`: a line in `ROUTES` or `JOBS`; one without fails the suite).
 
 ## Stack and conventions
 - `engine/`, `api/`, `worker/`: Python 3.15, FastAPI, OpenCV, NumPy, SQLAlchemy 2 + Alembic, RQ, httpx, pydantic v2. Use ruff for linting and formatting, and pytest.
 - `web/`: Next.js App Router, TypeScript strict, HeroUI v3 with HeroUI Pro (`@heroui-pro/react`), Auth.js (Google). Server-side calls to the API with `INTERNAL_API_TOKEN`; **no direct database access from web**. Use pnpm.
 - `docker-compose.yml`: web, api, worker, redis (plus Postgres in `docker-compose.local.yml`, loaded explicitly by `make dev`). On Elestio, Postgres is the managed service, and services bind to `172.17.0.1:PORT` per Elestio's docs.
-- Files live under `DATA_DIR` (`/data`): `mockups/<id>/`, `designs/<id>/`, `renders/<id>/`, `exports/<id>/`.
+- Files live under `DATA_DIR` (`/data`): `mockups/<id>/`, `designs/<id>/`, `renders/<id>/`, `exports/<id>/` (internal ids), and per workspace `workspaces/<id>/` (saved AI answers, review designs, measuring-guide templates).
 - Images are stored in sRGB. Process in float32; do lighting maths in **linear light**. Use float16 for large template arrays on disk.
 - Store templates as `template.npz` + `meta.json`, with a `template_version` so old ones can be re-prepared after engine changes.
 - **AI provider:** all vision- and image-model calls go through one provider interface in `engine/ai/` with two implementations: `kie` (kie.ai, the default) and `google` (the Gemini API directly), selected by `AI_PROVIDER`. No other module may call a model provider directly. See HANDOVER §4.8.
@@ -39,6 +44,7 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
 - **Unit tests:** geometry (homography round-trip under 1 px), tiling (repeat length in px = inches × px_per_in), light-map normalisation, compositing formula, export crop sizes.
 - **Golden test:** `reference/demo_mockup.png` + `reference/demo_design.jpg` must prepare and render without errors. With SAM 3 the mask will differ from the demo, so compare structure, not pixels: ceiling and floor lines within ±5 px of the demo (y = 175 and y = 1918, so the wall is 1743 px tall), design fidelity check passes. The demo's 697 px/m assumed a 2.5 m ceiling; with the 8 ft default the same wall gives about 18.2 px/in.
 - **Design fidelity check:** inverse-warp the wall region of a render, divide out the light map, and compare it with the source design region (SSIM ≥ 0.95 on unoccluded pixels). Run it on every render as part of QA.
+- **Postgres:** tests that use a database run on SQLite here, and in the build gate on Postgres too. To run those on Postgres on the Mac, start one and set `TEST_DATABASE_URL` (its database's name must start with `test`: every test empties it), then `uv run pytest -m database`.
 - **Test-set harness (`make testset`):** pulls the Drive test set, prepares and renders everything, and writes `scripts/out/contact-sheet.html` (with good/bad buttons that save to JSON) plus `results.json`.
 
 ## Commands
