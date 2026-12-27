@@ -11,6 +11,7 @@ Needs Docker Desktop, [uv](https://docs.astral.sh/uv/), and Node 26 with pnpm (H
 ```sh
 make setup          # once: Python and web packages; creates .env from .env.example
 make dev            # library on http://localhost:3000, API on http://localhost:8000/health; files in ./data
+                    # it opens on Workspaces: press Open on Funky Designs
 make test           # Python tests (including the golden test) and the web type check
 make lint
 make list-mockups   # lists the Drive mockup library and checks it against the export sizes

@@ -2,7 +2,7 @@
 
 Separate from the phases (owner, 18 Dec 2026). Goal: other shops sign in to the same app and make their own mockup library and products, on the same server and the same kie.ai and fal.ai accounts, without seeing anything of each other.
 
-**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. **27 Dec 2026: step 1 is live since 20:06 (0155cf2; [report](reports/workspaces-step-1.md)), after a rehearsal on a live backup.** Next: step 2, in a new chat; what step 1 left for it is at the end of the report.
+**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. **27 Dec 2026: step 1 is live since 20:06 (0155cf2; [report](reports/workspaces-step-1.md)), after a rehearsal on a live backup.** **Step 2 is built and tested (27 Dec 2026, [report](reports/workspaces-step-2.md)), on the branch `workspaces-step-2`: it goes live when the owner says so.**
 
 ## Owner's to-do
 Tick each one off here when it's done. Claude reminds the owner of what's open at the start of each step.
@@ -28,8 +28,10 @@ Tick each one off here when it's done. Claude reminds the owner of what's open a
 **Any time, needed by step 2:**
 - [x] (Done by the owner, 27 Dec 2026.) **On Elestio, set `ADMIN_EMAILS` to the shop's account and your own** (the one you chose on 25 Dec 2026), comma-separated, the shop's first. Until step 2 both see the same: everything, as the shop's account does today.
 
-**At step 2 (Claude says when):**
+**At step 2, straight after it goes live (Claude says when):**
 - [ ] **On `/admin`, add the shop's account to Funky's members**, then take it out of `ADMIN_EMAILS` on Elestio.
+  - Sign in as yourself, open the app's address with `/admin` at the end, type the shop's account under Funky Designs › Members, and press **Add**. From then on the shop's account opens Funky by itself. Until then ops land on the Workspaces page, and press **Open** on Funky Designs.
+  - Then on Elestio, `ADMIN_EMAILS` = your own address only, and restart. From then on the shop's account sees Funky's workspace and nothing else.
 
 **Before step 4, optional but recommended:**
 - [ ] **A domain not tied to Funky, and neutral Google branding** (Google, below). The support email alone isn't enough: Google's screens also link to the shop's home page and privacy policy.
@@ -190,6 +192,16 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 - **Done when:** the rehearsal has passed, every test passes on SQLite and Postgres, the two-workspace tests included, and the live app is unchanged for Funky: same links, library, products and costs.
 
 ### Step 2: sign-in, members and Settings (about 2 days)
+**Built and tested, 27 Dec 2026** ([report](reports/workspaces-step-2.md)); not live yet. Where it differs from the text below, or adds to it:
+- **A platform admin who is also a member** has their own workspace open by default, so the shop's account goes on as before between the two halves of the switch.
+- **"Admin" instead of an address** (Admin page, below) is in this step, as platform admins open other workspaces from now on: anyone who was never a member of the workspace shows as "Admin". So is leaving a workspace's errors unread when a platform admin looks at its bell.
+- **Photos outside the subfolders aren't taken in** by the sync at all, rather than listed and not offered. One not prepared yet leaves the list when it's moved out; a prepared one stays.
+- **The first library folder** becomes the library as soon as Check reads it: there's nothing to lose, so nothing to confirm. The output folder can't be the library folder, nor the other way round.
+- **What a shop hasn't claimed is taken off** its drafts: the model product's own methods, materials and sustainability too, rather than kept from the copy. Claims are read at Save, so a text written before one was changed doesn't carry the old one.
+- **Spelling is US or UK**, for the whole draft; until it's set, the text is in US English and the model product's own words stay as they are.
+- **Review designs are added and removed**, several of a kind if wanted: Funky has five, taken in turn.
+- **A job without a workspace is refused**, as step 1's report proposed.
+
 - **Sign-in:** platform admins and members (kept by the API; the web app still never touches the database). Membership is checked at sign-in and by the API on every request, so an address that's removed gets the sign-in page at its next click, as now. The web app doesn't ask the API again for every image.
 - **The sign-in page when access is refused:** the app sends a refused address to the sign-in page with the reason ("You no longer have access", "This workspace is paused"), and the page always opens, with Sign out and Use another account. Today the web app sends anyone it counts as signed in away from the sign-in page. Once it only sees the session cookie (valid 30 days), a removed member would bounce between the sign-in page and the app for good.
 - **A member's address is kept in lower case** as it's added, so one account can't be added twice with different capitals (the sign-in lookup already ignores them).

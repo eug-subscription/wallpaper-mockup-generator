@@ -27,6 +27,8 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
 7. **A workspace never sees, changes, or learns of another's data** (WORKSPACES_PLAN.md). So:
    - Open the database with `session(ws)` (`api/db.py`), whose filter hides every other workspace's records. Raw SQL (`text()`) and queries on bare tables (`__table__`) get past the filter: never in `api/` or `worker/`, outside `api/db.py` and the migrations. Only the sign-in lookup, the launchers, the errors watch and the platform admin's own work across workspaces, by name (`every_workspace`).
    - Give the browser a record's `number`, never its internal `id`, in file names and messages too. Look records up by number (`by_number`); another workspace's is "not found", never "forbidden".
+   - Whatever a page changes goes to the API with the workspace that page was opened in (`X-Tab`; in `web/`, `act()` with `useTab()`), which the API checks: a tab left open on another never acts on this one. Wrap each page's data in `<InWorkspace>`.
+   - A shop's claims are its own (`api/shopify_claims.py`): never a default, nor another shop's name, on its screens or its drafts.
    - Give every job its workspace and the shop's own number (`api/queue.py`), and run it inside that workspace (`of_workspace`, `worker/jobs.py`).
    - **Every API route and every background job has a two-workspace test** (`tests/test_workspaces.py`: a line in `ROUTES` or `JOBS`; one without fails the suite).
 
