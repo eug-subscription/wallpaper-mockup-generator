@@ -1,7 +1,7 @@
 # Workspaces, step 2: sign-in, members and Settings (27 Dec 2026)
 
 ## Result
-**Built and tested, not live yet.** It's on the branch `workspaces-step-2`, waiting for your go-ahead. Plan: [WORKSPACES_PLAN.md](../WORKSPACES_PLAN.md).
+**Live since 27 Dec 2026, 22:52** (`d364ace`). The gate took about 18 minutes, its tests on Postgres included, and the deploy under 3, with the site down for about half a minute. Plan: [WORKSPACES_PLAN.md](../WORKSPACES_PLAN.md).
 
 - **`/admin`:** you make a workspace, add its members' Google addresses, and open any workspace. For anyone else the page doesn't exist.
 - **A member** signs in to their own workspace and sees no other. Take someone out and their next click lands on the sign-in page, which says why.
@@ -38,8 +38,8 @@ AI spend: none. Nothing reached your Drive, Shopify, kie.ai or fal.ai.
 You can try both parts once it's live: **Settings › Library › Check** on Funky only reads the folder and changes nothing.
 
 ## What I need from you
-1. **Your OK to put it live.** Best when nothing is preparing, rendering or saving. Press **Back up now** on Elestio first.
-2. **Then the switch, straight after:**
+1. ~~Your OK to put it live~~: given, 27 Dec 2026.
+2. **The switch, now that it's live:**
    - Sign in as yourself and open `/admin`. Under Funky Designs › Members, type the shop's account and press **Add**.
    - On Elestio, set `ADMIN_EMAILS` to your own address only, and restart.
 

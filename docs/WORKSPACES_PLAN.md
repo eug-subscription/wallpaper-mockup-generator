@@ -2,7 +2,7 @@
 
 Separate from the phases (owner, 18 Dec 2026). Goal: other shops sign in to the same app and make their own mockup library and products, on the same server and the same kie.ai and fal.ai accounts, without seeing anything of each other.
 
-**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. **27 Dec 2026: step 1 is live since 20:06 (0155cf2; [report](reports/workspaces-step-1.md)), after a rehearsal on a live backup.** **Step 2 is built and tested (27 Dec 2026, [report](reports/workspaces-step-2.md)), on the branch `workspaces-step-2`: it goes live when the owner says so.**
+**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. **27 Dec 2026: step 1 is live since 20:06 (0155cf2; [report](reports/workspaces-step-1.md)), after a rehearsal on a live backup.** **Step 2 is live since 22:52 the same day (d364ace; [report](reports/workspaces-step-2.md)); the owner's sign-in switch is next ("Owner's to-do").**
 
 ## Owner's to-do
 Tick each one off here when it's done. Claude reminds the owner of what's open at the start of each step.
@@ -192,7 +192,7 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 - **Done when:** the rehearsal has passed, every test passes on SQLite and Postgres, the two-workspace tests included, and the live app is unchanged for Funky: same links, library, products and costs.
 
 ### Step 2: sign-in, members and Settings (about 2 days)
-**Built and tested, 27 Dec 2026** ([report](reports/workspaces-step-2.md); [review](reports/workspaces-step-2-review-2026-12-27.md), every point fixed); not live yet. Where it differs from the text below, or adds to it:
+**Live since 27 Dec 2026** ([report](reports/workspaces-step-2.md); [review](reports/workspaces-step-2-review-2026-12-27.md), every point fixed). Where it differs from the text below, or adds to it:
 - **A platform admin who is also a member** has their own workspace open by default, so the shop's account goes on as before between the two halves of the switch.
 - **"Admin" instead of an address** (Admin page, below) is in this step, as platform admins open other workspaces from now on: anyone who was never a member of the workspace shows as "Admin". So is leaving a workspace's errors unread when a platform admin looks at its bell.
 - **Photos outside the subfolders aren't taken in** by the sync at all, rather than listed and not offered. One not prepared yet leaves the list when it's moved out; a prepared one stays.
