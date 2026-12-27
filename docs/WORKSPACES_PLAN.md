@@ -26,7 +26,7 @@ Tick each one off here when it's done. Claude reminds the owner of what's open a
   - Check **Billing** first: if a billing account is linked, it's probably the shop's account's, and removing that account from the project doesn't unlink it.
 
 **Any time, needed by step 2:**
-- [ ] **On Elestio, set `ADMIN_EMAILS` to the shop's account and your own** (the one you chose on 25 Dec 2026), comma-separated, the shop's first. Until step 2 both see the same: everything, as the shop's account does today.
+- [x] (Done by the owner, 27 Dec 2026.) **On Elestio, set `ADMIN_EMAILS` to the shop's account and your own** (the one you chose on 25 Dec 2026), comma-separated, the shop's first. Until step 2 both see the same: everything, as the shop's account does today.
 
 **At step 2 (Claude says when):**
 - [ ] **On `/admin`, add the shop's account to Funky's members**, then take it out of `ADMIN_EMAILS` on Elestio.
@@ -62,7 +62,7 @@ Tick each one off here when it's done. Claude reminds the owner of what's open a
 | Products and their design files | The server and the code |
 | Library: folder, photos, preparations, approvals, fixes | The kie.ai and fal.ai accounts, and kie.ai's balance |
 | Drive connection and output folder | The Google Cloud project (sign-in, Picker) |
-| Shopify connection, if it has one: store, model products, materials guide | |
+| Shopify connection, if it has one: store, model products, materials guide, and what every draft says ("Shopify claims", step 2) | |
 | Settings: pattern repeat, export format, auto-prepare | The robot account that reads library folders (the service account) |
 | Shop names and "How to measure your wall" images | Disk space and the live version |
 | Review designs, the pattern and mural each library card shows its room with | |
@@ -122,7 +122,7 @@ For platform admins only; for anyone else it answers "not found".
 4. **Share the library folder with the app's robot address as Viewer.** The page shows the address with a Copy button. Picking alone doesn't let the app read the photos inside (Google's `drive.file` access gives the folder, not what's in it), and the wider access would need a paid Google security review.
 5. **Check.** Using the robot account, the app says what it found ("112 photos in For murals, 80 in For patterns") and starts the first sync. Rooms are only ever picked from those three subfolders, so Check warns about photos anywhere else ("14 photos outside the subfolders won't be used"), and those aren't offered for preparation: they'd cost money and never be picked.
 6. **Shop names** for Etsy and Shopify.
-7. **Connect Shopify, optional:** its own store, through its own app in Shopify's Dev Dashboard (about 15 minutes, [SHOPIFY_PLAN.md](SHOPIFY_PLAN.md)). Without it, Save puts the files in Drive and makes no draft, as the app does today with no store connected. Connected later, new products get drafts, and those already in Drive don't.
+7. **Connect Shopify, optional:** its own store, through its own app in Shopify's Dev Dashboard (about 15 minutes, [SHOPIFY_PLAN.md](SHOPIFY_PLAN.md)). Without it, Save puts the files in Drive and makes no draft, as the app does today with no store connected. Connected later, new products get drafts, and those already in Drive don't. With it, the shop's claims: its methods, materials, sustainability, stock and tags (step 2).
 8. **Review designs:** one pattern and one mural, read like an uploaded design (its turn, 16-bit and transparent files). The library cards show each room with them; until then, with the checkerboard. Set them before preparing: a change later applies to rooms prepared from then on.
 9. **Prepare** photos in the Library, about $0.15 each on the shared accounts.
 
@@ -193,6 +193,13 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
   - Google Drive and Shopify per workspace, as now.
   - Library: pick the folder, the robot address with Copy, and Check, with its warning about photos outside the subfolders; changing the folder goes pick, share, check, confirm, and only then switches (above).
   - Shop names.
+  - **Shopify claims** (review, 27 Dec 2026): what the code puts on every draft today is Funky's, so each shop with Shopify sets its own, and Funky's stay as they are:
+    - the application methods, materials and sustainability ("Responsibly sourced") in the category fields, and the meta description's ending that names the methods;
+    - the stock per variant (999, as Funky prints on demand);
+    - the tags on every draft (Peel and Stick, Pre-pasted, New, Bedroom, Livingroom, Office), and the measuring guide's alt text;
+    - the shop's own names, which its text never says (only "Funky Designs" and "Etsy" are refused today), and US spelling.
+
+    Until a shop has set them, its drafts claim nothing: those fields and the ending are left out, and the stock stays the model product's. A supplier's claim on the wrong shop's products is a false one, so it's never a default.
   - Review designs: upload a pattern and a mural.
 - **Funky's names out of the code:**
   - the review screen's shop labels come from the shop names;
@@ -224,12 +231,13 @@ About 5–6 days of build in all (4–5 before the first two reviews' points). N
 | A new library takes a long time to prepare: about 20 hours for 200 photos, one at a time. That's from Phase 2's average of 6 minutes a photo (one batch of 20, 3 to 14 minutes each, mostly kie.ai's queue) | One slot is kept for short jobs, so renders, picks and Save don't wait for it (owner, 25 Dec 2026); Funky's own remaining photos take twice as long too. Not a third slot: a preparation or a full-size render takes about 2 GB, so three at once would need about 7 of the server's 8 GB |
 | Changing a library folder deletes the prepared mockups not in the new one | The app says how many and asks first |
 | Disk fills faster with more libraries. A prepared photo takes about 71 MB (Phase 2), and its AI answers are kept a second time in the cache, about 47 MB more (worked out from Phase 2's sizes, not measured on the server): about 24 GB per 200 photos. Funky's 164 photos still to prepare would take about 19 GB. 59 of 80 GB were free on 8 Dec 2026 | Check the real sizes in Settings › System before step 4. If it's tight, the cache's copies can go, as each room replays its own record. The low-disk alert (5 GB free) on `/admin` |
+| Another shop's drafts carry Funky's claims (methods, "Responsibly sourced", 999 in stock) | Each shop sets its own, and none are made until it does (step 2) |
 | Google's screens show Funky's support email and links to a new shop | The support email in "Owner's to-do"; neutral links with a domain (Google, above) before the first new workspace signs in |
 
 ## Needed from the owner
 1. ~~Your own Google account for `ADMIN_EMAILS`~~: chosen, 25 Dec 2026. Setting it on Elestio is in "Owner's to-do".
 2. **The spending cap's amounts:** how much a month for each workspace, or none, set on `/admin` once step 3 is live. Save goes through either way (owner, 18 Dec 2026).
-3. **The first new workspace:** its name, its members' Google addresses, its Etsy and Shopify shop names, and whether it wants the measuring guides. Selling on only one of Etsy and Shopify isn't in this plan; it's a small addition if they need it.
+3. **The first new workspace:** its name, its members' Google addresses, its Etsy and Shopify shop names, and whether it wants the measuring guides. If it uses Shopify: how its wallpaper goes up, what it's made of, what its supplier can back on sustainability, and its stock per variant. Selling on only one of Etsy and Shopify isn't in this plan; it's a small addition if they need it.
 4. **A domain not tied to Funky,** if the Google screens should be neutral before the new shop signs in (recommended).
 
 The things to do in Google Cloud and on Elestio are in "Owner's to-do", at the top.
