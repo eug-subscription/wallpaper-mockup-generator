@@ -90,7 +90,31 @@ def dump_of(backup: Path, folder: Path) -> Path:
         if len(dumps) != 1:
             sys.exit(f"which of these is the database? {[str(p.relative_to(inside)) for p in dumps][:20]}")
         return dump_of(dumps[0], folder)
+    if b"PostgreSQL database cluster dump" in head:
+        return one_database(backup, folder / "one.sql")
     return backup
+
+
+def one_database(cluster: Path, out: Path) -> Path:
+    """The app's database out of a dump of the whole server (pg_dumpall, as Elestio's backups are): what follows the
+    `\\connect` to it. The server's accounts and their passwords are left out."""
+    said, part, found = b"", [], []
+    with cluster.open("rb") as f:
+        for line in f:
+            if line.startswith(b"-- Dumped from database version"):
+                said = line
+            elif line.startswith(b"\\connect "):  # never in the data, where a backslash is doubled
+                part = [said]
+            elif line.startswith(b"-- PostgreSQL database dump complete"):
+                if any(x.startswith(b"CREATE TABLE public.alembic_version ") for x in part):
+                    found.append(part)
+                part = []
+            elif part:
+                part.append(line)
+    if len(found) != 1:
+        sys.exit(f"{len(found)} of the server's databases look like the app's, not one")
+    out.write_bytes(b"".join(found[0]))
+    return out
 
 
 class Postgres:

@@ -162,6 +162,20 @@ def test_the_rehearsal_asks_for_every_page(alembic, tmp_path):
     assert said["/mockups/3"]["state"] == "preparing" and said["/shopify"] == {"configured": False, "connected": False}
 
 
+def test_the_apps_database_is_taken_out_of_a_servers_dump(tmp_path):
+    """Elestio's backup is of the whole server: its accounts, and each database after a \\connect."""
+    version = "-- Dumped from database version 18.7\n"
+    end = "-- PostgreSQL database dump complete\n"
+    ours = (
+        "\\restrict x\nCREATE TABLE public.alembic_version (\n);\nCOPY public.t (a) FROM stdin;\n\\\\connect y\n\\.\n"
+    )
+    dump = tmp_path / "server.sql"
+    accounts = "--\n-- PostgreSQL database cluster dump\n--\nALTER ROLE postgres PASSWORD 'secret';\n"
+    template = f"{version}\\connect template1\nSELECT 1;\n{end}"
+    dump.write_text(f"{accounts}{template}{version}DROP DATABASE postgres;\n\\connect postgres\n{ours}{end}")
+    assert rehearse_migration.dump_of(dump, tmp_path).read_text() == version + ours
+
+
 def test_no_way_back_once_another_workspace_has_something(alembic):
     cfg, engine = alembic
     command.upgrade(cfg, "head")
