@@ -2,7 +2,7 @@
 
 Separate from the phases (owner, 18 Dec 2026). Goal: other shops sign in to the same app and make their own mockup library and products, on the same server and the same kie.ai and fal.ai accounts, without seeing anything of each other.
 
-**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. **27 Dec 2026: step 1 built and tested ([report](reports/workspaces-step-1.md)), on the branch `workspaces-step-1`, not live.** The rehearsal on a live backup passed the same day. It waits for a fresh **Back up now** and the owner's OK to push.
+**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. **27 Dec 2026: step 1 is live since 20:06 (0155cf2; [report](reports/workspaces-step-1.md)), after a rehearsal on a live backup.** Next: step 2, in a new chat; what step 1 left for it is at the end of the report.
 
 ## Owner's to-do
 Tick each one off here when it's done. Claude reminds the owner of what's open at the start of each step.
@@ -150,7 +150,7 @@ Nothing for them to do in Google Cloud. Nothing is written to their Drive until 
 Each step goes live on its own. Funky sees no change until step 2, and then only the sign-in switch above and its workspace's name in the top bar.
 
 ### Step 1: workspaces underneath (about 2½ days)
-**Built 27 Dec 2026, not live yet** ([report](reports/workspaces-step-1.md); [review](reports/workspaces-step-1-review-2026-12-27.md), every valid point fixed). Where it differs from the text below:
+**Live since 27 Dec 2026** ([report](reports/workspaces-step-1.md); [review](reports/workspaces-step-1-review-2026-12-27.md), every valid point fixed). Where it differs from the text below:
 - The daily clean-up starts one job per workspace too, rather than working across them, so a product that can't be cleared is its own shop's error. Finding the signed-in address's workspace works across them, which the list above left out.
 - Funky's saved answers are linked rather than copied (one file under two names): no time and no disk, where copying gigabytes could have kept the API from starting in time. The originals stay, as planned.
 - The errors no workspace caused have no workspace from this step. Until `/admin` has them (step 3) a platform admin still sees them under the bell, so Funky's bell is as it was. A member sees neither those nor the tracebacks.

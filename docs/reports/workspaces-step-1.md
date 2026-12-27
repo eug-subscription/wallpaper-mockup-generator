@@ -1,7 +1,7 @@
 # Workspaces, step 1: workspaces underneath (27 Dec 2026)
 
 ## Result
-**Built, tested and rehearsed on your live data, not live yet.** It's on the branch `workspaces-step-1`, not pushed. Plan: [WORKSPACES_PLAN.md](../WORKSPACES_PLAN.md).
+**Live since 27 Dec 2026, 20:06 (0155cf2).** The app was down for under a minute. You checked it signed in the same evening: the right version, 133 approved rooms, and "Drive checked just now: no changes". Plan: [WORKSPACES_PLAN.md](../WORKSPACES_PLAN.md).
 
 - **Every record belongs to a workspace.** Funky is workspace 1, with today's numbers, so every link keeps working.
 - **A workspace can't reach another's records.** The database layer hides them from every read, change and delete, whatever the code forgets to say. Lookups by number name the workspace as well.
@@ -40,16 +40,10 @@ Your backup was restored in a throwaway database on this Mac, and both versions 
 
 It covers the database, not the files on the server. The files' step ran in the container on made-up files only. The backup has been deleted.
 
-## What I need from you
-**A fresh backup and your OK to push** (below).
-
 [A second review](workspaces-step-1-review-round2-2026-12-27.md) of the fixes found nothing more.
 
-## Going live
-1. ~~On Elestio, check that `MOCKUPS_FOLDER_ID` is set on the pipeline.~~ Done, 27 Dec 2026: it's there, with the right folder. The migration reads it once.
-2. You press **Back up now** once more.
-3. With your OK, I push when nothing is preparing, rendering or saving. The gate runs, and Elestio deploys.
-4. I check the live app: links, library, products, costs, a sync.
+## Going live (done)
+`MOCKUPS_FOLDER_ID` checked, a fresh backup at 19:46, pushed at 19:47. GitHub's gate passed at 20:04, its first run with the Postgres tests: about 17 minutes. Elestio switched at 20:06.
 
 **The way back:** the downgrade on the live database first, then the last good version as a new commit. Jobs still queued by the new version would fail in the old one, so the queue should be empty then too.
 
@@ -81,5 +75,11 @@ On this Mac, `ADMIN_EMAILS` in `.env` now has your address, as the plan says: th
 
 **Left as it is:** `audit_log`, `ai_calls` and `users` have no index by workspace. At today's size it makes no difference, as the review says.
 
-## Next: step 2, about 2 days
-Sign-in for members, the first part of `/admin`, Settings per workspace, and Funky's names out of the code. I'll wait for your go-ahead.
+## For step 2 (in a new chat, owner, 27 Dec 2026)
+Sign-in for members, the first part of `/admin`, Settings per workspace, and Funky's names out of the code. What step 1 left for it:
+- **Who's asking:** `api/workspaces.py` `caller` puts every `ADMIN_EMAILS` address in Funky's workspace, and already finds a member's own from `users`. The web app still lets in only `ADMIN_EMAILS` (`web/auth.ts`, `web/proxy.ts`).
+- **A job without a workspace counts as Funky's** (`worker/jobs.py` `of_workspace`). That was for jobs queued before step 1: none are left once step 2 goes live, so it can be refused then.
+- **Funky's measuring-guide templates are still changed in the code** (`engine/guide/`), and copied over its workspace's at each start until `/admin` takes them (step 3).
+- **Funky's original files stay** (`/data/cache`, `/data/review_designs`) until step 2 is live. They can then go, with the start-up step that brings them (`bring_funkys_files`). Check first on the server that the saved answers in `workspaces/1/cache` are there: that they were linked rather than copied hasn't been looked at on the live server.
+- **The bell shows a platform admin the errors no shop caused,** with negative numbers, until `/admin` has them (step 3).
+- **The rehearsal script** (`scripts/rehearse_migration.py`) takes Elestio's backups as they are. It's written for migration 0009: change `BASE` and its checks for another.
