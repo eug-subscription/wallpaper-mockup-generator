@@ -150,7 +150,7 @@ Nothing for them to do in Google Cloud. Nothing is written to their Drive until 
 Each step goes live on its own. Funky sees no change until step 2, and then only the sign-in switch above and its workspace's name in the top bar.
 
 ### Step 1: workspaces underneath (about 2½ days)
-**Built 27 Dec 2026, not live yet** ([report](reports/workspaces-step-1.md)). Where it differs from the text below:
+**Built 27 Dec 2026, not live yet** ([report](reports/workspaces-step-1.md); [review](reports/workspaces-step-1-review-2026-12-27.md), every valid point fixed). Where it differs from the text below:
 - The daily clean-up starts one job per workspace too, rather than working across them, so a product that can't be cleared is its own shop's error. Finding the signed-in address's workspace works across them, which the list above left out.
 - Funky's saved answers are linked rather than copied (one file under two names): no time and no disk, where copying gigabytes could have kept the API from starting in time. The originals stay, as planned.
 - The errors no workspace caused have no workspace from this step. Until `/admin` has them (step 3) a platform admin still sees them under the bell, so Funky's bell is as it was. A member sees neither those nor the tracebacks.
@@ -192,6 +192,7 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 ### Step 2: sign-in, members and Settings (about 2 days)
 - **Sign-in:** platform admins and members (kept by the API; the web app still never touches the database). Membership is checked at sign-in and by the API on every request, so an address that's removed gets the sign-in page at its next click, as now. The web app doesn't ask the API again for every image.
 - **The sign-in page when access is refused:** the app sends a refused address to the sign-in page with the reason ("You no longer have access", "This workspace is paused"), and the page always opens, with Sign out and Use another account. Today the web app sends anyone it counts as signed in away from the sign-in page. Once it only sees the session cookie (valid 30 days), a removed member would bounce between the sign-in page and the app for good.
+- **A member's address is kept in lower case** as it's added, so one account can't be added twice with different capitals (the sign-in lookup already ignores them).
 - **`/admin`, first part:** Workspaces and Members. Create and rename a workspace, add and remove members (an address still in `ADMIN_EMAILS` included, for the switch), and open a workspace. Needed now for the switch in "Owner's to-do" and for this step's test workspace.
 - **Stale tabs:** every action checks the workspace its page was opened in, New product's upload and Connect Drive included, and so does every page that refreshes itself (above).
 - **Connect Drive** remembers which workspace started it, so switching workspace half-way can't attach Drive to the wrong one.

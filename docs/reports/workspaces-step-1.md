@@ -14,12 +14,12 @@ You'll see one difference: Settings › System lists a "Workspaces" folder.
 ## Numbers
 | Check | Result |
 |---|---|
-| All Python tests, on SQLite | 524 of 524 (411 before) |
-| Those that use a database, on Postgres 18 | 258 of 258 |
+| All Python tests, on SQLite | 536 of 536 (411 before) |
+| Those that use a database, on Postgres 18 | 260 of 260 |
 | API routes tested with two workspaces | 48 of 48 |
 | Background jobs tested with two workspaces | 11 of 11 |
 | The same tests with the database filter switched off | 26 of the 74 tried fail, so they do notice |
-| Rehearsal script on a made-up database | passed: 13 pages answer the same before and after, and the way back restores every record |
+| Rehearsal script on a made-up database | passed: 14 pages answer the same before and after, and the way back restores every record |
 
 - A new route or job without a two-workspace test fails the suite.
 - AI spend: none. Nothing reached Drive, Shopify, kie.ai or fal.ai.
@@ -28,14 +28,15 @@ You'll see one difference: Settings › System lists a "Workspaces" folder.
 - **The container's own start** on a data folder as the live one is laid out: healthy in 7 s, 2,001 saved answers brought over without using more disk.
 
 ## What I need from you
-**A backup of the live database.** Elestio dashboard → `mockup-generator-db` → **Backups** → **Manual local backups** → **Back up now**, then **Download**. Leave the file in Downloads and tell me its name.
+**A backup of the live database.** Elestio dashboard → `mockup-generator-db` → **Backups** → **Manual local backups** → **Back up now**, then **Download**. Best when nothing is preparing. Leave the file in Downloads and tell me its name.
 
 I restore it on this Mac in a throwaway database, run the migration, compare every record and page with today's version, run the way back, and compare again. Then I delete it.
 
 ## Going live, once the rehearsal passes
-1. You press **Back up now** once more.
-2. With your OK, I push when nothing is preparing, rendering or saving. The gate runs, and Elestio deploys.
-3. I check the live app: links, library, products, costs, a sync.
+1. **On Elestio, check that `MOCKUPS_FOLDER_ID` is still set** on the pipeline. The migration reads it once, and without it Funky's Drive check would stop without an error.
+2. You press **Back up now** once more.
+3. With your OK, I push when nothing is preparing, rendering or saving. The gate runs, and Elestio deploys.
+4. I check the live app: links, library, products, costs, a sync.
 
 **The way back:** the downgrade on the live database first, then the last good version as a new commit. Jobs still queued by the new version would fail in the old one, so the queue should be empty then too.
 
@@ -51,8 +52,21 @@ Listed under step 1 in the [plan](../WORKSPACES_PLAN.md). The two that matter:
 
 On this Mac, `ADMIN_EMAILS` in `.env` now has your address, as the plan says: the local app refuses every call without one.
 
-## Found on the way, not changed
-**Two images asked for at once can fail** when a product's small preview is missing: both write the same temporary file. The live version has this too. It hardly shows, as picking the rooms makes that preview first. A one-line fix, if you want it.
+## The review (27 Dec 2026)
+[The review](workspaces-step-1-review-2026-12-27.md) was checked point by point, each one reproduced first. No leak that can be reached today was found in it or while checking it. Fixed on the branch, each with a test that fails on the code before:
+
+| Point | What was wrong | Now |
+|---|---|---|
+| R1 | The Swap preview job, given another shop's room, would have drawn it. The API never queues that (it refuses the room), so it couldn't happen through the app | The job checks the room is its own workspace's |
+| R2 | The rehearsal called a good migration bad when a product wasn't saved yet, and stopped at a mockup being prepared. It didn't compare Settings › Shopify | Passes on a made-up database with all three |
+| R3 | An error naming a folder kept its internal number | "a folder", or "a preview" |
+| R4 | `session(True)` was taken for workspace 1. Only on SQLite: Postgres refuses it, and nothing calls it so | Refused |
+| R5 | A member whose address was stored with capitals would have been refused | Capitals don't matter |
+| R6 | The settings table's key came out as `settings_pkey1`. Harmless | Keeps its name |
+| R7 | A saved answer that failed halfway through copying left a part file; an old path in RENDER_ENGINE.md | Removed; corrected |
+| Older bug, live too | Two requests for the same missing small image could fail. In the library's thumbnails as well: 17 of 80 in a stress run | Each writes its own temporary file |
+
+**Left as it is:** `audit_log`, `ai_calls` and `users` have no index by workspace. At today's size it makes no difference, as the review says.
 
 ## Next: step 2, about 2 days
 Sign-in for members, the first part of `/admin`, Settings per workspace, and Funky's names out of the code. I'll wait for your go-ahead.
