@@ -41,7 +41,13 @@ def env(tmp_path, monkeypatch):
 
 def listing(*files):
     return [
-        {"id": i, "path": name, "md5Checksum": md5, "mimeType": "image/png", "imageMediaMetadata": {"width": 10}}
+        {
+            "id": i,
+            "path": name if "/" in name else f"For murals/{name}",
+            "md5Checksum": md5,
+            "mimeType": "image/png",
+            "imageMediaMetadata": {"width": 10},
+        }
         for i, name, md5 in files
     ]
 
@@ -253,7 +259,9 @@ def client(env, monkeypatch):
 
     monkeypatch.setattr(queue, "enqueue_prepare", enqueue)
     monkeypatch.setattr(queue, "job_status", lambda job_id: "queued")
-    c = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": "Owner@Example.com"})
+    c = TestClient(
+        app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": "Owner@Example.com"} | database.OPEN
+    )
     c.queued, c.plates = queued, plates
     return c
 
@@ -405,7 +413,7 @@ def ai_down(env, monkeypatch):
 
     def run(retries):
         monkeypatch.setattr(worker_jobs, "get_current_job", lambda: SimpleNamespace(number_of_retries=retries))
-        return worker_jobs.prepare(mid)
+        return worker_jobs.prepare(mid, workspace=1)
 
     return mid, run
 
@@ -574,7 +582,10 @@ def test_api_settings(client):
     assert client.get("/settings").json()["pattern_repeat_in"] == 28
     assert client.put("/settings", json={"pattern_repeat_in": 27.5}).json()["pattern_repeat_in"] == 27.5
     assert client.put("/settings", json={"pattern_repeat_in": 1}).status_code == 422
-    assert client.get("/settings").json() == {"pattern_repeat_in": 27.5, "auto_prepare": True, "export_format": "webp"}
+    names = {"etsy_shop_name": "Lotus Wallpapers", "shopify_shop_name": "Funky Designs"}
+    kept = {"pattern_repeat_in": 27.5, "auto_prepare": True, "export_format": "webp"} | names
+    assert client.get("/settings").json() == kept  # and not the Shopify claims, which have a page of their own
+    assert client.put("/settings", json={"etsy_shop_name": "  New   Name "}).json()["etsy_shop_name"] == "New Name"
     assert client.put("/settings", json={"export_format": "jpg"}).json()["export_format"] == "jpg"
     assert client.put("/settings", json={"export_format": "png"}).status_code == 422
 

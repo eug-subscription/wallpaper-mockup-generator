@@ -14,7 +14,7 @@ from api.main import app
 from api.models import Mockup, now
 from engine import choose as ch
 from engine.exports import CLOSE_UP_CLEAR, close_up_box
-from tests.database import OWNER
+from tests.database import OPEN, OWNER
 from tests.test_ai_clients import chat_reply, kie
 from tests.test_library import TOKEN, add, env  # noqa: F401 - env is a fixture
 
@@ -262,7 +262,7 @@ class FakeAI:
 
 @pytest.fixture
 def client(env, monkeypatch):  # noqa: F811
-    return TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": OWNER})
+    return TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": OWNER} | OPEN)
 
 
 def b64(side: int) -> str:

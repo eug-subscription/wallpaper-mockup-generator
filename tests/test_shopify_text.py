@@ -10,7 +10,11 @@ import pytest
 
 from api import shopify_text as st
 from api.settings import get_settings
+from api.shopify_claims import from_json
 from engine.ai import AIError, KieProvider
+from tests.database import FUNKYS_CLAIMS
+
+FUNKYS = from_json(FUNKYS_CLAIMS)
 
 LISTS = {
     "tags": "Abstract Art Bathroom Bedroom Bestseller Blue Livingroom Mural New Nursery Office Red Sale".split()
@@ -66,6 +70,8 @@ def facts(kind="mural", audience="any") -> dict:
         "name": "2 EV200 waves",
         "kind": kind,
         "design": {"subject": "waves", "style": ["abstract"], "audience": audience, "palette_hex": ["#0000ff"]},
+        "claims": FUNKYS,
+        "names": ["Funky Designs", "Lotus Wallpapers"],
     }
 
 
@@ -96,7 +102,7 @@ def test_us_spelling(british, us):
 
 def test_us_spelling_in_html_leaves_tags_alone():
     html = '<p class="grey">Grey <a href="/grey-wall">cosy</a></p>\n<div>Colour</div>'
-    assert st.us_spelling_html(html) == '<p class="grey">Gray <a href="/grey-wall">cozy</a></p>\n<div>Color</div>'
+    assert st.spelled_html(html, "us") == '<p class="grey">Gray <a href="/grey-wall">cozy</a></p>\n<div>Color</div>'
 
 
 def test_tidy_puts_small_things_right():
@@ -200,7 +206,7 @@ def test_a_pattern_ends_in_wallpaper():
     ],
 )
 def test_banned_words(text):
-    assert st._banned(text, "EV200")
+    assert st._banned(text, facts())
 
 
 @pytest.mark.parametrize(
@@ -219,7 +225,7 @@ def test_banned_words(text):
     ],
 )
 def test_words_that_are_fine(text):
-    assert st._banned(text, "EV200") == []
+    assert st._banned(text, facts()) == []
 
 
 def test_every_metal_is_said_to_be_printed():
@@ -250,7 +256,7 @@ def test_texts_the_shop_already_has():
         [
             {"title": "Blue  wave mural wallpaper WITH red sun", "seo": {"title": None, "description": None}},
             {"title": "x", "seo": {"title": good["seo_title"].replace("&", "and"), "description": None}},
-            {"title": "y", "seo": {"title": None, "description": st.meta_description(good["meta_sentence"])}},
+            {"title": "y", "seo": {"title": None, "description": st.meta_description(good["meta_sentence"], FUNKYS)}},
         ]
     )
     failed = check(taken=taken)
@@ -281,10 +287,12 @@ def test_the_draft_is_made_whatever_failed():
     )  # a whole word, nothing left hanging
     assert len(t["seo_title"]) <= 60 and len(t["subtitle"]) <= 70 and len(t["short_description"]) <= 190
     assert "…" not in str(t) and t["short_description"].endswith(".")
-    assert t["seo_description"].endswith(f". {st.META_ENDING}") and 120 < len(t["seo_description"]) <= 160
+    said = st.seo_description(t, FUNKYS)
+    assert said.endswith(f". {FUNKYS.meta_ending}") and 120 < len(said) <= 160
     assert t["colours"] == ["Blue", "Red", "Yellow"] and t["themes"] == ["Modern"]
-    # the rooms and colours the shop has a tag for; never a status tag, a new one or a children's one
-    assert t["tags"] == ["Abstract", "Bedroom", "Livingroom", "Office", "Blue", "Red"]
+    # the colours the shop has a tag for; never a status tag, a new one or a children's one. The shop's own are added at
+    # Save (shopify_draft.Step.set_text)
+    assert t["tags"] == ["Abstract", "Blue", "Red"]
     assert "The gold effect is part of the printed artwork." in t["paragraphs"][1]
     assert list(t["alts"]) == ["design"] and len(t["alts"]["design"]) <= 125  # the rooms' are joined at Save
     assert t["alt_names"] == NAMES[:2]  # the good ones, once each
@@ -429,8 +437,8 @@ def test_a_title_taken_since_is_asked_for_afresh(tmp_path):
     first = st.clean_text(writer.text(facts(), LISTS, NOTHING_TAKEN), LISTS, facts())
     assert first["title"] == titles[0] and len(sent) == 2
     taken = NOTHING_TAKEN | {"title": {st.norm(titles[0])}}
-    assert st.repeated(first, taken) == [titles[0]]
-    again = writer.text(facts(), LISTS, taken, instead_of=st.repeated(first, taken))
+    assert st.repeated(first, taken, FUNKYS) == [titles[0]]
+    again = writer.text(facts(), LISTS, taken, instead_of=st.repeated(first, taken, FUNKYS))
     assert again["title"] == titles[1] and again["unfixed"] == [] and len(sent) == 3
     assert "Another product in the shop already has these." in sent[2] and f"- {titles[0]}" in sent[2]
 

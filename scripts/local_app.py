@@ -17,12 +17,22 @@ REVIEW_DESIGNS = DATA / "workspaces" / str(FUNKY) / "review_designs"
 API = "http://127.0.0.1:8000"
 
 
+@lru_cache
+def funkys_tag() -> str:
+    """Funky's workspace, the oldest, as the API knows it: the review scripts work on its rooms and designs."""
+    return _ask("/me", {})["workspaces"][0]["tag"]
+
+
 def api(path: str, body: dict | None = None, timeout: float = 10) -> dict:
-    """An API answer, asked for as the first ADMIN_EMAILS address: the API refuses a call without one."""
-    if not admin_emails():
+    """An API answer in Funky's workspace, asked for as the first ADMIN_EMAILS address."""
+    return _ask(path, {"X-Workspace": funkys_tag(), "X-Tab": funkys_tag()}, body, timeout)
+
+
+def _ask(path: str, headers: dict[str, str], body: dict | None = None, timeout: float = 10) -> dict:
+    if not admin_emails():  # the API refuses a call without one
         sys.exit("ADMIN_EMAILS is empty in .env: put any address there, then run `make dev` again")
     token = get_settings().internal_api_token.get_secret_value()
-    headers = {"Authorization": f"Bearer {token}", "X-User-Email": admin_emails()[0]}
+    headers = headers | {"Authorization": f"Bearer {token}", "X-User-Email": admin_emails()[0]}
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(API + path, data=data, headers=headers | {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:

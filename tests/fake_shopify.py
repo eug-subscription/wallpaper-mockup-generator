@@ -383,7 +383,7 @@ class FakeShop:
         by_id = {x["id"]: x for x in self.products[id]["variants"]}
         for change in v:
             by_id[change["id"]]["sku"] = change["inventoryItem"]["sku"]
-            by_id[change["id"]]["tracked"] = change["inventoryItem"]["tracked"]
+            by_id[change["id"]] |= {k: v for k, v in change["inventoryItem"].items() if k == "tracked"}
         return {"productVariantsBulkUpdate": {"userErrors": []}}
 
     def op_SetMetafields(self, m):

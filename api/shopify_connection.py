@@ -16,6 +16,7 @@ from api.models import ShopifyConnection, now
 from api.settings import get_settings
 from api.shopify import Shopify, ShopifyError, ShopifyUnavailable, store_domain
 from api.shopify_draft import NO_FIXED_TEXT, admin_url, connection, lost_text, split_description
+from api.workspaces import shown_as
 
 KINDS = {"mural": "Mural", "pattern": "Pattern"}  # each kind's model, and the product type it should have
 # what the app needs; a write scope includes its read scope, and Shopify's token lists only the write one
@@ -267,6 +268,6 @@ def view(db: Session) -> dict:
         "materials": conn.materials_json,
         "check": conn.check_json,
         "checked_at": conn.checked_at.isoformat() if conn.checked_at else None,
-        "connected_by": conn.connected_by,
+        "connected_by": shown_as(db, conn.connected_by),
         "connected_at": conn.connected_at.isoformat() if conn.connected_at else None,
     }

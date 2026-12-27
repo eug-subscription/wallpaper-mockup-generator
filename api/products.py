@@ -12,7 +12,6 @@ the workspace's session, or for the worker's own its workspace (`ws`); what goes
 (api/models.py Numbered), in file names too.
 """
 
-import io
 import json
 import logging
 import os
@@ -25,14 +24,14 @@ from typing import Any
 
 import cv2
 import numpy as np
-from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api import alt_tails, choose, shopify_draft, shopify_text
-from api.db import by_number, get_setting, session, tag_of
+from api.db import by_number, get_setting, session, tag_of, workspace_of
+from api.design_files import MAX_BYTES, SUFFIXES, read_design
 from api.drive_write import DriveWriteError, DriveWriter, decrypt
-from api.models import AuditLog, DriveConnection, Mockup, Product, Render, now
+from api.models import AuditLog, DriveConnection, Mockup, Product, Render, Workspace, now
 from api.settings import get_settings
 from api.storage import (
     PREVIEW_SIDE,
@@ -44,6 +43,7 @@ from api.storage import (
     scratch,
     without_folders,
 )
+from api.workspaces import shown_as
 from engine import qa
 from engine.exports import (
     ETSY_SHAPES,
@@ -61,15 +61,13 @@ from engine.exports import (
     shape_of,
 )
 from engine.guide import measure_guide
-from engine.imaging import decode, resize_long_side
+from engine.imaging import resize_long_side
 from engine.render import render
 from engine.render.view import WHOLE, load_view, view_size
 
 log = logging.getLogger(__name__)
 
 KINDS = ("mural", "pattern")
-DESIGN_SUFFIXES = {".jpg": ".jpg", ".jpeg": ".jpg", ".png": ".png", ".webp": ".webp"}
-MAX_DESIGN_BYTES = 200 * 1024 * 1024
 # New product can turn the design in quarter turns (owner, 10 Dec 2026). The file stays as uploaded and the turn is
 # applied as it's read: a quarter turn moves pixels without resampling them.
 ROTATIONS = {0: None, 90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
@@ -183,9 +181,9 @@ def create_product(
     if rotation not in ROTATIONS:
         raise ProductError("the design can only be turned by 90, 180 or 270 degrees")
     sku, name = _names(sku, name)
-    if len(data) > MAX_DESIGN_BYTES:
-        raise ProductError(f"the design is over {MAX_DESIGN_BYTES // 2**20} MB")
-    suffix = DESIGN_SUFFIXES.get(Path(filename).suffix.lower())
+    if len(data) > MAX_BYTES:
+        raise ProductError(f"the design is over {MAX_BYTES // 2**20} MB")
+    suffix = SUFFIXES.get(Path(filename).suffix.lower())
     if suffix is None:
         raise ProductError("the design must be a JPG, PNG or WebP file")
     try:
@@ -217,50 +215,6 @@ def create_product(
     p.design_file = str((folder / f"design{suffix}").relative_to(data_dir))
     audit(db, user, "product.create", "product", p.id, sku=sku, name=name, kind=kind, size=[w, h], rotation=rotation)
     return p
-
-
-# a file's EXIF orientation (2–8) as the flips and quarter turns that show it upright, as a browser does
-EXIF_TURNS = {
-    2: lambda a: a[:, ::-1],
-    3: lambda a: a[::-1, ::-1],
-    4: lambda a: a[::-1],
-    5: lambda a: a.swapaxes(0, 1),
-    6: lambda a: cv2.rotate(a, cv2.ROTATE_90_CLOCKWISE),
-    7: lambda a: a.swapaxes(0, 1)[::-1, ::-1],
-    8: lambda a: cv2.rotate(a, cv2.ROTATE_90_COUNTERCLOCKWISE),
-}
-
-
-def read_design(data: bytes) -> np.ndarray:
-    """A design file's pixels as 8-bit BGR, as a browser shows the file (11 Dec 2026, codebase review P4, P5): a 16-bit
-    PNG brought to 8 bits (every step after assumes 8, so its renders came out white or garbled), grey as colour,
-    transparency over white, and the file's EXIF orientation applied (OpenCV ignores it when reading a file as it is,
-    so renders used a phone photo unturned while New product showed and measured it turned). Only flips and quarter
-    turns, as the browser makes them (non-negotiable 1). Raises ValueError for a file that isn't an image."""
-    img = decode(data, cv2.IMREAD_UNCHANGED)
-    if img.dtype == np.uint16:
-        img = cv2.convertScaleAbs(img, alpha=1 / 257)
-    if img.ndim == 2:
-        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-    elif img.shape[2] == 4:
-        a = img[..., 3:].astype(np.float32) / 255
-        img = (img[..., :3] * a + 255 * (1 - a)).astype(np.uint8)
-    turn = EXIF_TURNS.get(_orientation(data))
-    return img if turn is None else np.ascontiguousarray(turn(img))
-
-
-def _orientation(data: bytes) -> int:
-    """The file's EXIF orientation, read from its header only (Pillow's getexif would decode a PNG's pixels to look
-    further). 1, shown as stored, when there's none or it can't be read."""
-    try:
-        raw = Image.open(io.BytesIO(data)).info.get("exif")
-        if not raw:
-            return 1
-        exif = Image.Exif()
-        exif.load(raw)
-        return int(exif.get(0x0112, 1))
-    except Exception:
-        return 1
 
 
 def load_design(data_dir: Path, p: Product) -> np.ndarray:
@@ -883,18 +837,18 @@ def request_full(db: Session, render_id: int) -> tuple[int, int] | None:
 # --- Views for the API -------------------------------------------------------------------------------------------
 
 
-def product_summary(p: Product, renders: list[Render], tag: str) -> dict:
+def product_summary(db: Session, p: Product, renders: list[Render]) -> dict:
     count = lambda f: sum(1 for r in renders if f(r))  # noqa: E731
     folder = (p.drive_json or {}).get("folder_id")
     return {
         "id": p.number,
-        "tag": tag,  # its workspace's, in its images' addresses
+        "tag": tag_of(db),  # its workspace's, in its images' addresses
         "sku": p.sku,
         "name": p.name,
         "kind": p.kind,
         "status": p.status,
         "error": without_folders(get_settings().data_dir, p.error),
-        "created_by": p.created_by,
+        "created_by": shown_as(db, p.created_by),
         "created_at": p.created_at.isoformat() if p.created_at else None,
         "saved_at": p.saved_at.isoformat() if p.saved_at else None,
         "cleared_at": p.cleared_at.isoformat() if p.cleared_at else None,
@@ -982,7 +936,8 @@ def product_view(db: Session, product_id: int) -> dict:
     renders = renders_of(db, product_id)
     lead = lead_id(renders)
     rooms = _rooms(db, renders)
-    return product_summary(p, renders, tag_of(db)) | {
+    ws = db.get(Workspace, workspace_of(db))
+    return product_summary(db, p, renders) | {
         "repeat_in": p.repeat_in,
         "design": p.design_json,
         "design_size": [p.design_w, p.design_h],
@@ -992,6 +947,7 @@ def product_view(db: Session, product_id: int) -> dict:
         "gaps": p.gaps_json,
         # per shop with a measuring guide, whether it's in Drive; None when the product has none to show
         "guides": guides_shown(p),
+        "shops": {"etsy": ws.etsy_shop_name, "shopify": ws.shopify_shop_name},  # the names on them
         "renders": [render_view(db, p, r, renders, lead, rooms.get(r.mockup_id)) for r in renders],
         # the Shopify draft: its link in the admin, its last error, and whether Save has Shopify work left
         "shopify": shopify_draft.view(p, renders, shopify_draft.connection(db)),
@@ -1018,7 +974,7 @@ def list_products(db: Session, q: str = "") -> list[dict]:
     if rows:
         for r in db.execute(select(Render.product_id, Render.status, Render.decision)):
             renders.setdefault(r.product_id, []).append(r)
-    return [product_summary(p, renders.get(p.id, []), tag_of(db)) for p in rows]
+    return [product_summary(db, p, renders.get(p.id, [])) for p in rows]
 
 
 # --- Save --------------------------------------------------------------------------------------------------------

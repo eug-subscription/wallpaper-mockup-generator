@@ -33,7 +33,7 @@ def load_service_account(settings: Settings) -> dict:
         return json.loads(base64.b64decode(b64))
     path = Path(settings.google_application_credentials)
     if not path.is_file():
-        raise FileNotFoundError(f"service-account key not found at {path} (see HANDOVER §11 A4)")
+        raise FileNotFoundError("the key of the account that reads library folders isn't on the server")
     return json.loads(path.read_text())
 
 
@@ -91,6 +91,16 @@ class DriveReader:
     def download(self, file_id: str) -> bytes:
         """A file's bytes (read-only scope: this can't change anything in Drive)."""
         return self._request("GET", f"{API}/files/{file_id}", params={"alt": "media"}).content
+
+    def folder(self, folder_id: str) -> dict | None:
+        """A folder's id and name, or None when it isn't shared with this account (Drive says 404, as for none)."""
+        params = {"fields": "id, name, mimeType, trashed", "supportsAllDrives": "true"}
+        try:
+            return self._request("GET", f"{API}/files/{folder_id}", params=params).json()
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                return None
+            raise
 
     def list_files(self, folder_id: str, recursive: bool = True) -> list[dict]:
         """All files under a folder (not folders themselves). Each gets a 'path' relative to the folder."""

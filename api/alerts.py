@@ -26,7 +26,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from api.db import every_workspace
-from api.models import FUNKY, Alert, Mockup, Product, Render, now
+from api.models import Alert, Mockup, Product, Render, now
 from api.settings import get_settings
 from api.storage import without_folders
 
@@ -166,9 +166,8 @@ def describe_job(db: Session, func_name: str, args: tuple, meta: dict | None = N
 
 
 def workspace_of_job(name: str, kwargs: dict | None) -> int | None:
-    """The workspace a job ran in (api/queue.py gives it): none for those that are no workspace's own, and Funky's for
-    one queued before workspaces."""
-    return None if name in SERVER_JOBS else (kwargs or {}).get("workspace", FUNKY)
+    """The workspace a job ran in (api/queue.py gives it): none for those that are no workspace's own."""
+    return None if name in SERVER_JOBS else (kwargs or {}).get("workspace")
 
 
 def job_key(name: str, args: tuple, exc: str) -> str:
@@ -307,9 +306,9 @@ def listing(db: Session, limit: int = 50, admin: bool = False) -> dict[str, Any]
     return {"unread": unread, "alerts": [row(a, admin) for a in rows]}
 
 
-def mark_seen(db: Session, numbers: list[int], admin: bool = False) -> int:
+def mark_seen(db: Session, numbers: list[int], admin: bool = False, member: bool = True) -> int:
     """Mark read the alerts the bell's panel showed, by the numbers it has them by (it used to mark every unread one,
-    shown or not)."""
+    shown or not). The workspace's own only when a `member` looked: a platform admin's look leaves them unread."""
 
     def mark(on: Session, *which) -> int:
         return on.execute(update(Alert).where(*which, Alert.seen_at.is_(None)).values(seen_at=now())).rowcount
@@ -318,6 +317,6 @@ def mark_seen(db: Session, numbers: list[int], admin: bool = False) -> int:
     if admin and (server_ids := [-n for n in numbers if n < 0]):
         with every_workspace("admin") as server:
             seen += mark(server, Alert.workspace_id.is_(None), Alert.id.in_(server_ids))
-    if own := [n for n in numbers if n > 0]:
+    if member and (own := [n for n in numbers if n > 0]):
         seen += mark(db, Alert.number.in_(own))
     return seen

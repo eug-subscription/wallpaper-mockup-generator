@@ -261,7 +261,9 @@ def test_balance_is_cached(env, monkeypatch):
 
 
 def test_costs_route(env):
-    client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": database.OWNER})
+    client = TestClient(
+        app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": database.OWNER} | database.OPEN
+    )
     r = client.get("/costs", params={"period": "30d"})
     assert r.status_code == 200 and r.json()["period"] == "30d"
     assert client.get("/costs", params={"period": "year"}).status_code == 422

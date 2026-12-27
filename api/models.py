@@ -46,6 +46,10 @@ class Workspace(Base):
     # in its images' addresses, which the browser keeps for a year: random, so it says nothing of other workspaces
     tag: Mapped[str] = mapped_column(String(32), unique=True, default=lambda: secrets.token_hex(8))
     library_folder_id: Mapped[str | None] = mapped_column(String(128))  # its room photos in Drive; None: not picked
+    library_folder_name: Mapped[str | None] = mapped_column(String(400))  # None for Funky's until it's checked
+    # the folder picked to be the library next: nothing uses it until it's checked and confirmed (api/library_folder.py)
+    new_folder_id: Mapped[str | None] = mapped_column(String(128))
+    new_folder_name: Mapped[str | None] = mapped_column(String(400))
     etsy_shop_name: Mapped[str] = mapped_column(String(200), default="")
     shopify_shop_name: Mapped[str] = mapped_column(String(200), default="")
     spending_cap_usd: Mapped[float | None]  # a month, on AI; None: no limit (step 3)
@@ -78,8 +82,9 @@ class Numbered(Owned):
 
 
 class User(Owned, Base):
-    """A member: a Google account that signs in to one workspace (step 2 adds them on /admin). ADMIN_EMAILS' accounts
-    aren't here."""
+    """A member: a Google account that signs in to one workspace, added by the platform admin on /admin, its address in
+    lower case. One taken out stays with `active` off, so what they did still shows their name (api/workspaces.py
+    `shown_as`). ADMIN_EMAILS' accounts are here only when they're members too."""
 
     __tablename__ = "users"
 

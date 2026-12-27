@@ -12,8 +12,9 @@ It runs after Drive, never before, and a Shopify failure never undoes Drive. Eac
 3. the model's values replaced: description (the text's paragraphs before the model's fixed blocks), tags, SEO and the
    URL handle;
    SKUs; metafields (short description, subtitle, colour, theme; application methods, materials and sustainability,
-   the same on every product; the model's design values and any review metafields removed); out of any manual
-   collection; 999 in stock a variant at the model's location; on the model's sales channels;
+   the same on every product, as the shop has set them; the model's design values and any review metafields removed);
+   out of any manual collection; the shop's stock a variant at the model's location; on the model's sales channels.
+   What the shop hasn't set, its drafts don't claim (api/shopify_claims.py);
 4. the images: rooms, the design on its own and the measuring guide uploaded from the server, the materials guide
    attached from the shop's Files, then moved into place (the first room, the design, the materials guide, the
    measuring guide, the other rooms). A room's alt text is one of the design's names and the room's own ending
@@ -41,18 +42,21 @@ from api import alt_tails, queue
 from api.db import session
 from api.models import Product, Render, ShopifyConnection, now
 from api.shopify import Shopify, ShopifyError, ShopifyUnavailable
+from api.shopify_claims import NEUTRAL_GUIDE_ALT, claims_of, own_names
 from api.shopify_text import (
     DESIGN,
-    GUIDE_ALT,
-    SHOP_WIDE_TAGS,
+    KIND_TAGS,
     clean_text,
+    every_draft_tags,
     handle,
     picks,
     repeated,
     room_alts,
+    seo_description,
+    spelled,
+    spelled_html,
     still_wrong,
     taken_by,
-    us_spelling_html,
 )
 from api.storage import export_dir
 from engine.ai import AIError
@@ -60,7 +64,6 @@ from engine.ai import AIError
 log = logging.getLogger(__name__)
 
 REVIEW_NAMESPACES = ("reviews", "loox")  # Shopify's own and Loox's: never on a new product
-STOCK = 999  # printed on demand (owner, 19 Dec 2026)
 # metafields: (namespace, key, type); the category ones point at the shop's entries of a metaobject type
 SHORT_DESCRIPTION = ("custom", "product_short_description", "multi_line_text_field")
 SUBTITLE = ("descriptors", "subtitle", "single_line_text_field")
@@ -76,13 +79,9 @@ ENTRY_TYPES = {
     "materials": "shopify--material",
     "sustainability": "shopify--sustainability",
 }
-# The same on every product (owner, 19 Dec 2026), by the names the shop's own entries have. One it hasn't is left out,
-# as the app can't make entries; others it has, such as Other, aren't used. "Requires paste" is Shopify's own term.
-ON_EVERY_PRODUCT = {
-    "methods": (METHOD, ("Peel & stick", "Pre-pasted", "Vinyl", "Traditional", "Requires paste")),
-    "materials": (MATERIAL, ("Polyester", "Vinyl", "Paper")),
-    "sustainability": (SUSTAINABILITY, ("Responsibly sourced",)),
-}
+# The same on every product: what the shop claims (api/shopify_claims.py), by the names its own entries have. One it
+# hasn't is left out, as the app can't make entries
+ON_EVERY_PRODUCT = {"methods": METHOD, "materials": MATERIAL, "sustainability": SUSTAINABILITY}
 # the images that aren't rooms, by their key in shopify_json's media (rooms are "01"…"10", by slot), with DESIGN
 MATERIALS, GUIDE = "materials", "guide"
 FIXED = (DESIGN, MATERIALS, GUIDE)
@@ -268,9 +267,11 @@ def gets_draft(p: Product, conn: ShopifyConnection | None) -> bool:
     return sj["store"] == conn.store if sj.get("store") else not (p.drive_json or {}).get("folder_id")
 
 
-def facts_of(p: Product) -> dict:
-    """What the text is written from: only what the app knows (SHOPIFY_PLAN.md, "How it works" 1)."""
-    return {"number": p.number, "sku": p.sku, "name": p.name, "kind": p.kind, "design": p.design_json or {}}
+def facts_of(db, p: Product) -> dict:
+    """What the text is written from: only what the app knows (SHOPIFY_PLAN.md, "How it works" 1). With what its shop
+    says on every draft, and its shop's names, which the text never says."""
+    facts = {"number": p.number, "sku": p.sku, "name": p.name, "kind": p.kind, "design": p.design_json or {}}
+    return facts | {"claims": claims_of(db), "names": own_names(db)}
 
 
 def shop_lists(shop: Shopify) -> dict:
@@ -292,8 +293,9 @@ def texts_taken(ws: int, shop: Shopify, product_id: int) -> dict[str, set[str]]:
             select(Product.shopify_json).where(Product.id != product_id, Product.cleared_at.is_(None))
         ).scalars()
         texts = [sj["text"] for sj in rows if sj and sj.get("text") and not sj.get("product_id")]
+        claims = claims_of(db)
     unsaved = [
-        {"title": t["title"], "seo": {"title": t.get("seo_title"), "description": t.get("seo_description")}}
+        {"title": t["title"], "seo": {"title": t.get("seo_title"), "description": seo_description(t, claims)}}
         for t in texts
     ]
     return taken_by(shop.pages(TEXTS, {}, ["products"]) + unsaved)
@@ -382,7 +384,7 @@ def write_text(ws: int, product_id: int, client_for: Callable[[ShopifyConnection
     its lists and titles, and nothing is written there). `store` stays unset: Save sets it."""
     with session(ws) as db:
         p, conn = db.get(Product, product_id), connection(db)
-        facts = facts_of(p)
+        facts = facts_of(db, p)
     shop = client_for(conn)
     lists = shop_lists(shop)
     taken = texts_taken(ws, shop, product_id)
@@ -434,7 +436,7 @@ def run(
             ws,
             product_id,
             sj,
-            facts_of(p),
+            facts_of(db, p),
             keys,
             files,
             (conn.models_json.get(p.kind) or {}) | {"read": read},
@@ -471,6 +473,7 @@ class Step:
 
     def __init__(self, ws, product_id, sj, facts, keys, files, model, materials_id, writer, tails, sleep):
         self.ws, self.product_id, self.sj, self.facts = ws, product_id, sj, facts
+        self.claims = facts["claims"]
         self.keys, self.files = keys, files
         self.model_ref, self.materials_id, self.writer, self.sleep = model, materials_id, writer, sleep
         self.tails = tails  # the room photos' alt-text endings, by slot
@@ -598,7 +601,7 @@ class Step:
         if text and any(self.sj.get(k) for k in ("product_id", "copy", "remade_at")):
             return
         taken = texts_taken(self.ws, self.shop, self.product_id)
-        clash = repeated(text, taken) if text else []
+        clash = repeated(text, taken, self.claims) if text else []
         if not text or clash:
             raw = self.writer.text(self.facts, self.lists, taken, instead_of=clash)
             self.record(text=clean_text(raw, self.lists, self.facts, taken))
@@ -678,15 +681,18 @@ class Step:
         return None
 
     def set_text(self) -> None:
-        """Description, tags, SEO and URL handle: the text's paragraphs before the model's fixed blocks, the model's
-        shop-wide tags and the text's, its SEO title and description, and the handle from the title."""
+        """Description, tags, SEO and URL handle: the text's paragraphs before the model's fixed blocks; the text's
+        tags, the shop's own for every draft and the model's that say what it is; its SEO title and description, with
+        the shop's ending; and the handle from the title."""
         text = self.sj["text"]
         got = self.shop.query(DRAFT_TEXT, {"id": self.draft})["product"]
         body = "".join(paragraph_html(x) for x in text.get("paragraphs", [])) + fixed_blocks(got["descriptionHtml"])
-        body = us_spelling_html(body)  # the fixed blocks too: US spelling on everything sent (owner, 19 Dec 2026)
+        if self.claims.spelling:  # the fixed blocks too: everything sent in the shop's spelling (owner, 19 Dec 2026)
+            body = spelled_html(body, self.claims.spelling)
         # kept text can be older than the shop's list: a tag gone from it since would be made anew
-        tags = {t for t in got["tags"] if t in SHOP_WIDE_TAGS} | set(picks(text.get("tags"), self.lists["tags"]))
-        seo = {"title": text.get("seo_title", ""), "description": text.get("seo_description", "")}
+        own = picks([*(text.get("tags") or []), *every_draft_tags(self.facts)], self.lists["tags"])
+        tags = {t for t in got["tags"] if t in KIND_TAGS} | set(own)
+        seo = {"title": text.get("seo_title", ""), "description": seo_description(text, self.claims)}
         change = {"id": self.draft, "descriptionHtml": body, "tags": sorted(tags), "seo": seo}
         try:
             own = change | {"handle": handle(text["title"])}
@@ -701,17 +707,17 @@ class Step:
         self.record(handle=done["product"]["handle"])
 
     def set_skus(self) -> None:
-        """The product's SKU on every variant, with its stock tracked (owner, 19 Dec 2026)."""
+        """The product's SKU on every variant, with its stock tracked when the shop sets one (owner, 19 Dec 2026)."""
         variants = self.shop.pages(VARIANTS, {"id": self.draft}, ["product", "variants"])
-        item = {"sku": self.facts["sku"], "tracked": True}
+        item = {"sku": self.facts["sku"]} | ({} if self.claims.stock is None else {"tracked": True})
         for i in range(0, len(variants), CHUNK):
             chunk = [{"id": v["id"], "inventoryItem": item} for v in variants[i : i + CHUNK]]
             self.shop.mutate(SKUS, {"id": self.draft, "v": chunk})
 
     def set_metafields(self) -> None:
         """Short description, subtitle, colour and theme from the text (removed when it has none, so the model's don't
-        stay), the application methods, materials and sustainability every product has (owner), review metafields
-        removed."""
+        stay), the application methods, materials and sustainability the shop has on every product, none where it has
+        set none, and review metafields removed."""
         text, lists = self.sj["text"], self.lists
         present = {
             (m["namespace"], m["key"])
@@ -733,8 +739,10 @@ class Step:
         value(SUBTITLE, text.get("subtitle", ""))
         value(COLOUR, refs(text.get("colours"), lists["colours"]))
         value(THEME, refs(text.get("themes"), lists["themes"]))
-        for name, (spec, labels) in ON_EVERY_PRODUCT.items():
-            if ids := refs(labels, lists[name]):  # with none of them in the shop, the copy keeps the model's
+        for name, spec in ON_EVERY_PRODUCT.items():
+            labels = getattr(self.claims, name)
+            ids = refs(labels, lists[name])
+            if ids or not labels:  # with none of those set in the shop, the copy keeps the model's
                 value(spec, ids)
         drop += [{"ownerId": self.draft, "namespace": ns, "key": key} for ns, key in present if ns in REVIEW_NAMESPACES]
         for i in range(0, len(put), 25):
@@ -751,8 +759,12 @@ class Step:
             self.shop.mutate(UPDATE, {"p": {"id": self.draft, "collectionsToLeave": manual}})
 
     def set_stock(self) -> None:
-        """999 a variant at the model's location (by ID; a variant not stocked there is stocked first). Always set,
-        though the copy kept the model's on the dev store: Shopify doesn't say it does."""
+        """The shop's stock a variant at the model's location (by ID; a variant not stocked there is stocked first).
+        Always set when the shop has one, though the copy kept the model's on the dev store: Shopify doesn't say it
+        does. Without one, the draft keeps the model's."""
+        stock = self.claims.stock
+        if stock is None:
+            return
         location = self.model["location"]
         variants = self.shop.pages(STOCK_LEVELS, {"id": self.draft, "loc": location}, ["product", "variants"])
         for v in variants:
@@ -762,9 +774,9 @@ class Step:
         for i in range(0, len(items), CHUNK):
             chunk = items[i : i + CHUNK]
             # the same lines always get the same key, so a call sent again is done once (required from 2026-07)
-            key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{self.draft}|{location}|{STOCK}|{','.join(chunk)}"))
+            key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{self.draft}|{location}|{stock}|{','.join(chunk)}"))
             quantities = [
-                {"inventoryItemId": item, "locationId": location, "quantity": STOCK, "changeFromQuantity": None}
+                {"inventoryItemId": item, "locationId": location, "quantity": stock, "changeFromQuantity": None}
                 for item in chunk
             ]
             payload = {
@@ -792,6 +804,7 @@ class Step:
             return
         tails = {slot_key(slot): tail for slot, tail in self.tails([int(k) for k in new]).items()}
         names = text.get("alt_names")
+        tails = {k: spelled(tail, self.claims.spelling) for k, tail in tails.items()}  # a room's is written in US
         made = room_alts(names, tails, alts) if names else self.writer.alts(self.facts, text, tails)
         self.record(text=text | {"alts": alts | made})
 
@@ -799,7 +812,7 @@ class Step:
         """Each saved image not yet on the draft: uploaded from the server and attached with its alt text (never
         productSet, which would remove the others), or the materials guide attached from the shop's Files."""
         media = dict(self.sj.get("media") or {})
-        alts = (self.sj["text"].get("alts") or {}) | {GUIDE: GUIDE_ALT}
+        alts = (self.sj["text"].get("alts") or {}) | {GUIDE: self.claims.guide_alt or NEUTRAL_GUIDE_ALT}
         lost = self.sj.get("pending_media")
         if lost:  # an attach whose answer was lost: if exactly one image came since, it's that one
             new = [m for m in self.media_ids() if m not in lost["before"] and m not in media.values()]

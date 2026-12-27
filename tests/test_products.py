@@ -26,6 +26,7 @@ from api.settings import get_settings
 from engine import choose as ch
 from engine.ai import AIError
 from engine.template import Template
+from tests import database
 from tests.test_library import TOKEN, add, env  # noqa: F401 - env is a fixture
 from worker import jobs
 
@@ -157,23 +158,17 @@ def app_env(env, monkeypatch):  # noqa: F811
     with dbmod.session(1) as s:
         for mid, r in rooms.items():
             s.get(Mockup, mid).descriptor_json = {"room": r}
-    client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": "owner@example.com"})
+    client = TestClient(
+        app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": "owner@example.com"} | database.OPEN
+    )
 
     def run():
         while jobs_queued:
             job = jobs_queued.pop(0)
-            if job[0] == "select":
-                jobs.select_product(job[1])
-            elif job[0] == "render":
-                jobs.render_slot(*job[1:])
-            elif job[0] == "try":
-                jobs.try_room(*job[1:])
-            elif job[0] == "text":
-                jobs.write_text(job[1])
-            elif job[0] == "squares":
-                jobs.describe_squares(job[1])
-            else:
-                jobs.save_product(job[1])
+            name = {"select": "select_product", "render": "render_slot", "try": "try_room", "text": "write_text"}
+            name |= {"squares": "describe_squares", "save": "save_product"}
+            args = job[1:] if job[0] in ("render", "try") else job[1:2]
+            getattr(jobs, name[job[0]])(*args, workspace=1)
 
     return client, run, data_dir, ai, key
 
@@ -388,7 +383,7 @@ def test_try_again_after_picking_failed(app_env):
     with pytest.raises(AIError):
         run()
     jobs.on_select_failure(
-        SimpleNamespace(args=[pid], kwargs={}), None, AIError, AIError("chat failed on every model"), None
+        SimpleNamespace(args=[pid], kwargs={"workspace": 1}), None, AIError, AIError("chat failed on every model"), None
     )
     p = client.get(f"/products/{pid}").json()
     assert p["status"] == "failed" and p["error"].startswith("Picking the rooms failed") and not p["renders"]

@@ -19,8 +19,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api import alt_tails
-from api.choose import describe_room, find_subjects
+from api.choose import describe_room, find_subjects, kinds_of
 from api.db import session
+from api.design_files import read_design
 from api.models import Mockup, now
 from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir, review_designs, scratch
 from engine import qa
@@ -46,6 +47,7 @@ class SyncResult:
     renamed: int = 0
     removed: int = 0
     restored: int = 0
+    outside: int = 0  # photos in none of the subfolders rooms are picked from
     to_prepare: dict[int, int] = field(default_factory=dict)  # each one's number, by its internal id
     removed_ids: list[int] = field(default_factory=list)  # their files go too (worker.jobs.sync_drive)
 
@@ -54,21 +56,38 @@ class SyncResult:
         return {k: v for k, v in self.__dict__.items() if k not in lists} | {"to_prepare": len(self.to_prepare)}
 
 
+def is_photo(f: dict) -> bool:
+    return f.get("mimeType", "").startswith("image/")
+
+
+def usable_from(path: str) -> bool:
+    """Whether a photo is in a folder rooms are picked from ("For murals", "For patterns", "Universal")."""
+    return bool(kinds_of(path))
+
+
 def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResult:
     """Bring the workspace's mockups in line with a listing of its library folder (DriveReader.list_files). Returns
     what to prepare:
     new files when auto_prepare is on; changed files and templates of an older version when they'd been prepared.
     Mockups whose photo is gone from Drive are deleted (owner, 8 Dec 2026), except while one is preparing (next
-    sync), and never on an empty listing (the folder unshared by mistake)."""
+    sync), and never on an empty listing (the folder unshared by mistake).
+
+    A photo outside the subfolders rooms are picked from isn't taken in, and one not prepared yet goes when it's moved
+    out of them: preparing it would cost money, and it would never be picked. A prepared one stays, as it can be moved
+    back (WORKSPACES_PLAN.md, step 2)."""
     r = SyncResult()
-    images = [f for f in files if f.get("mimeType", "").startswith("image/")]
+    images = [f for f in files if is_photo(f)]
     r.listed = len(images)
+    r.outside = sum(not usable_from(f["path"]) for f in images)
     known = {m.drive_file_id: m for m in db.scalars(select(Mockup))}
     seen = set()
     for f in images:
-        seen.add(f["id"])
         meta = f.get("imageMediaMetadata") or {}
         m = known.get(f["id"])
+        usable = usable_from(f["path"])
+        if not usable and (m is None or (m.state == "new" and m.template_dir is None)):
+            continue
+        seen.add(f["id"])
         if m is None:
             m = Mockup(
                 drive_file_id=f["id"],
@@ -99,7 +118,7 @@ def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResu
             m.fix_json = m.fixed_by = m.fixed_at = None
             m.approved_by = m.approved_at = None
             r.changed += 1
-            if was_prepared:
+            if was_prepared and usable:
                 db.flush()
                 r.to_prepare[m.id] = m.number
     if images:
@@ -111,7 +130,8 @@ def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResu
     db.flush()
     todo = select(Mockup.id, Mockup.number).where(Mockup.in_drive)
     if auto_prepare:
-        r.to_prepare |= {i: n for i, n in db.execute(todo.where(Mockup.state == "new"))}
+        new = db.execute(select(Mockup.id, Mockup.number, Mockup.name).where(Mockup.in_drive, Mockup.state == "new"))
+        r.to_prepare |= {i: n for i, n, name in new if usable_from(name)}
     older = todo.where(Mockup.state.in_(PREPARED), Mockup.template_version < TEMPLATE_VERSION)
     r.to_prepare |= {i: n for i, n in db.execute(older)}
     r.to_prepare = dict(sorted(r.to_prepare.items()))
@@ -187,7 +207,7 @@ def _review_renders(tmp: Path, p, designs: dict[str, list[Path]], mockup_id: int
         if not paths:
             continue
         path = paths[mockup_id % len(paths)]
-        r = render(p.plate, p.template, decode(path.read_bytes()), kind)
+        r = render(p.plate, p.template, read_design(path.read_bytes()), kind)
         result = qa.check(p.plate, p.template, r, kind)
         _jpg(tmp / f"preview_{kind}.jpg", r.image, PREVIEW_SIDE)
         cv2.imwrite(str(tmp / f"render_{kind}.jpg"), r.image, [cv2.IMWRITE_JPEG_QUALITY, 90])

@@ -20,8 +20,9 @@ from api.models import Alert, Mockup, Product, Render, ShopifyConnection, now
 from api.settings import get_settings
 from api.shopify import Shopify, ShopifyError, ShopifyUnavailable, ShopifyUnknown, store_domain
 from api.shopify_draft import DESIGN, GUIDE, MATERIALS, fixed_blocks, placement, sequence
-from api.shopify_text import GUIDE_ALT, META_ENDING, copy_provider
+from api.shopify_text import copy_provider
 from engine.ai import AIUnavailable
+from tests.database import FUNKYS_CLAIMS
 from tests.fake_shopify import FIXED, LOCATION, PUBLICATIONS, STORE, FakeShop
 from tests.test_library import env  # noqa: F401 - a fixture
 from tests.test_products import FakeDrive, app_env, connect_drive, new_product  # noqa: F401 - app_env is a fixture
@@ -261,7 +262,10 @@ def test_first_save_makes_a_draft(shop):
         body.endswith("</p>" + FIXED) and body.count("<p>") == 4 and "The model's" not in body
     )  # its fixed blocks kept
     assert "<strong>blue wave mural wallpaper</strong>" in body and "**" not in body
-    assert d["seo"] == {"title": said["seo_title"], "description": f"{said['meta_sentence']} {META_ENDING}"}
+    assert d["seo"] == {
+        "title": said["seo_title"],
+        "description": f"{said['meta_sentence']} {FUNKYS_CLAIMS['meta_ending']}",
+    }
     assert sorted(d["tags"]) == sorted(SHOP_WIDE + TAGS)
     fields, entries = d["metafields"], shop.fake.entries
     assert fields[("custom", "product_short_description")] == said["short_description"]
@@ -306,7 +310,9 @@ def test_first_save_makes_a_draft(shop):
     joined = [re.fullmatch(r"(.+) (behind sofa \d+ in a .+)", alts[k]) for k in ("01", "03", "05")]
     assert [m[1] for m in joined] == NAMES[:3] and len({m[2] for m in joined}) == 3  # each room's own ending
     assert joined[0][2].endswith("in a living room") and alts[DESIGN] == said["design_alt"]
-    assert alts[GUIDE] == GUIDE_ALT and alts[MATERIALS] == "The materials guide"  # fixed; the file's own
+    assert (
+        alts[GUIDE] == FUNKYS_CLAIMS["guide_alt"] and alts[MATERIALS] == "The materials guide"
+    )  # fixed; the file's own
     # one call, and never the full design
     assert len(shop.ai.prompts) == 1 and not shop.ai.asked and shop.ai.sides[0] <= 1024
     assert p["shopify"] == {
@@ -367,7 +373,7 @@ def test_the_first_save_keeps_a_text_written_meanwhile(shop, monkeypatch):
 
     def create_folder(name, parent):
         if not sj(pid):
-            jobs.write_text(pid)
+            jobs.write_text(pid, workspace=1)
         return make(name, parent)
 
     monkeypatch.setattr(shop.drive, "create_folder", create_folder)
@@ -388,7 +394,7 @@ def test_shopify_failing_early_keeps_a_text_written_meanwhile(shop, monkeypatch)
 
     def no_answer(conn):
         monkeypatch.setattr(shopify_connection, "client_for", answers)
-        assert jobs.write_text(pid)
+        assert jobs.write_text(pid, workspace=1)
         raise ShopifyUnavailable("Shopify isn't answering")
 
     monkeypatch.setattr(shopify_connection, "client_for", no_answer)
@@ -429,7 +435,9 @@ def test_no_text_without_a_draft_to_come(shop):
     approve(shop, p, (1,))
     save(shop, p["id"])
     connect_shopify(shop.key, shop.fake)
-    assert jobs.write_text(p["id"]) is False  # saved to Drive before Shopify was connected: it gets no draft
+    assert (
+        jobs.write_text(p["id"], workspace=1) is False
+    )  # saved to Drive before Shopify was connected: it gets no draft
     assert sj(p["id"]) == {} and not shop.ai.prompts and not shop.ai.squares and not shop.fake.calls
 
 
@@ -474,7 +482,7 @@ def test_save_waits_for_the_background_text(shop, monkeypatch, finishes):
     def settle(pid, sleep):
         settled.append((pid, len(shop.ai.prompts)))
         if finishes:
-            jobs.write_text(pid)
+            jobs.write_text(pid, workspace=1)
 
     monkeypatch.setattr(queue, "settle_text", settle)
     approve(shop, p, (1,))
@@ -724,7 +732,7 @@ def test_kept_text_is_checked_against_the_shop_again(shop):
     d = shop.fake.products[sj(pid)["product_id"]]
     assert ("shopify", "color-pattern") not in d["metafields"]  # removed, not set to an empty list
     assert ("shopify", "theme") in d["metafields"]
-    assert sorted(d["tags"]) == sorted(SHOP_WIDE + ["Blue"])
+    assert sorted(d["tags"]) == sorted([*SHOP_WIDE, "Bedroom", "Livingroom", "Office", "Blue"])  # the shop's, at Save
 
 
 def test_a_deleted_draft_is_made_again(shop):

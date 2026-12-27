@@ -14,10 +14,10 @@ from api import about, alerts
 from api import db as dbmod
 from api.main import app
 from api.models import Alert, Product, Render
-from tests.database import OWNER
+from tests.database import OPEN, OWNER
 from tests.test_library import TOKEN, env  # noqa: F401 - env is a fixture
 
-HEADERS = {"Authorization": f"Bearer {TOKEN}", "X-User-Email": OWNER}
+HEADERS = {"Authorization": f"Bearer {TOKEN}", "X-User-Email": OWNER} | OPEN
 pytestmark = pytest.mark.usefixtures("env")  # SQLite and DATA_DIR in tmp_path, for every test
 
 
@@ -93,14 +93,15 @@ def fake_rq(monkeypatch, jobs_by_queue: dict[str, list]):
     monkeypatch.setattr(alerts.Job, "fetch_many", lambda ids, connection: [every.get(i) for i in ids])
 
 
-def job(id_, func, args, exc, ended_ago=timedelta(minutes=1), type_=Result.Type.FAILED, workspace=None, meta=None):
-    """A failed job; without `workspace`, one queued before there were any."""
+def job(id_, func, args, exc, ended_ago=timedelta(minutes=1), type_=Result.Type.FAILED, workspace=1, meta=None):
+    """A failed job, Funky's unless it's another's, or one of those that are no workspace's own."""
+    servers = func.rsplit(".", 1)[-1] in alerts.SERVER_JOBS
     result = SimpleNamespace(exc_string=exc, type=type_) if exc is not None else None
     return SimpleNamespace(
         id=id_,
         func_name=func,
         args=args,
-        kwargs={"workspace": workspace} if workspace else {},
+        kwargs={} if servers else {"workspace": workspace},
         meta=meta or {},
         ended_at=datetime.now(UTC) - ended_ago,
         latest_result=lambda: result,

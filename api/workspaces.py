@@ -1,5 +1,6 @@
-"""Workspaces (WORKSPACES_PLAN.md): who's asking and in which workspace, which workspaces the scheduled jobs run for,
-and Funky's files brought under its workspace as the API starts."""
+"""Workspaces (WORKSPACES_PLAN.md): who's asking and in which workspace, how a person is shown there and how far its
+setting up has got, which workspaces the scheduled jobs run for, and Funky's files brought under its workspace as the
+API starts. What the platform admin does with them is in api/admin.py."""
 
 import filecmp
 import json
@@ -12,9 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
-from api.db import every_workspace, session
-from api.models import FUNKY, Mockup, User, Workspace
+from api.db import every_workspace, session, workspace_of
+from api.models import FUNKY, DriveConnection, Mockup, Product, ShopifyConnection, User, Workspace
 from api.settings import get_settings
 from api.storage import cache_dir, workspace_dir
 from engine.guide import FUNKYS
@@ -22,34 +24,88 @@ from engine.guide import FUNKYS
 log = logging.getLogger(__name__)
 
 
+# why someone signed in is refused, as the web app is told it (`X-Refused`), and the answer's status and words
+NO_ACCESS, PAUSED, NONE_OPEN, OTHER_OPEN = "no-access", "paused", "none-open", "other-open"
+REFUSALS = {
+    NO_ACCESS: (403, "this account has no access"),
+    PAUSED: (403, "this workspace is paused"),
+    NONE_OPEN: (409, "open a workspace first"),
+    OTHER_OPEN: (409, "This tab shows another workspace: reload it"),
+}
+
+
+class Refused(Exception):
+    """The signed-in address may not come in: `reason` is one of REFUSALS."""
+
+    def __init__(self, reason: str):
+        super().__init__(REFUSALS[reason][1])
+        self.reason = reason
+
+
 @dataclass(frozen=True)
 class Caller:
-    """Who's asking: the signed-in address, the workspace it works in and that workspace's image tag."""
+    """Who's asking: the signed-in address, and the workspace it works in, with that workspace's name and image tag
+    (none for a platform admin who has none open)."""
 
     email: str
     admin: bool  # a platform admin (ADMIN_EMAILS)
-    workspace: int
-    tag: str
+    member: bool  # of this workspace: a platform admin can be one too
+    workspace: int | None
+    tag: str = ""
+    name: str = ""
 
 
 def admin_emails() -> list[str]:
     return [e.strip().lower() for e in get_settings().admin_emails.split(",") if e.strip()]
 
 
-def caller(email: str) -> Caller | None:
-    """The signed-in address's workspace: Funky's for a platform admin (until step 2 lets them open any), a member's
-    own, or None for an address with none, or whose workspace is paused."""
+def caller(email: str, opened: str = "") -> Caller:
+    """The signed-in address and its workspace: a member's own; for a platform admin the one they `opened` (its tag),
+    paused or not, else the one they're a member of, else none. Raises Refused for an address with no access, or a
+    member of a paused workspace. Asked on every request, so one taken out is refused at the next."""
     email = email.strip().lower()
-    if not email:
-        return None
     admin = email in admin_emails()
     with every_workspace("sign-in") as db:
-        if admin:
-            ws = db.get(Workspace, FUNKY)
-        else:
-            member = func.lower(User.email) == email, User.active, Workspace.paused.is_(False)
-            ws = db.scalar(select(Workspace).join(User, User.workspace_id == Workspace.id).where(*member))
-        return None if ws is None else Caller(email, admin, ws.id, ws.tag)
+        mine = select(Workspace).join(User, User.workspace_id == Workspace.id)
+        own = db.scalar(mine.where(func.lower(User.email) == email, User.active)) if email else None
+        ws = own
+        if admin and opened:
+            ws = db.scalar(select(Workspace).where(Workspace.tag == opened)) or own
+        if not admin and own is None:
+            raise Refused(NO_ACCESS)
+        if not admin and own.paused:
+            raise Refused(PAUSED)
+        if ws is None:
+            return Caller(email, admin, False, None)
+        return Caller(email, admin, own is not None and own.id == ws.id, ws.id, ws.tag, ws.name)
+
+
+def shown_as(db: Session, email: str | None) -> str | None:
+    """Who did something, as the workspace sees it: a member by their address, also one taken out since, and anyone
+    else as "Admin", as only a platform admin can have been there. The history log keeps the address."""
+    if not email or "@" not in email:
+        return email
+    if "members" not in db.info:  # read once a session: every card in a list asks
+        db.info["members"] = {e.lower() for e in db.scalars(select(User.email))}
+    return email if email.lower() in db.info["members"] else "Admin"
+
+
+def setup(db: Session) -> dict:
+    """How far the workspace's setting up has got: for its Library and New product, which say what's still to do, and
+    for /admin."""
+    ws = db.get(Workspace, workspace_of(db))
+    drive = db.scalar(select(DriveConnection))
+    in_drive = select(func.count()).select_from(Mockup).where(Mockup.in_drive)
+    usable = Mockup.state == "ready", Mockup.approved_at.is_not(None)  # Mockup.selectable
+    return {
+        "drive": drive is not None,
+        "output": drive is not None and drive.output_folder_id is not None,
+        "library": ws.library_folder_id is not None,
+        "shopify": db.scalar(select(ShopifyConnection.id)) is not None,
+        "photos": db.scalar(in_drive),
+        "approved": db.scalar(in_drive.where(*usable)),
+        "products": db.scalar(select(func.count()).select_from(Product)),
+    }
 
 
 def every_id() -> list[int]:

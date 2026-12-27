@@ -52,7 +52,7 @@ def store_domain(value: str) -> str:
     if v and "." not in v:
         v += ".myshopify.com"
     if not STORE.match(v):
-        raise ShopifyError("the store's address is its myshopify.com one, such as ae2fac.myshopify.com")
+        raise ShopifyError("the store's address is its myshopify.com one, such as your-store.myshopify.com")
     return v
 
 

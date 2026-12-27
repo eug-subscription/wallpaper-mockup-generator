@@ -23,9 +23,10 @@ from fastapi.testclient import TestClient
 from rq.results import Result
 from sqlalchemy import delete, event, func, insert, select, text, update
 
-from api import alerts, main, products, queue, shopify_connection, workspaces
+from api import admin, alerts, library_folder, main, products, queue, shopify_connection, workspaces
 from api import db as dbmod
 from api import shopify as shopify_mod
+from api.drive_write import DriveWriteError
 from api.main import app
 from api.models import (
     AICall,
@@ -94,6 +95,9 @@ def built(tmp_path_factory) -> SimpleNamespace:
     guides.mkdir(parents=True)
     (guides / "etsy.png").write_bytes((root / "workspaces" / "1" / "guides" / "etsy.png").read_bytes())
     for ws in (FUNKY, OTHER):
+        murals = root / "workspaces" / str(ws) / "review_designs" / "mural"
+        murals.mkdir(parents=True)
+        (murals / f"{'funky' if ws == FUNKY else 'secret'}.png").write_bytes(DESIGN)
         for n in range(1, ROOMS[ws] + 1):
             directory = root / "mockups" / str(first_id(ws) + n)
             synthetic_room(directory, 200 - n)
@@ -229,10 +233,16 @@ class FakeQueue:
 QUEUED: list[SimpleNamespace] = []
 
 
+def photo(file_id: str, path: str) -> dict:
+    return {"id": file_id, "path": path, "md5Checksum": "1", "mimeType": "image/png"}
+
+
 class Drive:
-    """The writer on one connection, which it says it's on."""
+    """The writer on one connection, which it says it's on. It sees only the folders its Google account picked."""
 
     used: list[str] = []
+    unseen: set[str] = set()
+    read_only: set[str] = set()
 
     def __init__(self, conn: DriveConnection):
         self.used.append(conn.google_email)
@@ -241,8 +251,10 @@ class Drive:
         return "token", 3600
 
     def folder(self, folder_id):
+        if folder_id in self.unseen:
+            raise DriveWriteError("Drive answered 404", 404)
         folder = {"id": folder_id, "name": "picked", "mimeType": "application/vnd.google-apps.folder"}
-        return folder | {"capabilities": {"canAddChildren": True}}
+        return folder | {"capabilities": {"canAddChildren": folder_id not in self.read_only}}
 
     def child_names(self, parent):
         self.used.append(parent)
@@ -256,16 +268,22 @@ class Drive:
 
 
 class Reader:
-    """The robot account: it lists the folder it's asked for."""
+    """The robot account: it lists the folder it's asked for. `files`: what's in each, else one new photo."""
 
     listed: list[str] = []
+    files: dict[str, list[dict]] = {}
+    unshared: set[str] = set()
+    email = "robot@project.example"
 
     def __init__(self, _account):
         pass
 
+    def folder(self, folder):
+        return None if folder in self.unshared else {"id": folder, "name": f"{folder} name"}
+
     def list_files(self, folder):
         self.listed.append(folder)
-        return [{"id": "new", "path": "For murals/new.png", "md5Checksum": "1", "mimeType": "image/png"}]
+        return self.files.get(folder, [photo("new", "For murals/new.png")])
 
     def download(self, file_id):
         return DESIGN
@@ -324,7 +342,8 @@ def two(env, built, monkeypatch):  # noqa: F811
     get_settings.cache_clear()
     monkeypatch.setattr("api.costs.kie_balance", lambda: None)  # never ask the real kie.ai
     data_dir = env / "data"
-    QUEUED.clear(), Drive.used.clear(), Reader.listed.clear()
+    for kept in (QUEUED, Drive.used, Drive.unseen, Drive.read_only, Reader.listed, Reader.files, Reader.unshared):
+        kept.clear()
     SHOPS.update({FUNKY: FakeShop(), OTHER: FakeShop()})
     guide = SHOPS[OTHER].files[SHOPS[OTHER].materials]
     guide |= {k: guide[k].replace("Funky", "") for k in ("name", "url")}
@@ -346,8 +365,10 @@ def two(env, built, monkeypatch):  # noqa: F811
         monkeypatch.setattr(module, "job_status", lambda job_id: None)
     monkeypatch.setattr(queue, "settle_text", lambda product_id, sleep: None)
     monkeypatch.setattr(products, "writer_for", Drive)
-    monkeypatch.setattr(jobs, "DriveReader", Reader)
-    monkeypatch.setattr(jobs, "load_service_account", lambda s: {})
+    for module in (jobs, main):
+        monkeypatch.setattr(module, "DriveReader", Reader)
+    for module in (jobs, main, library_folder):
+        monkeypatch.setattr(module, "load_service_account", lambda s: {"client_email": Reader.email})
     monkeypatch.setattr(
         main, "exchange_code", lambda *a: {"refresh_token": "t", "email": "new@secret.example", "access_token": "a"}
     )
@@ -360,10 +381,7 @@ def two(env, built, monkeypatch):  # noqa: F811
         lambda conn: Shopify(conn.store, "cid", "secret", client=shop_of[conn.store].client(), sleep=lambda s: None),
     )
 
-    def client(email: str) -> TestClient:
-        return TestClient(app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": email})
-
-    t = Two(data_dir, client(MEMBER), client(OWNER))
+    t = Two(data_dir, client(MEMBER, tab=TAGS[OTHER]), client(OWNER, tab=TAGS[FUNKY], opened=TAGS[FUNKY]))
 
     def paid(answers: Callable, ws: int, meter: Callable):
         """A provider that records which workspace's it is, and one paid call."""
@@ -375,6 +393,12 @@ def two(env, built, monkeypatch):  # noqa: F811
         monkeypatch.setattr(module, "ai_provider", lambda ws, meter: paid(FakeAI, ws, meter))
     monkeypatch.setattr(jobs, "copy_provider", lambda ws, meter: paid(Copy, ws, meter))
     return t
+
+
+def client(email: str, tab: str = "", opened: str = "") -> TestClient:
+    """The web app for someone signed in: from a page opened in workspace `tab`, with `opened` open (an admin's)."""
+    who = {"Authorization": f"Bearer {TOKEN}", "X-User-Email": email, "X-Tab": tab, "X-Workspace": opened}
+    return TestClient(app, headers=who)
 
 
 def leaks(answer, internal: set[int], theirs: str) -> list[str]:
@@ -396,6 +420,7 @@ class Route:
     body: dict | None = None
     query: dict = field(default_factory=dict)
     path: dict = field(default_factory=dict)  # the rest of the path's parameters
+    admins: bool = False  # the platform admin's: for a member, there's no such route
     status: int = 200
     content: bytes | None = None
 
@@ -407,6 +432,8 @@ IMAGE = {"query": {"w": TAGS[OTHER]}}
 MODELS = {"mural_model": "EV181", "pattern_model": "EV164", "materials": "Designsmaterials.jpg"}
 ROUTES = {
     "GET /health": Route(),
+    "GET /me": Route(),
+    "GET /setup": Route(),
     "GET /mockups": Route(),
     "GET /mockups/{number}": Route(**MOCKUP),
     "GET /mockups/{number}/files/{name}": Route(**MOCKUP, **IMAGE, path={"name": "thumb.jpg"}),
@@ -454,6 +481,27 @@ ROUTES = {
     "PUT /shopify": Route(body={"store": STORES[OTHER], "client_id": "cid", "client_secret": "secret"} | MODELS),
     "POST /shopify/check": Route(),
     "DELETE /shopify": Route(),
+    "GET /shopify/claims": Route(),
+    "PUT /shopify/claims": Route(body={"materials": ["Paper"], "stock": 5, "tags": ["Art"], "spelling": "uk"}),
+    "GET /shopify/lists": Route(),
+    "GET /library/folder": Route(),
+    "POST /library/folder": Route(body={"folder_id": "picked-folder"}),
+    "DELETE /library/folder": Route(),
+    "POST /library/check": Route(),
+    "POST /library/confirm": Route(body={"folder_id": "none-waits", "leaving": 0}, status=409),  # its own tests below
+    "GET /review-designs": Route(),
+    "POST /review-designs/{kind}": Route(path={"kind": "mural"}, query={"filename": "new.png"}, content=DESIGN),
+    "GET /review-designs/{kind}/{name}": Route(path={"kind": "mural", "name": "secret.png"}, **IMAGE),
+    "DELETE /review-designs/{kind}/{name}": Route(path={"kind": "mural", "name": "secret.png"}),
+    "GET /admin/workspaces": Route(admins=True),
+    "POST /admin/workspaces": Route(admins=True, body={"name": "Mine"}),
+    "PUT /admin/workspaces/{tag}": Route(admins=True, path={"tag": TAGS[OTHER]}, body={"name": "Mine"}),
+    "POST /admin/workspaces/{tag}/members": Route(
+        admins=True, path={"tag": TAGS[FUNKY]}, body={"email": "me@secret.example"}
+    ),
+    "DELETE /admin/workspaces/{tag}/members/{email}": Route(
+        admins=True, path={"tag": TAGS[FUNKY], "email": "shop@funky.example"}
+    ),
 }
 
 
@@ -469,19 +517,25 @@ def call(client: TestClient, name: str, r: Route, number: int | None):
 
 
 def test_every_route_is_tested_here():
-    routes = {f"{m} {r.path}" for r in main.router.routes + main.no_one.routes for m in r.methods - {"HEAD"}}
+    routers = main.router, main.anywhere, main.no_one
+    routes = {f"{m} {r.path}" for router in routers for r in router.routes for m in r.methods - {"HEAD"}}
     assert routes | {"GET /health"} == set(ROUTES)
 
 
 @pytest.mark.parametrize("name", ROUTES)
 def test_a_route_stays_in_its_workspace(two, name):
     r = ROUTES[name]
-    before, internal = two.everything_of(FUNKY), two.internal_ids()
+    before, internal, mine = two.everything_of(FUNKY), two.internal_ids(), two.everything_of(OTHER)
     if r.funkys:  # one only Funky has is answered just as one no one ever had, and nothing comes of it
         theirs, nobodys = call(two.member, name, r, r.funkys), call(two.member, name, r, 999)
         assert theirs.status_code == 404 and (theirs.status_code, theirs.text) == (nobodys.status_code, nobodys.text)
         assert not QUEUED
     answer = call(two.member, name, r, r.own)
+    if r.admins:  # as an address that no route has, and nothing comes of it
+        nowhere = two.member.get("/no/such/page")
+        assert (answer.status_code, answer.text) == (404, nowhere.text)
+        assert (two.everything_of(FUNKY), two.everything_of(OTHER)) == (before, mine)
+        return
     assert answer.status_code == r.status, answer.text
     if answer.headers["content-type"] == "application/json":
         assert not leaks(answer, internal | two.internal_ids(), "funky")
@@ -490,18 +544,24 @@ def test_a_route_stays_in_its_workspace(two, name):
     assert not {who for who in Drive.used if "funky" in who} and not SHOPS[FUNKY].calls
 
 
-@pytest.mark.parametrize("name", [n for n in ROUTES if n.startswith("GET") and n != "GET /health"])
+# a platform admin can open any workspace, so these name them all
+OF_ALL = {"GET /me", "GET /admin/workspaces"}
+SAY_NO_NAME = ("GET /about", "GET /library/gaps", "GET /setup", "GET /shopify/claims", "GET /shopify/lists")
+
+
+@pytest.mark.parametrize("name", [n for n in ROUTES if n.startswith("GET") and n != "GET /health" and n not in OF_ALL])
 def test_funky_never_reads_the_others(two, name):
     r = ROUTES[name]
     query = r.query | ({"w": TAGS[FUNKY]} if "w" in r.query else {})
-    answer = call(two.admin, name, Route(**r.__dict__ | {"query": query}), r.own)
+    path = r.path | ({"name": "funky.png"} if r.path.get("name") == "secret.png" else {})
+    answer = call(two.admin, name, Route(**r.__dict__ | {"query": query, "path": path}), r.own)
     assert answer.status_code == 200, answer.text
     if answer.headers["content-type"] != "application/json":
         return
     said = answer.json()
     for a in said.get("alerts", []) if isinstance(said, dict) else []:
         a.pop("detail", None)  # a platform admin's: it may name internal ids
-    assert "funky" in json.dumps(said).lower() or name in ("GET /settings", "GET /about", "GET /library/gaps")
+    assert "funky" in json.dumps(said).lower() or name in SAY_NO_NAME
     assert not leaks(said, two.internal_ids(), "secret")
 
 
@@ -512,6 +572,8 @@ def test_each_sees_only_its_own(two):
         assert sorted(m["id"] for m in listed["mockups"]) == list(range(1, n_rooms + 1))
         assert [p["id"] for p in client.get("/products").json()["products"]] == list(range(n_products, 0, -1))
         assert client.get("/settings").json()["pattern_repeat_in"] == repeat
+        done = {k: client.get("/setup").json()[k] for k in ("photos", "approved", "products")}
+        assert done == {"photos": n_rooms, "approved": n_rooms - 2, "products": n_products}
         gaps = client.get("/library/gaps").json()["For murals"]  # two of its rooms are still to be checked
         assert (gaps["rows"][0]["have"], gaps["to_review"], gaps["products"]) == (n_rooms - 2, 2, n_products - 2)
         costs = client.get("/costs", params={"period": "all"}).json()
@@ -529,7 +591,8 @@ def test_a_longer_list_asks_no_more_of_the_database(two):
             asked.append(None)
     event.remove(dbmod.get_engine(), "before_cursor_execute", count)
     each = [len(run) for run in "".join("." if a else "|" for a in asked).split("|")]
-    assert each[0] <= each[1] and each[2] <= each[3] and max(each) < 8, each
+    # the workspace a platform admin has open is one more to look up, however long the list
+    assert each[0] <= each[1] + 1 and each[2] <= each[3] + 1 and max(each) < 9, each
 
 
 def test_the_rooms_offered_and_prepared_are_ones_own(two):
@@ -591,24 +654,27 @@ def test_a_products_files_are_found_through_the_product(two):
 
 
 def test_an_address_without_a_workspace_is_refused(two, monkeypatch):
-    def status(email: str | None) -> int:
+    def status(email: str | None) -> tuple[int, str | None]:
         headers = {"Authorization": f"Bearer {TOKEN}"} | ({"X-User-Email": email} if email is not None else {})
-        return TestClient(app, headers=headers).get("/mockups").status_code
+        answer = TestClient(app, headers=headers | {"X-Workspace": TAGS[FUNKY]}).get("/mockups")
+        return answer.status_code, answer.headers.get("x-refused")
 
-    assert [status(e) for e in (OWNER.upper(), MEMBER, "stranger@example.com", "", None)] == [200, 200, 403, 403, 403]
+    fine, refused = (200, None), (403, "no-access")
+    asked = [status(e) for e in (OWNER.upper(), MEMBER, "stranger@example.com", "", None)]
+    assert asked == [fine, fine, refused, refused, refused]
     with dbmod.session(OTHER) as db:
         db.get(Workspace, OTHER).paused = True
-    assert status(MEMBER) == 403 and status(OWNER) == 200
+    assert status(MEMBER) == (403, "paused") and status(OWNER) == fine
     with dbmod.session(OTHER) as db:
         db.get(Workspace, OTHER).paused = False
         db.scalars(select(User)).one().email = "Member@Secret.example"  # as Google may write it
-    assert status(MEMBER) == 200
+    assert status(MEMBER) == fine
     with dbmod.session(OTHER) as db:
         db.scalars(select(User)).one().active = False
-    assert status(MEMBER) == 403
+    assert status(MEMBER) == refused
     monkeypatch.setenv("ADMIN_EMAILS", "")
     get_settings.cache_clear()
-    assert status(OWNER) == 503  # said plainly, rather than refusing everyone
+    assert status(OWNER)[0] == 503  # said plainly, rather than refusing everyone
 
 
 # --- errors under the bell -------------------------------------------------------------------------------------------
@@ -631,7 +697,11 @@ def test_an_error_is_its_workspaces(two, monkeypatch):
     servers = funkys["alerts"][0]["id"]
     assert servers < 0 and all(a["detail"] for a in funkys["alerts"][1:])
     assert two.member.post("/alerts/seen", json={"ids": [servers, 3]}).json() == {"seen": 1}
-    assert two.admin.post("/alerts/seen", json={"ids": [servers, 3]}).json() == {"seen": 2}
+    # a platform admin's look leaves the workspace's own unread for its members; the ones no workspace caused are theirs
+    assert two.admin.post("/alerts/seen", json={"ids": [servers, 3]}).json() == {"seen": 1}
+    assert two.admin.get("/alerts?limit=0").json()["unread"] == 3
+    admin.add_member(TAGS[FUNKY], OWNER, OWNER)
+    assert two.admin.post("/alerts/seen", json={"ids": [servers, 3]}).json() == {"seen": 1}
     assert two.admin.get("/alerts?limit=0").json()["unread"] == 2
 
 
@@ -666,7 +736,7 @@ def test_failed_jobs_are_told_to_their_shop_by_its_numbers(two, monkeypatch):
         job("c", "worker.jobs.sync_drive", (), TRACE, workspace=FUNKY),
         job("d", "worker.jobs.save_product", (pid,), KILLED, workspace=OTHER, meta={"product": 1}),
         job("e", "worker.jobs.sync_all", (), TRACE),
-        job("f", "worker.jobs.prepare", (3,), TRACE),  # queued before workspaces: Funky's, its id its number
+        job("f", "worker.jobs.prepare", (3,), TRACE, workspace=FUNKY, meta={"mockup": 3}),
     ]
     fake_rq(monkeypatch, {"default": failed})
     monkeypatch.setattr(alerts.shutil, "disk_usage", lambda p: SimpleNamespace(free=50 * 1024**3))
@@ -817,6 +887,7 @@ def test_a_swap_preview_never_shows_the_others_room(two):
 
 def test_a_save_uses_ones_own_drive_and_store(two):
     """Funky's connections are older than the other's, and Save used to take the newest."""
+    two.member.put("/shopify/claims", json={"stock": 5, "spelling": "us"})
     for client, word, ws in ((two.admin, "funky", FUNKY), (two.member, "secret", OTHER)):
         Drive.used.clear()
         client.post("/products/1/approve-all")
@@ -855,10 +926,11 @@ def test_the_scheduled_jobs_start_one_per_workspace(two):
     ]
 
 
-def test_a_job_queued_before_workspaces_is_funkys(two):
-    before = two.everything_of(OTHER)
-    jobs.sync_drive()
-    assert Reader.listed == ["funky-library"] and two.everything_of(OTHER) == before
+def test_a_job_without_a_workspace_is_refused(two):
+    """It was taken for Funky's while some queued before workspaces could be left."""
+    with pytest.raises(TypeError, match="workspace"):
+        jobs.sync_drive()
+    assert not Reader.listed
 
 
 def test_nothing_is_synced_without_a_library_folder(two):
@@ -948,6 +1020,7 @@ def test_only_those_named_work_across_workspaces():
         "workspaces.py": {"sign-in", "launcher"},
         "jobs.py": {"watch"},
         "alerts.py": {"admin"},
+        "admin.py": {"admin"},
         "main.py": {"admin"},
     }
     assert not bare

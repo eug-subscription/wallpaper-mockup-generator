@@ -26,9 +26,9 @@ services:
     environment:
       API_URL: http://api:8000
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
-      # Google sign-in (web/auth.ts) is on once AUTH_SECRET and the Google client are set: only the ADMIN_EMAILS
-      # accounts get in. Until then, HTTP basic auth with WEB_PASSWORD (empty means open, local only), and the first
-      # ADMIN_EMAILS address is recorded on approvals, fixes and the audit log
+      # Google sign-in (web/auth.ts) is on once AUTH_SECRET and the Google client are set: the API says who gets in, the
+      # platform admins (ADMIN_EMAILS) and the members they add. Until then, HTTP basic auth with WEB_PASSWORD (empty
+      # means open, local only), and everyone is the first ADMIN_EMAILS address
       AUTH_SECRET: ${AUTH_SECRET:-}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       WEB_PASSWORD: ${WEB_PASSWORD:-}

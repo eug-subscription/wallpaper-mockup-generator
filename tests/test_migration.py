@@ -10,6 +10,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 
 from api import db as dbmod
+from api.shopify_claims import from_json
 from api.workspaces import bring_funkys_files
 from scripts import rehearse_migration
 from tests import database
@@ -110,8 +111,11 @@ def fill(engine) -> None:
 
 
 def contents(engine) -> dict:
+    """Every table as it was before workspaces; not what 0010 adds to the settings, which was in the code."""
     with engine.connect() as db:
-        return {t: sorted(map(repr, db.execute(text(f"SELECT {c} FROM {t}")))) for t, (c,) in BEFORE.items()}
+        said = {t: sorted(map(repr, db.execute(text(f"SELECT {c} FROM {t}")))) for t, (c,) in BEFORE.items()}
+    said["settings"] = [row for row in said["settings"] if "shopify_claims" not in row]
+    return said
 
 
 def test_funkys_records_become_workspace_1s(alembic):
@@ -176,6 +180,33 @@ def test_the_apps_database_is_taken_out_of_a_servers_dump(tmp_path):
     assert rehearse_migration.dump_of(dump, tmp_path).read_text() == version + ours
 
 
+def test_funkys_claims_become_its_setting(alembic):
+    """What was in the code is Funky's own, word for word, and another workspace's drafts claim nothing."""
+    cfg, engine = alembic
+    command.upgrade(cfg, "0009")
+    with engine.begin() as db:
+        db.execute(
+            text(
+                "INSERT INTO workspaces (name, tag, etsy_shop_name, shopify_shop_name, paused, last_mockup, "
+                "last_product, last_render, last_alert) VALUES ('Other', 't', '', '', false, 0, 0, 0, 0)"
+            )
+        )
+        before = db.execute(text("SELECT id, name, library_folder_id FROM workspaces ORDER BY id")).all()
+    for _ in range(2):  # there, back, and there again
+        command.upgrade(cfg, "head")
+        with engine.connect() as db:
+            rows = db.execute(text("SELECT workspace_id, value_json FROM settings WHERE key = 'shopify_claims'")).all()
+            now = db.execute(text("SELECT id, name, library_folder_id FROM workspaces ORDER BY id")).all()
+        said = rows[0].value_json if isinstance(rows[0].value_json, dict) else json.loads(rows[0].value_json)
+        assert [r.workspace_id for r in rows] == [1] and said == database.FUNKYS_CLAIMS and now == before
+        claims = from_json(said)
+        assert claims.stock == 999 and claims.meta_ending == "Peel and stick, pre-pasted, vinyl or traditional."
+        command.downgrade(cfg, "0009")
+        with engine.connect() as db:
+            assert db.scalar(text("SELECT count(*) FROM settings WHERE key = 'shopify_claims'")) == 0
+        assert "new_folder_id" not in {c["name"] for c in inspect(engine).get_columns("workspaces")}
+
+
 def test_no_way_back_once_another_workspace_has_something(alembic):
     cfg, engine = alembic
     command.upgrade(cfg, "head")
@@ -208,5 +239,5 @@ def test_a_new_database_has_funkys_workspace(alembic):
     cfg, engine = alembic
     command.upgrade(cfg, "head")
     with engine.connect() as db:
-        assert db.scalar(text("SELECT count(*) FROM settings WHERE workspace_id = 1")) == 3
+        assert db.scalar(text("SELECT count(*) FROM settings WHERE workspace_id = 1")) == 4
         assert db.execute(text("SELECT id, last_mockup FROM workspaces")).all() == [(1, 0)]

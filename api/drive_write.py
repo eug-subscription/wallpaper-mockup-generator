@@ -1,10 +1,10 @@
-"""Saving to Drive as the Funky Design account (HANDOVER §9): the one-off OAuth connection with the `drive.file`
-scope, and the writer that uses it.
+"""Saving to Drive as the workspace's own Google account (HANDOVER §9): the one-off OAuth connection with the
+`drive.file` scope, and the writer that uses it.
 
 The writer can only create folders and upload new files: it has no update, move or delete, so nothing in Drive is
 ever overwritten or removed (CLAUDE.md non-negotiable 3). `drive.file` reaches only what this app created, plus the
-output folder the admin picked in Google Picker. The refresh token is stored encrypted (APP_ENCRYPTION_KEY) and is
-never logged; requests are logged with method, path, status and time only.
+folders picked in Google Picker (not what's inside those). The refresh token is stored encrypted (APP_ENCRYPTION_KEY)
+and is never logged; requests are logged with method, path, status and time only.
 """
 
 import base64
@@ -28,7 +28,11 @@ log = logging.getLogger(__name__)
 
 
 class DriveWriteError(Exception):
-    """A connection or save step failed; the message is safe to show (no tokens)."""
+    """A connection or save step failed; the message is safe to show (no tokens). `status`: what Drive answered."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 def encrypt(key: str, token: str) -> str:
@@ -132,7 +136,7 @@ class DriveWriter:
                 retry = r.status_code == 429 or (safe_to_retry and r.status_code >= 500)
                 if not retry or attempt == ATTEMPTS:
                     if r.status_code >= 400:
-                        raise DriveWriteError(f"Drive answered {r.status_code} on {method} {path}")
+                        raise DriveWriteError(f"Drive answered {r.status_code} on {method} {path}", r.status_code)
                     return r
             time.sleep(2 ** (attempt - 1))
         raise AssertionError("unreachable")

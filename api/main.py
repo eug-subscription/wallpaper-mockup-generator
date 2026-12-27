@@ -6,10 +6,14 @@ errors under the bell (api/alerts.py), including this API's own unhandled ones.
 Every route but /health needs `Authorization: Bearer <INTERNAL_API_TOKEN>`: only the web app's server calls the API.
 The web app passes the acting user in `X-User-Email`: the signed-in account with Google sign-in, or the first
 ADMIN_EMAILS address behind the web app's password. It's recorded on approvals, exclusions, fixes and in the audit log,
-and it decides the workspace (`caller`): an address with none is refused. Every route works in that workspace's session
-(`Db`), so another's record is "not found", never "forbidden". The browser knows records by their number in the
-workspace (`{number}` in the routes, `id` in the answers); internal ids never leave the server. A new route needs a
-two-workspace test (CLAUDE.md; tests/test_workspaces.py).
+and it decides the workspace (`caller`): a member's own, or the one a platform admin has open (`X-Workspace`, its tag).
+An address with none is refused, and `X-Refused` says why. Every route works in that workspace's session (`Db`), so
+another's record is "not found", never "forbidden". The browser knows records by their number in the workspace
+(`{number}` in the routes, `id` in the answers); internal ids never leave the server.
+
+Whatever changes something also names the workspace its page was opened in (`X-Tab`), and is refused when that's not
+the one open now: a tab left open on another workspace never acts on this one. A new route needs a two-workspace test
+(CLAUDE.md; tests/test_workspaces.py).
 """
 
 import base64
@@ -28,9 +32,25 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import about, alerts, choose, costs, library, products, queue, shopify_connection, shopify_draft, workspaces
+from api import (
+    about,
+    admin,
+    alerts,
+    choose,
+    costs,
+    library,
+    library_folder,
+    products,
+    queue,
+    review_designs,
+    shopify_claims,
+    shopify_connection,
+    shopify_draft,
+    workspaces,
+)
 from api.costs import meter
 from api.db import by_number, every_workspace, session, setting_row, tag_of, workspace_of
+from api.drive import DriveReader, load_service_account
 from api.drive_write import SCOPES, DriveWriteError, encrypt, exchange_code
 from api.models import (
     DEFAULT_SETTINGS,
@@ -60,12 +80,12 @@ def server_error(request: Request, exc: Exception) -> JSONResponse:
     """An unhandled error: shown under the bell of the workspace it happened in, or the platform admin's when it was
     before that was known (one row per route and error type, counted up), then a plain 500."""
     route = getattr(request.scope.get("route"), "path", request.url.path)
-    who = getattr(request.state, "who", None)
+    ws = getattr(request.state, "workspace", None)
     try:
-        with session(who.workspace) if who else every_workspace("admin") as db:
+        with session(ws) if ws else every_workspace("admin") as db:
             alerts.record(
                 db,
-                who.workspace if who else None,
+                ws,
                 "api",
                 f"api:{request.method} {route}:{type(exc).__name__}",
                 f"Server error on {request.method} {route}",
@@ -90,20 +110,50 @@ def require_token(authorization: Annotated[str, Header()] = "") -> None:
         raise HTTPException(401, "missing or wrong token")
 
 
-def caller(
-    request: Request, _: Annotated[None, Depends(require_token)], x_user_email: Annotated[str, Header()] = ""
+def refusal(reason: str) -> HTTPException:
+    """Why the caller may not come in, or not do this: in words, and as a code for the web app."""
+    status, said = workspaces.REFUSALS[reason]
+    return HTTPException(status, said, headers={"X-Refused": reason})
+
+
+def signed_in(
+    _: Annotated[None, Depends(require_token)],
+    x_user_email: Annotated[str, Header()] = "",
+    x_workspace: Annotated[str, Header()] = "",
 ) -> workspaces.Caller:
-    """Who's asking and in which workspace; an address with none is refused, on every request."""
-    who = workspaces.caller(x_user_email)
-    if who is None and not workspaces.admin_emails():
-        raise HTTPException(503, "ADMIN_EMAILS is not set")
-    if who is None:
-        raise HTTPException(403, "this account has no access")
-    request.state.who = who  # for server_error
+    """Who's asking, and in which workspace, if any; an address with no access is refused, on every request."""
+    try:
+        return workspaces.caller(x_user_email, x_workspace)
+    except workspaces.Refused as e:
+        if not workspaces.admin_emails():
+            raise HTTPException(503, "ADMIN_EMAILS is not set") from e
+        raise refusal(e.reason) from e
+
+
+SignedIn = Annotated[workspaces.Caller, Depends(signed_in)]
+
+
+def caller(request: Request, who: SignedIn, x_tab: Annotated[str, Header()] = "") -> workspaces.Caller:
+    """The caller in their workspace, which there must be; and in the one their page was opened in, for whatever changes
+    something, and for a page that asks whether it still is."""
+    if who.workspace is None:
+        raise refusal(workspaces.NONE_OPEN)
+    if x_tab != who.tag and (x_tab or request.method not in ("GET", "HEAD")):
+        raise refusal(workspaces.OTHER_OPEN)
+    request.state.workspace = who.workspace  # for server_error
+    return who
+
+
+def platform_admin(who: SignedIn) -> workspaces.Caller:
+    """The platform admin, with or without a workspace open. For anyone else these routes don't exist: the answer is
+    the one an address no route has gets."""
+    if not who.admin:
+        raise HTTPException(404, "Not Found")
     return who
 
 
 Who = Annotated[workspaces.Caller, Depends(caller)]
+Admin = Annotated[workspaces.Caller, Depends(platform_admin)]
 
 
 def acting_user(who: Who) -> str:
@@ -129,9 +179,38 @@ def image_address(who: Who, w: str = "") -> None:
 Db = Annotated[Session, Depends(get_db, scope="function")]
 User = Annotated[str, Depends(acting_user)]
 router = APIRouter(dependencies=[Depends(require_token), Depends(caller)])
+# those that work without a workspace open: who's signed in, and the platform admin's
+anywhere = APIRouter(dependencies=[Depends(require_token), Depends(signed_in)])
 # the one route without a signed-in address: the web app's own errors
 no_one = APIRouter(dependencies=[Depends(require_token)])
 KEPT = {"Cache-Control": "private, max-age=31536000, immutable"}
+
+
+def robot() -> DriveReader:
+    """The account that reads library folders."""
+    try:
+        return DriveReader(load_service_account(get_settings()))
+    except (OSError, ValueError) as e:
+        raise HTTPException(503, "library folders can't be read: the app's Google account isn't set up") from e
+
+
+@anywhere.get("/me")
+def me(who: SignedIn, x_tab: Annotated[str, Header()] = "") -> dict:
+    """The signed-in account and the workspace it works in; for a platform admin, every one it can open. The web app
+    asks as someone signs in, for its top bar, and, from a page that refreshes itself, whether the workspace it was
+    opened in is still the one open."""
+    if x_tab and x_tab != who.tag:
+        raise refusal(workspaces.OTHER_OPEN)
+    out = {"email": who.email, "admin": who.admin, "workspace": None}
+    if who.workspace is not None:
+        out["workspace"] = {"tag": who.tag, "name": who.name}
+    return out | ({"workspaces": admin.names()} if who.admin else {})
+
+
+@router.get("/setup")
+def setup(db: Db) -> dict:
+    """How far the workspace's setting up has got, for the pages that need it."""
+    return workspaces.setup(db)
 
 
 def _mockup(db: Session, number: int) -> Mockup:
@@ -244,11 +323,11 @@ def get_mockup(number: int, db: Db) -> dict:
         "descriptor": m.descriptor_json,
         "metrics": metrics,
         "fix": m.fix_json,
-        "fixed_by": m.fixed_by,
+        "fixed_by": workspaces.shown_as(db, m.fixed_by),
         "fixed_at": m.fixed_at.isoformat() if m.fixed_at else None,
-        "approved_by": m.approved_by,
+        "approved_by": workspaces.shown_as(db, m.approved_by),
         "approved_at": m.approved_at.isoformat() if m.approved_at else None,
-        "excluded_by": m.excluded_by,
+        "excluded_by": workspaces.shown_as(db, m.excluded_by),
         "plate_size": size,
         "corners": corners,
         "ceiling_in": (m.fix_json or {}).get("ceiling_in") or metrics.get("ceiling_in"),
@@ -418,7 +497,9 @@ def sync(db: Db) -> dict:
 @router.get("/settings")
 def get_settings_(db: Db) -> dict:
     stored = {s.key: s.value_json for s in db.scalars(select(Setting))}
-    return DEFAULT_SETTINGS | {k: v for k, v in stored.items() if k in DEFAULT_SETTINGS}
+    ws = db.get(Workspace, workspace_of(db))
+    shops = {"etsy_shop_name": ws.etsy_shop_name, "shopify_shop_name": ws.shopify_shop_name}
+    return DEFAULT_SETTINGS | {k: v for k, v in stored.items() if k in DEFAULT_SETTINGS} | shops
 
 
 class SettingsUpdate(BaseModel):
@@ -426,11 +507,17 @@ class SettingsUpdate(BaseModel):
     # the repeat a new pattern starts with, and what a pattern without one uses (the same range as a product's)
     pattern_repeat_in: float | None = Field(None, ge=2, le=200)
     export_format: Literal["webp", "jpg"] | None = None
+    # the names it sells under, shown on the review screen; empty: none
+    etsy_shop_name: str | None = Field(None, max_length=200)
+    shopify_shop_name: str | None = Field(None, max_length=200)
 
 
 @router.put("/settings")
 def put_settings(body: SettingsUpdate, db: Db) -> dict:
     for key, value in body.model_dump(exclude_none=True).items():
+        if key.endswith("_shop_name"):
+            setattr(db.get(Workspace, workspace_of(db)), key, " ".join(value.split()))
+            continue
         row = setting_row(db, key)
         if row is None:
             db.add(Setting(key=key, value_json=value))
@@ -498,8 +585,9 @@ class Seen(BaseModel):
 
 @router.post("/alerts/seen")
 def alerts_seen(body: Seen, db: Db, who: Who) -> dict:
-    """Mark read the alerts the bell's panel showed."""
-    return {"seen": alerts.mark_seen(db, body.ids, who.admin)}
+    """Mark read the alerts the bell's panel showed. A platform admin looking at a workspace leaves them unread for its
+    members."""
+    return {"seen": alerts.mark_seen(db, body.ids, who.admin, who.member)}
 
 
 @no_one.post("/alerts")
@@ -751,7 +839,7 @@ def _drive_view(db: Session) -> dict:
         "email": conn.google_email,
         "folder_id": conn.output_folder_id,
         "folder_name": conn.output_folder_name,
-        "connected_by": conn.connected_by,
+        "connected_by": workspaces.shown_as(db, conn.connected_by),
         "connected_at": conn.connected_at.isoformat() if conn.connected_at else None,
     }
 
@@ -801,6 +889,9 @@ def drive_folder(body: Folder, db: Db, user: User) -> dict:
     conn = products.drive_connection(db)
     if conn is None:
         raise HTTPException(409, "connect Drive first")
+    ws = db.get(Workspace, workspace_of(db))
+    if body.folder_id in (ws.library_folder_id, ws.new_folder_id):  # saved images would be taken for room photos
+        raise HTTPException(409, "that's the library folder: finished products need a folder of their own")
     info = _call(lambda: products.writer_for(conn).folder(body.folder_id))
     if info.get("mimeType") != "application/vnd.google-apps.folder":
         raise HTTPException(422, "pick a folder")
@@ -820,6 +911,114 @@ def drive_disconnect(db: Db, user: User) -> dict:
     products.audit(db, user, "drive.disconnect", "drive", None)
     db.flush()
     return _drive_view(db)
+
+
+# --- Library folder ------------------------------------------------------------------------------------------------
+
+
+def _folder_call(fn, *args):
+    try:
+        return fn(*args)
+    except library_folder.LibraryFolderError as e:
+        raise HTTPException(409, str(e)) from e
+    except DriveWriteError as e:
+        raise HTTPException(502, str(e)) from e
+
+
+@router.get("/library/folder")
+def library_folder_(db: Db) -> dict:
+    """Settings › Library: the folder rooms come from, one picked to replace it, and the address to share it with."""
+    return library_folder.view(db)
+
+
+@router.post("/library/folder")
+def library_folder_pick(body: Folder, db: Db, user: User) -> dict:
+    """The folder picked in Google Picker. Nothing uses it until it's checked, and confirmed if it replaces one."""
+    conn = products.drive_connection(db)
+    if conn is None:
+        raise HTTPException(409, "connect Drive first")
+    picked = _folder_call(library_folder.pick, db, body.folder_id, _call(products.writer_for, conn))
+    products.audit(db, user, "library.pick", "library", None, folder_id=picked["id"], folder_name=picked["name"])
+    return library_folder.view(db)
+
+
+@router.delete("/library/folder")
+def library_folder_cancel(db: Db, user: User) -> dict:
+    """Forget the picked folder; the library stays as it is."""
+    library_folder.cancel(db)
+    products.audit(db, user, "library.cancel", "library", None)
+    return library_folder.view(db)
+
+
+def _switched(db: Session, user: str, result: dict) -> dict:
+    """The library is another folder now: its first sync starts straight away."""
+    if result["switched"]:
+        said = {"folder_id": result["folder"]["id"], "leaving": result["leaving"]}
+        products.audit(db, user, "library.switch", "library", None, **said)
+        db.commit()
+        queue.enqueue_sync(workspace_of(db))
+    return result
+
+
+@router.post("/library/check")
+def library_check(db: Db, user: User) -> dict:
+    """What the picked folder has in it, and what would go if it became the library; the first one becomes it now."""
+    return _switched(db, user, _folder_call(library_folder.check, db, robot()))
+
+
+class Confirm(BaseModel):
+    folder_id: str = Field(min_length=5, max_length=128)
+    leaving: int = Field(ge=0)  # how many prepared mockups the shop was told would be deleted
+
+
+@router.post("/library/confirm")
+def library_confirm(body: Confirm, db: Db, user: User) -> dict:
+    """The checked folder becomes the library; mockups whose photo isn't in it go at the sync that follows."""
+    return _switched(db, user, _folder_call(library_folder.confirm, db, robot(), body.folder_id, body.leaving))
+
+
+# --- Review designs --------------------------------------------------------------------------------------------------
+
+Kind = Literal["pattern", "mural"]
+
+
+def _review_call(fn, *args):
+    try:
+        return fn(*args)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except review_designs.ReviewDesignError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.get("/review-designs")
+def review_designs_(db: Db) -> dict:
+    """The designs the library's rooms are shown with, by kind."""
+    return review_designs.view(db, get_settings().data_dir)
+
+
+@router.post("/review-designs/{kind}")
+async def review_design_add(kind: Kind, filename: str, request: Request, who: Who) -> dict:
+    """Add one: the file as the raw request body."""
+    data = await request.body()
+    with session(who.workspace) as db:
+        _review_call(review_designs.add, db, get_settings().data_dir, kind, filename, data)
+        products.audit(db, who.email, "review_design.add", "review_design", None, kind=kind, name=filename[:300])
+        return review_designs.view(db, get_settings().data_dir)
+
+
+@router.get("/review-designs/{kind}/{name}", dependencies=[Depends(image_address)])
+def review_design_file(kind: Kind, name: str, db: Db) -> FileResponse:
+    """One at most 640 px, for Settings."""
+    path = _review_call(review_designs.thumb, db, get_settings().data_dir, kind, name)
+    return FileResponse(path, headers=KEPT, media_type="image/jpeg")
+
+
+@router.delete("/review-designs/{kind}/{name}")
+def review_design_remove(kind: Kind, name: str, db: Db, user: User) -> dict:
+    _review_call(review_designs.remove, db, get_settings().data_dir, kind, name)
+    products.audit(db, user, "review_design.remove", "review_design", None, kind=kind, name=name)
+    return review_designs.view(db, get_settings().data_dir)
 
 
 # --- Shopify connection (SHOPIFY_PLAN.md) --------------------------------------------------------------------------
@@ -876,5 +1075,97 @@ def shopify_disconnect(db: Db, user: User) -> dict:
     return shopify_connection.view(db)
 
 
+@router.get("/shopify/claims")
+def shopify_claims_(db: Db) -> dict:
+    """Settings › On every Shopify draft: what the shop says on each, and whether it has set that at all."""
+    return shopify_claims.view(db)
+
+
+@router.get("/shopify/lists")
+def shopify_lists(db: Db) -> dict:
+    """What the shop can choose from for them, read from its store: its tags, and its category fields' entries."""
+    conn = shopify_draft.connection(db)
+    if conn is None:
+        raise HTTPException(409, "connect Shopify first")
+    try:
+        lists = shopify_draft.shop_lists(shopify_connection.client_for(conn))
+    except ShopifyError as e:
+        raise HTTPException(502, str(e)) from e
+    return {k: sorted(lists[k], key=str.casefold) for k in ("methods", "materials", "sustainability", "tags")}
+
+
+class ShopifyClaims(BaseModel):
+    methods: list[str] = []
+    materials: list[str] = []
+    sustainability: list[str] = []
+    meta_ending: str = Field("", max_length=300)
+    stock: int | None = None
+    tags: list[str] = []
+    tags_not_kids: list[str] = []
+    guide_alt: str = Field("", max_length=500)
+    spelling: Literal["us", "uk"]
+
+
+@router.put("/shopify/claims")
+def shopify_claims_save(body: ShopifyClaims, db: Db, user: User) -> dict:
+    """Set them, all at once, for the drafts made from now on (nothing changes in Shopify)."""
+    try:
+        shopify_claims.save(db, body.model_dump())
+    except shopify_claims.ClaimsError as e:
+        raise HTTPException(409, str(e)) from e
+    view = shopify_claims.view(db)
+    products.audit(db, user, "shopify.claims", "shopify", None, claims=view)
+    return view
+
+
+# --- The platform admin's page (WORKSPACES_PLAN.md) ------------------------------------------------------------------
+
+
+def _admin_call(fn, *args) -> dict:
+    """Do it, then every workspace as it is now."""
+    try:
+        fn(*args)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except admin.AdminError as e:
+        raise HTTPException(409, str(e)) from e
+    return {"workspaces": admin.listing()}
+
+
+@anywhere.get("/admin/workspaces")
+def admin_workspaces(_: Admin) -> dict:
+    """Every workspace: its members, and how far its setting up has got."""
+    return {"workspaces": admin.listing()}
+
+
+class WorkspaceName(BaseModel):
+    name: str = Field(max_length=200)
+
+
+@anywhere.post("/admin/workspaces")
+def admin_create(body: WorkspaceName, who: Admin) -> dict:
+    return _admin_call(admin.create, body.name, who.email)
+
+
+@anywhere.put("/admin/workspaces/{tag}")
+def admin_rename(tag: str, body: WorkspaceName, who: Admin) -> dict:
+    return _admin_call(admin.rename, tag, body.name, who.email)
+
+
+class Member(BaseModel):
+    email: str = Field(max_length=320)
+
+
+@anywhere.post("/admin/workspaces/{tag}/members")
+def admin_add_member(tag: str, body: Member, who: Admin) -> dict:
+    return _admin_call(admin.add_member, tag, body.email, who.email)
+
+
+@anywhere.delete("/admin/workspaces/{tag}/members/{email}")
+def admin_remove_member(tag: str, email: str, who: Admin) -> dict:
+    return _admin_call(admin.remove_member, tag, email, who.email)
+
+
 app.include_router(router)
+app.include_router(anywhere)
 app.include_router(no_one)

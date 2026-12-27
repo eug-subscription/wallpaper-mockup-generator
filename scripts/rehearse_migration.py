@@ -47,6 +47,8 @@ from api import queue
 from api.main import app
 queue.job_status = lambda job_id: None  # there's no queue here to ask about a mockup being prepared
 c = TestClient(app, headers={"Authorization": "Bearer rehearsal", "X-User-Email": "rehearsal@example.com"})
+me = c.get("/me")  # from step 2 a platform admin opens a workspace; before, they were in Funky's
+if me.status_code == 200: c.headers["X-Workspace"] = me.json()["workspaces"][0]["tag"]
 out = {}
 def ask(path):
     r = c.get(path)

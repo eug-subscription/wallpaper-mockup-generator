@@ -12,8 +12,9 @@ photo's alt text is joined by the code (`room_alts`): one of the design's short 
 ("behind a cream sofa in a living room"), written once per room from its bare wall as Shopify's square shows it
 (api/alt_tails.py).
 
-Never from the model: the sizes, materials and delivery (the model product's fixed blocks), the meta description's
-ending, the URL handle, the measuring guide's alt text, and the shop-wide and room tags.
+Never from the model: the sizes, materials and delivery (the model product's fixed blocks), the URL handle, and what the
+shop says on every draft (api/shopify_claims.py): the meta description's ending, the measuring guide's alt text, and
+its own tags. Those are added at Save.
 """
 
 import json
@@ -26,17 +27,16 @@ import numpy as np
 
 from api.choose import ai_provider
 from api.settings import get_settings
+from api.shopify_claims import Claims, said_name
 from engine.ai import AIError
 
 log = logging.getLogger(__name__)
 
 EFFORT = "low"  # how much the model thinks: half the cost of kie.ai's "high" (owner, 19 Dec 2026, side by side)
 
-# The shop's own tags every product carries, copied from the model product (Mural only on murals; owner, 19 Dec 2026)
-SHOP_WIDE_TAGS = ("Wallpaper", "New", "Peel and Stick", "Pre-pasted", "Mural")
-NEVER_TAGS = ("Sale", "Bestseller")  # status tags (owner)
-ROOM_TAGS = ("Bedroom", "Livingroom")  # on every product, added by the code
-OFFICE_TAG = "Office"  # added by the code too, except on children's designs
+# What the product is: kept from the model product when it has them (Mural only on murals; owner, 19 Dec 2026)
+KIND_TAGS = ("Wallpaper", "Mural")
+NEVER_TAGS = ("Sale", "Bestseller", "New")  # status tags (owner): New only where the shop puts it on every draft
 KIDS_TAGS = ("Nursery", "Kids Room")  # only on children's designs
 NOT_COLOURS = ("Floral", "Animal", "Camouflage", "Geometric", "Striped", "Multicolor")  # the Color field's patterns
 NOT_THEMES = ("Other",)
@@ -45,7 +45,7 @@ MAX_PICKS = 3  # colours, and themes
 # characters: fewest and most asked for, and the most the draft may have (a cut is the last resort)
 TITLE = (35, 60, 70)
 SEO_TITLE = (45, 60, 60)
-META_SENTENCE = (90, 105, 110)  # with its full stop; the ending takes the other 50 of Shopify's 160
+META_SENTENCE = (90, 105, 110)  # with its full stop; the shop's ending takes the other 50 of Shopify's 160
 SHORT = (130, 190, 190)
 SUBTITLE = (45, 65, 70)  # 70: the theme's metafield
 ALT_MAX = 125
@@ -58,10 +58,6 @@ DESCRIPTION_WORDS = (140, 200)
 BOLD = (2, 4)
 HANDLE_MAX = 60
 
-META_ENDING = "Peel and stick, pre-pasted, vinyl or traditional."  # the four methods, on every product (owner)
-GUIDE_ALT = (
-    "How to measure your wall for wallpaper: standard, multiple and sloped walls, and walls with a door or window"
-)
 METALS = ("gold", "silver", "rose gold", "copper", "bronze")
 PRINTED = "part of the printed artwork"
 
@@ -145,27 +141,76 @@ _US["colour"] = "color"  # anywhere in a word: watercolour, multicoloured
 
 def us_spelling(text: str) -> str:
     """British spellings swapped for US ones, keeping capitals."""
-
-    def swap(m: re.Match) -> str:
-        was, now = m.group(), _US[m.group().lower()]
-        return now.upper() if was.isupper() else now.capitalize() if was[0].isupper() else now
-
-    return _BRITISH.sub(swap, text)
+    return _BRITISH.sub(lambda m: _as(m.group(), _US[m.group().lower()]), text)
 
 
-def us_spelling_html(html: str) -> str:
+def _as(was: str, now: str) -> str:
+    return now.upper() if was.isupper() else now.capitalize() if was[0].isupper() else now
+
+
+# US stem -> British stem, for a shop that sells in British English: only stems with one meaning (a "story" is told too,
+# and a "meter" parks)
+_UK = {
+    "gray": "grey",
+    "cozy": "cosy",
+    "cozier": "cosier",
+    "coziest": "cosiest",
+    "cozily": "cosily",
+    "coziness": "cosiness",
+    "paneled": "panelled",
+    "paneling": "panelling",
+    "center": "centre",
+    "centered": "centred",
+    "centering": "centring",
+    "theater": "theatre",
+    "fiber": "fibre",
+    "luster": "lustre",
+    "somber": "sombre",
+    "favorit": "favourit",
+    "flavor": "flavour",
+    "harbor": "harbour",
+    "neighbor": "neighbour",
+    "savor": "savour",
+    "splendor": "splendour",
+    "parlor": "parlour",
+    "jewelry": "jewellery",
+    "jeweled": "jewelled",
+    "beveled": "bevelled",
+    "woolen": "woollen",
+    "tranquility": "tranquillity",
+    "pajama": "pyjama",
+    "aluminum": "aluminium",
+    "checkered": "chequered",
+    "mustache": "moustache",
+}
+_AMERICAN = re.compile(r"color(?!ado|ation|ant)|\b(?:" + "|".join(sorted(_UK, key=len, reverse=True)) + ")", re.I)
+_UK["color"] = "colour"  # anywhere in a word: watercolor, multicolored
+
+
+def uk_spelling(text: str) -> str:
+    """The other way round."""
+    return _AMERICAN.sub(lambda m: _as(m.group(), _UK[m.group().lower()]), text)
+
+
+def spelled(text: str, how: str | None) -> str:
+    """A text in the shop's spelling: US unless it's set to UK."""
+    return uk_spelling(text) if how == "uk" else us_spelling(text)
+
+
+def spelled_html(html: str, how: str | None) -> str:
     """The same in HTML: its text only, never its tags (a link's address may hold a British word)."""
-    return re.sub(r"[^<>]+(?=<|$)", lambda m: us_spelling(m.group()), html)
+    return re.sub(r"[^<>]+(?=<|$)", lambda m: spelled(m.group(), how), html)
 
 
 # --- what the rules ban ----------------------------------------------------------------------------------------------
 
 # only words with one meaning here: "best quality", not "best"; 24", not "1970". "Paper" is left to the prompt: it can
 # be the artwork's
+OWN_NAME = "the shop's name is never in the text"
 _BANNED = [
     (re.compile(pattern, re.I), why)
     for pattern, why in (
-        (r"\bfunky ?designs\b|\betsy\b", "the shop's name is never in the text"),
+        (r"\betsy\b", OWN_NAME),
         (
             r"\b\d+(?:[.,]\d+)?[\s-]?(?:inch(?:es)?|ft|feet|foot|cm|mm|m|met(?:er|re)s?|yards?)\b"
             r"|(?<!\d{3})\d\s?(?:[\"”″]|['’′](?!s))"
@@ -213,8 +258,12 @@ _INSTRUCTIONS = set(
 )
 
 
-def _banned(text: str, sku: str) -> list[str]:
+def _banned(text: str, facts: dict) -> list[str]:
+    """What a text may not say, by the listing rules, of a product: `facts` has its SKU and its shop's names."""
+    sku = facts.get("sku", "")
     out = [f'"{m.group()}" ({why})' for rx, why in _BANNED if (m := rx.search(text))]
+    if own := said_name(facts.get("names") or [], text):
+        out.append(f'"{own}" ({OWN_NAME})')
     out += [f'"{w}" (no capitals for emphasis)' for w in _CAPITALS.findall(text) if w not in _ABBREVIATIONS][:1]
     # a short or letters-only SKU could be an ordinary word
     if len(sku) > 2 and re.search(r"\d", sku) and re.search(rf"\b{re.escape(sku)}\b", text, re.I):
@@ -262,6 +311,23 @@ def is_kids(facts: dict) -> bool:
     return (facts.get("design") or {}).get("audience") == "kids"
 
 
+def claims_in(facts: dict) -> Claims:
+    """What the product's shop says on every draft (shopify_draft.facts_of): nothing when it has set nothing."""
+    return facts.get("claims") or Claims()
+
+
+def every_draft_tags(facts: dict) -> tuple[str, ...]:
+    """The shop's own tags for this draft."""
+    c = claims_in(facts)
+    return c.tags if is_kids(facts) else (*c.tags, *c.tags_not_kids)
+
+
+def _a_claim(tag: str) -> bool:
+    """A tag that says what the wallpaper is made of, how it goes up, or that it's a bargain, such as Peel and Stick:
+    the shop's to put on its drafts, never the model's to pick."""
+    return any(rx.search(tag) for rx, _ in _BANNED) or re.search(r"\bbest ?sell|\bclearance\b", tag, re.I) is not None
+
+
 def offered(lists: dict, facts: dict) -> dict[str, list[str]]:
     """What the model may pick from: the shop's own lists, without what the rules leave out or the code adds."""
 
@@ -270,10 +336,12 @@ def offered(lists: dict, facts: dict) -> dict[str, list[str]]:
         return [x for x in labels if x.lower() not in gone]
 
     kids = () if is_kids(facts) else KIDS_TAGS
+    own = (*claims_in(facts).tags, *claims_in(facts).tags_not_kids)
+    tags = [t for t in lists["tags"] if not _a_claim(t)]
     return {
         "colours": without(lists["colours"], *NOT_COLOURS),
         "themes": without(lists["themes"], *NOT_THEMES),
-        "tags": without(lists["tags"], *NEVER_TAGS, *SHOP_WIDE_TAGS, *ROOM_TAGS, OFFICE_TAG, *kids),
+        "tags": without(tags, *NEVER_TAGS, *KIND_TAGS, *own, *kids),
     }
 
 
@@ -337,9 +405,22 @@ def schema(offer: dict) -> dict:
     )
 
 
+# the shop's country and its English, by its spelling
+MARKETS = {
+    "us": (
+        "US",
+        "US English only: color, gray, cozy, paneling, watercolor. The descriptions above may use British "
+        "spelling: don't copy it.",
+    ),
+    "uk": (
+        "UK",
+        "British English only: colour, grey, cosy, panelling, watercolour. The descriptions above may use US "
+        "spelling: don't copy it.",
+    ),
+}
+
 RULES = """Rules for every field:
-- US English only: color, gray, cozy, paneling, watercolor. The descriptions above may use British spelling: don't \
-copy it.
+- {english}
 - Say only what you can see in the picture or were told above. Never guess or invent.
 - Never mention: the shop's name, codes or numbers from the working name, Etsy; measurements (inches, feet, cm; \
 "large" is fine); what the wallpaper is made of or how it goes up (polyester, vinyl, paper, adhesive, peel and stick, \
@@ -355,8 +436,8 @@ ALT_RULES = """- Each is one line of at most 125 characters, with no full stop a
 names: "Blue and gold floral wallpaper behind a beige sofa in a living room with a brass lamp".
 - Never "image of", "photo of", "mockup" or a code."""
 
-PROMPT = """You write product listings for a US online shop that sells wallpaper. Write the listing for the design in \
-the picture.
+PROMPT = """You write product listings for a {country} online shop that sells wallpaper. Write the listing for the \
+design in the picture.
 
 What the shop knows:
 - It's a {kind}.
@@ -443,6 +524,12 @@ KINDS = {
 }
 
 
+def market(facts: dict) -> dict[str, str]:
+    """What the prompts say of the shop's country, and their rules in its English."""
+    country, english = MARKETS[claims_in(facts).spelling or "us"]
+    return {"country": country, "rules": RULES.format(english=english)}
+
+
 def prompt(facts: dict, offer: dict) -> str:
     words = KINDS[facts["kind"]]
     design = {k: v for k, v in facts["design"].items() if k in ("subject", "style", "theme_tags", "mood") and v}
@@ -452,7 +539,7 @@ def prompt(facts: dict, offer: dict) -> str:
         kind=words["kind"],
         design=json.dumps(design, ensure_ascii=False),
         name=_space(facts["name"])[:200],
-        rules=RULES,
+        **market(facts),
         title=words["title"],
         seo_title=words["seo_title"],
         noun=words["noun"],
@@ -467,7 +554,7 @@ def prompt(facts: dict, offer: dict) -> str:
     )
 
 
-ALTS_PROMPT = """You write the alt texts for new photos in a US online shop's wallpaper listing.
+ALTS_PROMPT = """You write the alt texts for new photos in a {country} online shop's wallpaper listing.
 
 The product: {title}. {short}
 The design on its own: {design}
@@ -492,8 +579,8 @@ def alts_prompt(facts: dict, text: dict, tails: dict[str, str]) -> str:
         design=alts.get(DESIGN) or (facts["design"] or {}).get("subject", ""),
         rooms="\n".join(f"- {k}: {tail}" for k, tail in tails.items()),
         others="\n".join(f"- {a}" for a in alts.values() if a) or "- none",
-        rules=RULES,
         alt_rules=ALT_RULES,
+        **market(facts),
     )
 
 
@@ -540,13 +627,13 @@ def _bold_once(paragraphs: list[str]) -> list[str]:
     return [re.sub(r"\*\*(.+?)\*\*", keep, p) for p in paragraphs]
 
 
-def tidy(raw: dict) -> dict:
-    """The answer with what code can put right by itself: US spelling, spaces, "&" and "and", full stops, phrases in
-    bold twice."""
+def tidy(raw: dict, how: str | None = None) -> dict:
+    """The answer with what code can put right by itself: the shop's spelling (`how`), spaces, "&" and "and", full
+    stops, phrases in bold twice."""
     raw = raw if isinstance(raw, dict) else {}
 
     def line(key: str) -> str:
-        return us_spelling(_space(raw.get(key)))
+        return spelled(_space(raw.get(key)), how)
 
     def sentence(key: str) -> str:
         return s.rstrip(" .,;:") + "." if (s := line(key)) and s[-1] not in "!?" else s
@@ -557,31 +644,39 @@ def tidy(raw: dict) -> dict:
         "meta_sentence": sentence("meta_sentence"),
         "short_description": sentence("short_description"),
         "subtitle": line("subtitle").rstrip(" ."),
-        "paragraphs": _bold_once([us_spelling(p) for p in _list(raw.get("paragraphs"))]),
+        "paragraphs": _bold_once([spelled(p, how) for p in _list(raw.get("paragraphs"))]),
         "metallic": picks(_list(raw.get("metallic")), METALS),
         "colors": _list(raw.get("colors")),
         "themes": _list(raw.get("themes")),
         "tags": _list(raw.get("tags")),
-        "design_alt": _phrase(raw.get("design_alt")),
-        "alt_names": [n[:1].upper() + n[1:] for n in map(_phrase, _list(raw.get("alt_names")))],
+        "design_alt": _phrase(raw.get("design_alt"), how),
+        "alt_names": [n[:1].upper() + n[1:] for n in (_phrase(x, how) for x in _list(raw.get("alt_names")))],
     }
 
 
-def _phrase(value) -> str:
-    return us_spelling(_space(value)).rstrip(" .…!?,;:")
+def _phrase(value, how: str | None = None) -> str:
+    return spelled(_space(value), how).rstrip(" .…!?,;:")
 
 
-def tidy_alts(raw: dict, keys: Iterable[str]) -> dict[str, str]:
+def tidy_alts(raw: dict, keys: Iterable[str], how: str | None = None) -> dict[str, str]:
     alts = raw.get("alts") if isinstance(raw, dict) and isinstance(raw.get("alts"), dict) else {}
-    return {k: _phrase(alts.get(k)) for k in keys}
+    return {k: _phrase(alts.get(k), how) for k in keys}
 
 
-def meta_description(sentence: str) -> str:
-    """The model's sentence and the fixed ending. Too long, the sentence is cut, never the ending."""
-    return f"{_sentence(sentence, META_SENTENCE[2])} {META_ENDING}" if sentence else META_ENDING
+def meta_description(sentence: str, claims: Claims) -> str:
+    """The model's sentence and the shop's ending, if it has one. Too long, the sentence is cut, never the ending."""
+    return " ".join(x for x in (_sentence(sentence, META_SENTENCE[2]) if sentence else "", claims.meta_ending) if x)
 
 
-def _alt_problems(alts: dict[str, str], sku: str, others: Iterable[str] = ()) -> list[str]:
+def seo_description(text: dict, claims: Claims) -> str:
+    """A finished text's meta description, with the shop's ending as it's set now. One from before 28 Dec 2026 has its
+    sentence and Funky's ending as one."""
+    if "meta_sentence" in text:
+        return meta_description(text["meta_sentence"], claims)
+    return text.get("seo_description", "")
+
+
+def _alt_problems(alts: dict[str, str], facts: dict, others: Iterable[str] = ()) -> list[str]:
     """What's wrong with alt texts, by the field each is in."""
     out, seen = [], {norm(a) for a in others if a}
     for field, alt in alts.items():
@@ -593,18 +688,18 @@ def _alt_problems(alts: dict[str, str], sku: str, others: Iterable[str] = ()) ->
         if norm(alt) in seen:
             out.append(f"{field}: the same as another photo's")
         seen.add(norm(alt))
-        out += [f"{field}: take out {b}" for b in _banned_in_alt(alt, sku)]
+        out += [f"{field}: take out {b}" for b in _banned_in_alt(alt, facts)]
     return out
 
 
-def _banned_in_alt(text: str, sku: str) -> list[str]:
-    return _banned(text, sku) + [f'"{m.group()}"' for m in [_IMAGE_WORDS.search(text)] if m]
+def _banned_in_alt(text: str, facts: dict) -> list[str]:
+    return _banned(text, facts) + [f'"{m.group()}"' for m in [_IMAGE_WORDS.search(text)] if m]
 
 
 def _name_problems(name: str, facts: dict) -> list[str]:
     """What's wrong with one of the design's short names. A pattern's never says mural: 3 of 3 did until told not to
     (19 Dec 2026)."""
-    out = [f'alt_names, "{name}": take out {b}' for b in _banned_in_alt(name, facts["sku"])]
+    out = [f'alt_names, "{name}": take out {b}' for b in _banned_in_alt(name, facts)]
     if len(name) > ALT_NAME_MAX:
         out.append(f'alt_names, "{name}": {len(name)} characters, at most {ALT_NAME_MAX}')
     said = {w.lower() for w in re.findall(r"\b(wallpaper|mural)s?\b", name, re.I)}
@@ -633,7 +728,7 @@ def problems(t: dict, facts: dict, offer: dict, taken: dict[str, set[str]]) -> l
         ("subtitle", SUBTITLE),
     ):
         length(key, limits)
-        out += [f"{key}: take out {b}" for b in _banned(t[key], facts["sku"])]
+        out += [f"{key}: take out {b}" for b in _banned(t[key], facts)]
 
     title, seo = t["title"], t["seo_title"]
     if mural and not re.search(r"\bmural\b", title, re.I):
@@ -662,7 +757,11 @@ def problems(t: dict, facts: dict, offer: dict, taken: dict[str, set[str]]) -> l
     for key, value in fields.items():
         if value and list(fields.values()).count(value) > 1:
             out.append(f"{key}: the same text as another field")
-    for key, value in (("title", title), ("seo_title", seo), ("meta", meta_description(t["meta_sentence"]))):
+    for key, value in (
+        ("title", title),
+        ("seo_title", seo),
+        ("meta", meta_description(t["meta_sentence"], claims_in(facts))),
+    ):
         if norm(value) in taken[key]:
             name = "meta_sentence" if key == "meta" else key
             out.append(f"{name}: another product in the shop has this one: add another true detail of this design")
@@ -682,7 +781,7 @@ def problems(t: dict, facts: dict, offer: dict, taken: dict[str, set[str]]) -> l
     if not BOLD[0] <= bold <= BOLD[1]:
         out.append(f"paragraphs: {bold} phrases in **bold**, there must be {BOLD[0]} to {BOLD[1]} different ones")
     for i, p in enumerate(body, 1):
-        out += [f"paragraph {i}: take out {b}" for b in _banned(p, facts["sku"])]
+        out += [f"paragraph {i}: take out {b}" for b in _banned(p, facts)]
     if metals := unprinted(t["metallic"], body):
         out.append(f'paragraph 2: include "{metal_line(metals)}"')
 
@@ -701,13 +800,13 @@ def problems(t: dict, facts: dict, offer: dict, taken: dict[str, set[str]]) -> l
     if len({norm(n) for n in names}) < len(names):
         out.append("alt_names: two are the same")
     out += [p for n in names for p in _name_problems(n, facts)]
-    return out + _alt_problems({"design_alt": t["design_alt"]}, facts["sku"])
+    return out + _alt_problems({"design_alt": t["design_alt"]}, facts)
 
 
-def repeated(text: dict, taken: dict[str, set[str]]) -> list[str]:
+def repeated(text: dict, taken: dict[str, set[str]], claims: Claims) -> list[str]:
     """Which of a finished text's (clean_text) title, SEO title and meta description another product has by now."""
-    fields = (("title", "title"), ("seo_title", "seo_title"), ("meta", "seo_description"))
-    return [text[field] for key, field in fields if norm(text.get(field)) in taken[key]]
+    said = {"title": text["title"], "seo_title": text.get("seo_title"), "meta": seo_description(text, claims)}
+    return [v for key, v in said.items() if v and norm(v) in taken[key]]
 
 
 def unprinted(metals: list[str], paragraphs: list[str]) -> list[str]:
@@ -724,16 +823,17 @@ def metal_line(metals: list[str]) -> str:
 
 def clean_text(raw: dict, lists: dict, facts: dict, taken: dict[str, set[str]] | None = None) -> dict:
     """The answer as the draft takes it, whatever the checks said: cut to the limits, picks only from the shop's lists,
-    and what the code adds (the meta description's ending, the room and colour tags, a missing printed-artwork line).
+    and what the code adds (the colour tags, a missing printed-artwork line). What the shop says on every draft is added
+    at Save (shopify_draft.Step.set_text).
     `unfixed` has the checks that failed twice and still fail once that's done, for the product page (still_wrong)."""
-    t, offer = tidy(raw), offered(lists, facts)
+    how = claims_in(facts).spelling
+    t, offer = tidy(raw, how), offered(lists, facts)
     colours = picks(t["colors"], offer["colours"])[:MAX_PICKS]
-    added = [*ROOM_TAGS, *(() if is_kids(facts) else (OFFICE_TAG,)), *colours]
     body = t["paragraphs"][:PARAGRAPHS]
     if body and (metals := unprinted(t["metallic"], body)):
         i = min(1, len(body) - 1)
         body[i] = f"{body[i]} {metal_line(metals)}"
-    title = cut(t["title"] or us_spelling(_space(facts["name"])), TITLE[2])
+    title = cut(t["title"] or spelled(_space(facts["name"]), how), TITLE[2])
     names = {norm(n): n for n in t["alt_names"] if not _name_problems(n, facts)}
     fields = {
         "title": title,
@@ -745,18 +845,18 @@ def clean_text(raw: dict, lists: dict, facts: dict, taken: dict[str, set[str]] |
     }
     tags, design_alt = picks(t["tags"], offer["tags"]), cut(t["design_alt"], ALT_MAX)
     unfixed = []
+    meta = _sentence(t["meta_sentence"], META_SENTENCE[2]) if t["meta_sentence"] else ""
     if (raw or {}).get("unfixed"):
-        meta = _sentence(t["meta_sentence"], META_SENTENCE[2]) if t["meta_sentence"] else ""
         now = t | fields | {"meta_sentence": meta, "colors": colours, "tags": tags, "design_alt": design_alt}
         left = problems(now, facts, offer, taken or {"title": set(), "seo_title": set(), "meta": set()})
         unfixed = [p for p in left if not p.startswith("alt_names")]  # the bad ones are dropped, and nobody sees them
     return (
         fields
         | {
-            "seo_description": meta_description(t["meta_sentence"]),
+            "meta_sentence": meta,  # the shop's ending is added at Save (seo_description)
             "colours": colours,
-            # the shop's own list is looked through again: a colour or a room it has no tag for adds none
-            "tags": picks([*tags, *added], lists["tags"]),
+            # the shop's own list is looked through again: a colour it has no tag for adds none
+            "tags": picks([*tags, *colours], lists["tags"]),
             "alts": {DESIGN: design_alt},  # the rooms' are joined at Save (room_alts)
             "alt_names": list(names.values())[: ALT_NAMES[1]] or [title],
             "unfixed": unfixed,
@@ -824,7 +924,7 @@ def alt_tail(ai, image: np.ndarray, room_type: str | None) -> str:
         tail = t["alt_tail"]
         if not tail:
             return ["alt_tail: it's missing"]
-        out = [f"alt_tail: take out {b}" for b in _banned_in_alt(tail, "")]
+        out = [f"alt_tail: take out {b}" for b in _banned_in_alt(tail, {})]
         if len(tail) > ALT_TAIL_MAX:
             out.append(f"alt_tail: {len(tail)} characters, at most 75")
         if not re.match(r"(?:behind|above|beside|around|in)\b", tail):
@@ -860,7 +960,7 @@ class CopyWriter:
         return self._ask_twice(
             facts["sku"],
             prompt(facts, offer) + (TAKEN.format(texts=gone) if gone else ""),
-            lambda p: tidy(ai.describe(self.design, p, wanted, reasoning_effort=EFFORT)),
+            lambda p: tidy(ai.describe(self.design, p, wanted, reasoning_effort=EFFORT), claims_in(facts).spelling),
             lambda t: problems(t, facts, offer, taken),
         )
 
@@ -872,8 +972,8 @@ class CopyWriter:
         got = self._ask_twice(
             facts["sku"],
             alts_prompt(facts, text, tails),
-            lambda p: {"alts": tidy_alts(ai.ask(p, wanted, reasoning_effort=EFFORT), tails)},
-            lambda t: _alt_problems({f"alts {k}": a for k, a in t["alts"].items()}, facts["sku"], others),
+            lambda p: {"alts": tidy_alts(ai.ask(p, wanted, reasoning_effort=EFFORT), tails, claims_in(facts).spelling)},
+            lambda t: _alt_problems({f"alts {k}": a for k, a in t["alts"].items()}, facts, others),
         )
         return {k: cut(a, ALT_MAX) for k, a in got["alts"].items()}
 

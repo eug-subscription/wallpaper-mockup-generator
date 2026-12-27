@@ -24,7 +24,7 @@ from api.costs import meter
 from api.db import every_workspace, get_setting, session
 from api.drive import DriveReader, load_service_account
 from api.library import make_thumbnail, prepare_one, reap_stale, sync_listing
-from api.models import FUNKY, Mockup, Product, Render, Workspace
+from api.models import Mockup, Product, Render, Workspace
 from api.queue import (
     enqueue_clean_up,
     enqueue_prepare,
@@ -57,11 +57,10 @@ if not logging.getLogger().handlers:
 
 
 def of_workspace(job: Callable) -> Callable:
-    """A job that runs inside the workspace api/queue.py gave it, as its first argument. One queued before workspaces
-    has none: it's Funky's."""
+    """A job that runs inside the workspace api/queue.py gave it, as its first argument. One without is refused."""
 
     @wraps(job)
-    def run(*args, workspace: int = FUNKY, **options):
+    def run(*args, workspace: int, **options):
         return job(workspace, *args, **options)
 
     run.of_workspace = True  # tests/test_workspaces.py has a two-workspace test for every one
@@ -69,7 +68,7 @@ def of_workspace(job: Callable) -> Callable:
 
 
 def workspace_of_failed(job) -> int:
-    return (job.kwargs or {}).get("workspace", FUNKY)
+    return job.kwargs["workspace"]
 
 
 def _number(ws: int, product_id: int) -> int:
@@ -104,6 +103,8 @@ def sync_drive(ws: int) -> dict:
     drive = DriveReader(load_service_account(s))
     files = drive.list_files(folder)
     with session(ws) as db:
+        if db.get(Workspace, ws).library_folder_id != folder:  # another became the library meanwhile: its own sync's
+            return {}
         reaped = reap_stale(db, lambda mid: job_status(prepare_job_id(mid)))
         result = sync_listing(db, files, bool(get_setting(db, "auto_prepare")))
     for mid in result.removed_ids:  # gone from Drive: the mockup's files go too (owner, 8 Dec 2026)
