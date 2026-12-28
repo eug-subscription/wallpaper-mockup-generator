@@ -39,24 +39,27 @@ export function ErrorsView({
             show only here.
           </p>
         </div>
-        <ToggleButtonGroup
-          aria-label="Whose errors"
-          selectionMode="single"
-          disallowEmptySelection
-          selectedKeys={[of || "all"]}
-          onSelectionChange={(keys) => {
-            const key = String([...keys][0]);
-            router.replace(key === "all" ? "/admin/errors" : `/admin/errors?of=${encodeURIComponent(key)}`);
-          }}
-          className="max-w-full overflow-x-auto"
-        >
-          {filters.map((f, i) => (
-            <ToggleButton key={f.tag} id={f.tag || "all"} className="whitespace-nowrap">
-              {i > 0 && <ToggleButtonGroup.Separator />}
-              {f.name}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
+        {/* scrolls sideways on a phone, or with many workspaces */}
+        <div className="max-w-full overflow-x-auto">
+          <ToggleButtonGroup
+            className="w-max"
+            aria-label="Whose errors"
+            selectionMode="single"
+            disallowEmptySelection
+            selectedKeys={[of || "all"]}
+            onSelectionChange={(keys) => {
+              const key = String([...keys][0]);
+              router.replace(key === "all" ? "/admin/errors" : `/admin/errors?of=${encodeURIComponent(key)}`);
+            }}
+          >
+            {filters.map((f, i) => (
+              <ToggleButton key={f.tag} id={f.tag || "all"} className="whitespace-nowrap">
+                {i > 0 && <ToggleButtonGroup.Separator />}
+                {f.name}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        </div>
       </header>
       {errors.length === 0 ? (
         <Card>

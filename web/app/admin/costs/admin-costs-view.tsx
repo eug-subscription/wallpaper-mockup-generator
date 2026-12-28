@@ -18,6 +18,16 @@ const COLUMNS: DataGridColumn<Row>[] = [
     sortFn: (a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }),
     cell: (w) => <span className="font-medium">{w.name}</span>,
   },
+  // beside the name, so a phone shows it without scrolling the table
+  {
+    id: "total",
+    header: "Total",
+    align: "end",
+    allowsSorting: true,
+    sortFn: (a, b) => a.total_usd - b.total_usd,
+    cellClassName: `${number} font-medium`,
+    cell: (w) => money(w.total_usd),
+  },
   {
     id: "prepare",
     header: "Preparing rooms",
@@ -33,15 +43,6 @@ const COLUMNS: DataGridColumn<Row>[] = [
     cellClassName: number,
     // calls for tests, and the estimate of what was spent before calls were recorded
     cell: (w) => money(w.purposes.other + w.purposes.estimate),
-  },
-  {
-    id: "total",
-    header: "Total",
-    align: "end",
-    allowsSorting: true,
-    sortFn: (a, b) => a.total_usd - b.total_usd,
-    cellClassName: `${number} font-medium`,
-    cell: (w) => money(w.total_usd),
   },
 ];
 
