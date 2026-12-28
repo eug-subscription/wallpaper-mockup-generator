@@ -79,11 +79,11 @@ def test_a_new_room_is_described_as_its_prepared(env):  # noqa: F811
             return room(people=0)
 
     eyes, descriptor = Eyes(), {}
-    library._describe_room(descriptor, Describer(), None, directory, lambda: eyes)
+    library._describe_room(descriptor, Describer(), None, directory, directory / "record", lambda: eyes)
     assert descriptor["room"]["room_type"] == "living" and set(descriptor["shopify_crops"]) == {"default", "detail"}
     down, left = Eyes(AIUnavailable("down")), {}
     (directory / "record").rename(directory / "gone")
-    library._describe_room(left, Describer(), None, directory, lambda: down)
+    library._describe_room(left, Describer(), None, directory, directory / "record", lambda: down)
     assert "room" in left and "shopify_crops" not in left  # the preparation goes on; Save or the backfill does it
 
 
@@ -135,5 +135,5 @@ def test_a_new_rooms_damaged_picture_doesnt_fail_its_preparation(env):  # noqa: 
             return room()
 
     descriptor = {}
-    library._describe_room(descriptor, Describer(), None, directory, lambda: Eyes())
+    library._describe_room(descriptor, Describer(), None, directory, directory / "record", lambda: Eyes())
     assert "room" in descriptor and "shopify_crops" not in descriptor

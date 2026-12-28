@@ -260,14 +260,15 @@ def _guide(db: Session, p: Product, template: Path, design: np.ndarray, side: in
 
 
 def guide_preview(db: Session, data_dir: Path, product_id: int, platform: str) -> Path:
-    """A shop's measuring guide for the product page, made on first request from the design's preview."""
+    """A shop's measuring guide for the product page, made on first request from the design's preview, and again once
+    its template has been replaced."""
     p = _product(db, product_id)
     _not_cleared(p)
     template = guide_template(data_dir, p.workspace_id, platform)
     if template is None:
         raise LookupError("this shop has no measuring guide")
     path = render_dir(data_dir, product_id) / f"guide-{platform}.jpg"
-    if not path.is_file():
+    if not path.is_file() or path.stat().st_mtime_ns < template.stat().st_mtime_ns:
         design = cv2.imread(str(design_preview(db, data_dir, product_id)))
         path.parent.mkdir(parents=True, exist_ok=True)
         _write_preview(path, _guide(db, p, template, design, GUIDE_PREVIEW_SIDE), quality=85)
@@ -947,6 +948,7 @@ def product_view(db: Session, product_id: int) -> dict:
         "gaps": p.gaps_json,
         # per shop with a measuring guide, whether it's in Drive; None when the product has none to show
         "guides": guides_shown(p),
+        "guides_at": guides_at(p),
         "shops": {"etsy": ws.etsy_shop_name, "shopify": ws.shopify_shop_name},  # the names on them
         "renders": [render_view(db, p, r, renders, lead, rooms.get(r.mockup_id)) for r in renders],
         # the Shopify draft: its link in the admin, its last error, and whether Save has Shopify work left
@@ -961,6 +963,13 @@ def guides_shown(p: Product) -> dict[str, bool] | None:
     data_dir = get_settings().data_dir
     has = [k for k in GUIDE_SPECS if k in p.guides_json or guide_template(data_dir, p.workspace_id, k)]
     return {k: bool(p.guides_json.get(k, {}).get("drive_file_id")) for k in has} or None
+
+
+def guides_at(p: Product) -> int:
+    """When a template of the workspace's was last replaced, for the guides' addresses: the browser keeps an image for a
+    year by its address."""
+    templates = [guide_template(get_settings().data_dir, p.workspace_id, k) for k in GUIDE_SPECS]
+    return max((t.stat().st_mtime_ns // 1_000_000 for t in templates if t), default=0)
 
 
 def list_products(db: Session, q: str = "") -> list[dict]:

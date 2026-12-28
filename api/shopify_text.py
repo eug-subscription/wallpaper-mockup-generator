@@ -905,9 +905,9 @@ def room_alts(names: list[str], tails: dict[str, str], alts: dict[str, str]) -> 
 # --- the writer ------------------------------------------------------------------------------------------------------
 
 
-def copy_provider(ws: int, meter=None):
+def copy_provider(ws: int, meter=None, allow=None):
     """The AI provider with the models that write the text: AI_COPY_MODEL, or the vision models when it's empty."""
-    return ai_provider(ws, meter, models=get_settings().ai_copy_model)
+    return ai_provider(ws, meter, models=get_settings().ai_copy_model, allow=allow)
 
 
 def alt_tail(ai, image: np.ndarray, room_type: str | None) -> str:

@@ -184,7 +184,7 @@ def test_summary_this_month(env):
     # measured since 8 Dec only: 1 mockup prepared for $0.05; 1 product for $0.001; 2 images for $0.051
     assert out["units"] == {"per_mockup": 0.05, "per_product": 0.001, "per_image": 0.0255, "since": "2026-12-08"}
     assert out["estimated"] == {"usd": 0.035, "until": "2026-12-08"}
-    assert out["balance"] is None
+    assert "balance" not in out  # the whole account's: on /admin alone
 
 
 def test_summary_by_model(env):

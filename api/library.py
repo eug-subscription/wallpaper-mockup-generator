@@ -18,9 +18,9 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from api import alt_tails
+from api import alt_tails, limits, queue
 from api.choose import describe_room, find_subjects, kinds_of
-from api.db import session
+from api.db import session, workspace_of
 from api.design_files import read_design
 from api.models import Mockup, now
 from api.storage import PREVIEW_SIDE, PREVIEWS, THUMB_SIDE, mockup_dir, review_designs, scratch
@@ -37,6 +37,12 @@ from engine.template import TEMPLATE_VERSION
 log = logging.getLogger(__name__)
 
 PREPARED = ("ready", "needs_fix", "excluded")  # states with a finished preparation
+# what queuing a preparation overwrites on its mockup. Its job carries them, so that one stopped before it changed
+# anything puts the mockup back exactly (put_back)
+OVERWRITTEN = (
+    *("state", "error", "approved_by", "approved_at", "excluded_by", "excluded_at", "exclude_reason"),
+    *("fix_json", "fixed_by", "fixed_at"),
+)
 
 
 @dataclass
@@ -114,7 +120,7 @@ def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResu
             m.drive_md5 = f["md5Checksum"]
             m.width, m.height = meta.get("width"), meta.get("height")
             was_prepared = m.state in PREPARED or m.template_dir is not None
-            m.state = "new"
+            m.state, m.stopped = "new", None
             m.fix_json = m.fixed_by = m.fixed_at = None
             m.approved_by = m.approved_at = None
             r.changed += 1
@@ -136,6 +142,61 @@ def sync_listing(db: Session, files: list[dict], auto_prepare: bool) -> SyncResu
     r.to_prepare |= {i: n for i, n in db.execute(older)}
     r.to_prepare = dict(sorted(r.to_prepare.items()))
     return r
+
+
+def as_it_is(m: Mockup) -> dict:
+    """What queuing its preparation overwrites. Taken before anything of it is changed, a new fix included."""
+    return {k: getattr(m, k) for k in OVERWRITTEN}
+
+
+def replays(m: Mockup) -> bool:
+    """Whether preparing it again only replays its saved AI answers, which is free: it has a finished preparation. One
+    whose photo is new or changed, or whose last preparation failed, needs new ones."""
+    return m.state in PREPARED and m.template_dir is not None
+
+
+def queue_up(
+    db: Session,
+    mockups: list[Mockup],
+    *,
+    by_hand: bool,
+    was: dict | None = None,
+    paid: bool | None = None,
+    new_plate: bool = False,
+) -> list[Mockup]:
+    """Queue the preparation of these mockups, but for those with a job waiting or running already; returns those
+    queued. Asked for `by_hand`, their earlier exclusion and approval no longer stand; a Drive check's leave them.
+    `was`: how a single one was, when the caller has changed it since (as_it_is). `paid`: whether they need new AI
+    answers, when their state doesn't tell (replays).
+
+    Committed before the jobs are queued: one that's stopped as it starts puts its mockup back at once, which this would
+    then have overwritten."""
+    todo = [m for m in mockups if not queue.is_preparing(m.id)]
+    jobs = []
+    for m in todo:
+        jobs.append((m.id, m.number, was or as_it_is(m), not replays(m) if paid is None else paid))
+        m.state, m.error, m.stopped = "preparing", None, None
+        if by_hand:
+            m.excluded_by = m.excluded_at = m.exclude_reason = None
+            m.approved_by = m.approved_at = None
+    ws = workspace_of(db)
+    db.commit()
+    for mid, number, before, needs in jobs:
+        queue.enqueue_prepare(ws, mid, number, before, paid=needs, new_plate=new_plate)
+    return todo
+
+
+def put_back(ws: int, mockup_id: int, was: dict, why: str) -> None:
+    """A preparation stopped by the spending cap or a pause before it changed anything: its mockup is as it was before
+    it was queued, and says why (api/limits.py). One alert for the whole batch."""
+    with session(ws) as db:
+        m = db.get(Mockup, mockup_id)
+        if m is None or m.state != "preparing":
+            return
+        for k in OVERWRITTEN:
+            setattr(m, k, was[k])
+        m.stopped = why
+        limits.tell_rooms(db, why)
 
 
 def reap_stale(db: Session, status_of: Callable[[int], str | None]) -> int:
@@ -216,11 +277,10 @@ def _review_renders(tmp: Path, p, designs: dict[str, list[Path]], mockup_id: int
     return out
 
 
-def _write_outputs(directory: Path, original: np.ndarray, p, designs: dict[str, list[Path]], mockup_id: int) -> list:
-    """Template, plate and previews into a temporary folder, then moved in, so a failed run leaves the old ones.
-    Returns the review renders' QA."""
+def _write_outputs(tmp: Path, original: np.ndarray, p, designs: dict[str, list[Path]], mockup_id: int) -> list:
+    """Template, plate and previews into a temporary folder: they go in once everything's done (_move_in), so a run that
+    fails or is stopped leaves the old ones. Returns the review renders' QA."""
     review: list[dict] = []
-    tmp = directory / ".new"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     _jpg(tmp / "preview_original.jpg", original, PREVIEW_SIDE)
@@ -236,13 +296,16 @@ def _write_outputs(directory: Path, original: np.ndarray, p, designs: dict[str, 
         review = _review_renders(tmp, p, designs, mockup_id)
     else:  # not a room, or no wall: only the photo to show
         _jpg(tmp / "thumb.jpg", original, THUMB_SIDE, 82)
+    return review
+
+
+def _move_in(tmp: Path, directory: Path) -> None:
     for stale in ("plate.png", "template.npz", "meta.json", *PREVIEWS):
         if stale != "thumb_original.jpg" and not (tmp / stale).exists():
             (directory / stale).unlink(missing_ok=True)
     for f in tmp.iterdir():
         os.replace(f, directory / f.name)
     tmp.rmdir()
-    return review
 
 
 def size_only(m: Mockup) -> bool:
@@ -294,26 +357,27 @@ def make_thumbnail(ws: int, mockup_id: int, *, drive, data_dir: Path) -> bool:
     return True
 
 
-def _describe_room(descriptor: dict, ai, sam, directory: Path, copy_ai: Callable | None) -> None:
-    """The room descriptor for choosing the 10 (api/choose.py), from the new plate, the boxes of its people and pets
-    for the crops, and then what its Shopify squares show, for their alt texts (api/alt_tails.py; `copy_ai` makes the
-    provider for those). If a model fails, that part is done when the mockup is first chosen from, or at Save."""
+def _describe_room(descriptor: dict, ai, sam, new: Path, record: Path, copy_ai: Callable | None) -> None:
+    """The room descriptor for choosing the 10 (api/choose.py), from the plate in `new`, the boxes of its people and
+    pets for the crops, and then what its Shopify squares show, for their alt texts (api/alt_tails.py; `copy_ai` makes
+    the provider for those). If a model fails, that part is done when the mockup is first chosen from, or at Save."""
+    mockup = record.parent.name
     try:
-        if room := describe_room(ai, directory):
+        if room := describe_room(ai, new, record):
             descriptor["room"] = room
     except AIError:
-        log.exception("room description failed for %s", directory.name)
+        log.exception("room description failed for %s", mockup)
         return
     if room and sam is not None:
         try:
-            descriptor["subjects"] = find_subjects(sam, directory, room)
+            descriptor["subjects"] = find_subjects(sam, new, room, record)
         except SegmentError:
-            log.exception("finding people and pets failed for %s", directory.name)
+            log.exception("finding people and pets failed for %s", mockup)
     if room and copy_ai is not None:
         try:
-            descriptor["shopify_crops"] = alt_tails.describe_room(copy_ai(), directory, descriptor)
+            descriptor["shopify_crops"] = alt_tails.describe_room(copy_ai(), new, descriptor, record)
         except (AIError, *alt_tails.UNREADABLE):
-            log.exception("describing the Shopify squares failed for %s", directory.name)
+            log.exception("describing the Shopify squares failed for %s", mockup)
 
 
 def prepare_one(
@@ -331,15 +395,18 @@ def prepare_one(
     """Prepare one mockup into its template (RENDER_ENGINE §3), replaying the admin's fix. Returns the new state.
     `new_plate`: forget the recorded plate and have the image model clean the photo again (a paid call).
     `will_retry`: the caller tries again later if the AI service is down, so the mockup stays "preparing" then.
-    `copy_ai`: makes the provider that writes the alt-text endings (_describe_room); without it, none are written."""
+    `copy_ai`: makes the provider that writes the alt-text endings (_describe_room); without it, none are written.
+    Stopped at a paid call by the providers' gate (limits.Stopped), it leaves the mockup's files as they were, and the
+    caller puts the rest back."""
     t0 = time.perf_counter()
     with session(ws) as db:
         m = db.get(Mockup, mockup_id)
         if m is None:
             raise LookupError("the mockup has left the library")
-        m.state, m.error = "preparing", None
+        m.state, m.error, m.stopped = "preparing", None, None
         file_id, md5, name, fix = m.drive_file_id, m.drive_md5, m.name, Fix.from_json(m.fix_json)
     directory = mockup_dir(data_dir, mockup_id)
+    new = directory / ".new"
     try:
         original = decode(fetch_original(drive, directory, file_id, md5, name).read_bytes())
         # replay this mockup's own AI and SAM answers, so a fix or a re-run changes only what it should
@@ -355,9 +422,13 @@ def prepare_one(
             fix=fix,
             first_plate=record.first_plate(),
         )
-        review = _write_outputs(directory, original, p, review_designs(data_dir, ws), mockup_id)
+        review = _write_outputs(new, original, p, review_designs(data_dir, ws), mockup_id)
         if p.template is not None and ai is not None:
-            _describe_room(p.descriptor, ai, sam, directory, copy_ai)
+            _describe_room(p.descriptor, ai, sam, new, record.directory, copy_ai)
+        _move_in(new, directory)
+    except limits.Stopped:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
     except Exception as e:
         down = isinstance(e, AIUnavailable)
         if down and will_retry:

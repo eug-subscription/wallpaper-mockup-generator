@@ -8,11 +8,12 @@ while unread, counts up on its row instead of adding one: for a job, the same jo
 the same way (11 Dec 2026).
 
 Each is its workspace's: the one whose job, request or product it was. The same error in two workspaces is two alerts.
-Those no workspace caused (low disk, the web app's own errors, the jobs that run for all of them) have none, and only a
-platform admin sees them, under the bell until /admin has a place for them (WORKSPACES_PLAN.md, step 3); so too the
-traceback, which can name internal ids.
+The bell shows a workspace its own, in plain words (`plain`). Those no workspace caused (low disk, the web app's own
+errors, the jobs that run for all of them) have none, and are on /admin alone, with every workspace's in full: the error
+as it was raised, and its traceback, which can name internal ids (api/admin.py).
 """
 
+import re
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,7 +26,6 @@ from rq.results import Result
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from api.db import every_workspace
 from api.models import FUNKY, Alert, Mockup, Product, Render, now
 from api.settings import get_settings
 from api.storage import without_folders
@@ -49,6 +49,37 @@ NO_CALLBACK = ("Work-horse terminated unexpectedly", "Job was stuck in intermedi
 # how psycopg words a connection lost while in use, and one it couldn't make
 DB_DROPPED = ("server closed the connection", "terminating connection", "connection is lost", "SSL SYSCALL error")
 DB_NO_CONNECTION = ("connection failed", "failed to resolve host", "connection timeout expired")
+
+# --- in the shop's words ---
+RAISED = re.compile(r"^(?:[A-Za-z_]\w*\.)*([A-Z]\w*): (.*)$", re.S)  # "httpx.ReadTimeout: timed out"
+# errors whose own words are for people to read
+WORDED = {
+    "DriveWriteError",
+    "LibraryFolderError",
+    "LookupError",
+    "ProductError",
+    "ShopifyError",
+    "ShopifyUnavailable",
+    "AIUnavailable",
+}
+NO_ANSWER = "A service the app uses didn't answer in time. Try again in a few minutes."
+UNSURE = "Something unexpected went wrong. If it happens again, tell your admin: they can see the details."
+TOO_LONG = "It took too long, so it was stopped. Try again."
+STOPPED = "It stopped part-way: the server restarted or ran out of memory. Try again."
+AI_FAILED = "The AI service didn't give a usable answer. Try again; if it happens again, tell your admin."
+NOT_SHARED = "The app can't read your library folder in Google Drive. Check in Settings that it's still shared with it."
+# where in the app an error of the API's was, by its address
+PLACES = {
+    "mockups": "in the library",
+    "library": "in the library",
+    "products": "with a product",
+    "renders": "with a product's image",
+    "drive": "with Google Drive",
+    "shopify": "with Shopify",
+    "costs": "on the Costs page",
+    "settings": "in Settings",
+    "review-designs": "in Settings",
+}
 
 
 def record(
@@ -81,7 +112,7 @@ def record(
     if a is not None:
         a.count += 1
         a.last_at = t
-        a.message, a.detail = message[:1000], detail[-8000:]
+        a.message, a.detail, a.link = message[:1000], detail[-8000:], link
         return a
     a = Alert(
         workspace_id=ws,
@@ -97,6 +128,17 @@ def record(
     db.add(a)
     db.flush()
     return a
+
+
+def tell(db: Session, ws: int, key: str, title: str, message: str, link: str | None = None) -> None:
+    """Something that goes on, such as a batch stopping at the spending cap: one alert for all of it, kept up to date
+    for as long as it's unread, or went on within the last hour."""
+    newest = select(Alert).where(Alert.workspace_id == ws, Alert.key == key).order_by(Alert.id.desc()).limit(1)
+    a = db.scalar(newest)
+    if a is not None and (a.seen_at is None or _utc(a.last_at) > now() - REPEAT_WINDOW):
+        a.title, a.message, a.link, a.last_at = title[:300], message[:1000], link, now()
+    else:
+        record(db, ws, "limit", key, title, message, link=link)
 
 
 def _utc(t: datetime) -> datetime:
@@ -272,16 +314,44 @@ def watch(db: Session, connection: Redis, data_dir: Path) -> dict:
     }
 
 
-def row(a: Alert, detail: bool) -> dict[str, Any]:
+def plain(a: Alert) -> tuple[str, str]:
+    """An alert's title and message in the shop's words. What it can do about it comes first; the error as it was raised
+    is for the platform admin."""
+    if a.kind == "api":  # "Server error on POST /products/{number}/save"
+        place = a.title.rpartition(" /")[2].split("/")[0]
+        return f"Something went wrong {PLACES.get(place, 'in the app')}", UNSURE
+    message = a.message.split("\n")[0]
+    if a.kind != "job":  # it was written for the bell
+        return a.title, message
+    if message == "Stopped" or message.startswith(NO_CALLBACK):
+        return a.title, STOPPED
+    raised = RAISED.match(message)
+    if raised is None:  # in plain words already (job_message)
+        return a.title, message
+    name, said = raised[1], raised[2]
+    if name in WORDED:
+        return a.title, said
+    if name == "HTTPStatusError" and "googleapis.com" in said:
+        unreadable = "sync_drive" in a.key and re.search(r"'40[34]\b", said)
+        return a.title, NOT_SHARED if unreadable else "Google Drive answered with an error. Try again in a few minutes."
+    if name == "JobTimeoutException":
+        return a.title, TOO_LONG
+    if name in ("AIError", "SegmentError"):  # they name the models, and can say how the shared accounts are
+        return a.title, AI_FAILED
+    if name.endswith(("Timeout", "TimeoutError", "TimeoutException", "ConnectError", "ReadError", "ProtocolError")):
+        return a.title, NO_ANSWER
+    return a.title, UNSURE
+
+
+def row(a: Alert) -> dict[str, Any]:
+    """An alert as its workspace sees it."""
     data_dir = get_settings().data_dir
-    message = a.message if detail else a.message.split("\n")[0]  # a database error's next lines have ids in them
+    title, message = plain(a)
     return {
-        # one of the platform admin's has no number of its own, so it goes by one that no workspace's can be
-        "id": -a.id if a.workspace_id is None else a.number,
+        "id": a.number,
         "kind": a.kind,
-        "title": without_folders(data_dir, a.title),
+        "title": without_folders(data_dir, title),
         "message": without_folders(data_dir, message),
-        "detail": a.detail if detail else "",
         "link": a.link,
         "count": a.count,
         "first_at": a.first_at.isoformat(),
@@ -290,35 +360,32 @@ def row(a: Alert, detail: bool) -> dict[str, Any]:
     }
 
 
-def _newest(db: Session, limit: int, *whose) -> tuple[int, list[Alert]]:
-    unread = db.scalar(select(func.count()).select_from(Alert).where(*whose, Alert.seen_at.is_(None))) or 0
-    newest = select(Alert).where(*whose).order_by(Alert.last_at.desc(), Alert.id.desc()).limit(limit)
-    return unread, list(db.scalars(newest)) if limit else []
+def in_full(a: Alert) -> dict[str, Any]:
+    """The same for the platform admin: the error as it was raised, and its traceback. One no workspace caused has no
+    number of its own, so it goes by one that no workspace's can be."""
+    number = -a.id if a.workspace_id is None else a.number
+    return row(a) | {"id": number, "title": a.title, "message": a.message, "detail": a.detail}
 
 
-def listing(db: Session, limit: int = 50, admin: bool = False) -> dict[str, Any]:
-    """The bell: the workspace's errors, newest first, and how many are unread. For a platform admin, with those no
-    workspace caused, and the details."""
-    unread, rows = _newest(db, limit)
-    if admin:
-        with every_workspace("admin") as server:
-            more, theirs = _newest(server, limit, Alert.workspace_id.is_(None))
-        unread += more
-        rows = sorted(rows + theirs, key=lambda a: (_utc(a.last_at), a.id), reverse=True)[:limit]
-    return {"unread": unread, "alerts": [row(a, admin) for a in rows]}
+def newest(db: Session, limit: int, *whose) -> list[Alert]:
+    return list(db.scalars(select(Alert).where(*whose).order_by(Alert.last_at.desc(), Alert.id.desc()).limit(limit)))
 
 
-def mark_seen(db: Session, numbers: list[int], admin: bool = False, member: bool = True) -> int:
-    """Mark read the alerts the bell's panel showed, by the numbers it has them by (it used to mark every unread one,
-    shown or not). The workspace's own only when a `member` looked: a platform admin's look leaves them unread."""
+def unread(db: Session, *whose) -> int:
+    return db.scalar(select(func.count()).select_from(Alert).where(*whose, Alert.seen_at.is_(None))) or 0
 
-    def mark(on: Session, *which) -> int:
-        return on.execute(update(Alert).where(*which, Alert.seen_at.is_(None)).values(seen_at=now())).rowcount
 
-    seen = 0
-    if admin and (server_ids := [-n for n in numbers if n < 0]):
-        with every_workspace("admin") as server:
-            seen += mark(server, Alert.workspace_id.is_(None), Alert.id.in_(server_ids))
-    if member and (own := [n for n in numbers if n > 0]):
-        seen += mark(db, Alert.number.in_(own))
-    return seen
+def mark(db: Session, *which) -> int:
+    """Mark read those of these that aren't."""
+    return db.execute(update(Alert).where(*which, Alert.seen_at.is_(None)).values(seen_at=now())).rowcount
+
+
+def listing(db: Session, limit: int = 50) -> dict[str, Any]:
+    """The bell: the workspace's errors, newest first, and how many are unread."""
+    return {"unread": unread(db), "alerts": [row(a) for a in newest(db, limit)] if limit else []}
+
+
+def mark_seen(db: Session, numbers: list[int]) -> int:
+    """Mark read the alerts the bell's panel showed, by their numbers (it used to mark every unread one, shown or
+    not)."""
+    return mark(db, Alert.number.in_(numbers)) if numbers else 0

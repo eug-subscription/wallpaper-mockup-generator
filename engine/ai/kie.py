@@ -11,7 +11,8 @@ What kie.ai's API does, as tested on 7 Dec 2026:
   so they're downloaded straight away. Failed tasks aren't charged.
 - Both report what a call cost: `credits_consumed` on a chat answer and `creditsConsumed` on a finished task
   (checked against the balance, 10 Dec 2026). `meter` receives each paid call, so the app can count only its own
-  spend on a shared account (api/costs.py).
+  spend on a shared account (api/costs.py). `allow` is asked before each paid call, after the cache: what it raises
+  stops the call, and goes past everything here that catches an AIError (api/limits.py).
 """
 
 import json
@@ -50,6 +51,7 @@ class KieProvider:
         task_deadline: float = 600.0,
         sleep=time.sleep,
         meter: Callable[[dict], None] | None = None,
+        allow: Callable[[], None] | None = None,
     ):
         if not api_key:
             raise AIError("KIE_API_KEY is not set")
@@ -63,6 +65,7 @@ class KieProvider:
         self._deadline = task_deadline
         self._sleep = sleep
         self._meter = meter
+        self._allow = allow or (lambda: None)
         self.stats: Counter = Counter()  # calls actually made (not cached), for cost reports
         self._lock = threading.Lock()
 
@@ -154,6 +157,7 @@ class KieProvider:
         cause."""
         if cached := self._cache_get(key, ".json"):
             return json.loads(cached)
+        self._allow()
         body = {
             "messages": [{"role": "user", "content": content}],
             "stream": False,
@@ -196,6 +200,7 @@ class KieProvider:
         key = content_hash("edit", self.image_model, size, instruction, str(variant), jpg)
         if cached := self._cache_get(key, ".png"):
             return decode(cached)
+        self._allow()
         url = self._upload(jpg)
         errors = []
         for _ in range(2):  # a failed task, or a missing or expired result, is retried once

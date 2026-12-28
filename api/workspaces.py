@@ -2,7 +2,6 @@
 setting up has got, which workspaces the scheduled jobs run for, and Funky's files brought under its workspace as the
 API starts. What the platform admin does with them is in api/admin.py."""
 
-import filecmp
 import json
 import logging
 import os
@@ -173,14 +172,15 @@ def bring_funkys_files(data_dir: Path) -> dict[str, int]:
             _same_file(src, tmp / src.relative_to(data_dir / "review_designs"))
             n["designs"] += 1
         os.replace(tmp, designs)
-    for platform, src in FUNKYS.items():  # from the code, where they're still changed until /admin takes them (step 3)
-        dst = home / "guides" / f"{platform}.png"
-        if not dst.is_file() or not filecmp.cmp(src, dst, shallow=False):
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dst.with_name(f".{dst.name}")
-            shutil.copyfile(src, tmp)
-            os.replace(tmp, dst)
+    guides = home / "guides"
+    if not guides.exists():  # all at once too: from then on they're changed, or taken out, on /admin
+        tmp = home / ".guides"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        for platform, src in FUNKYS.items():
+            shutil.copyfile(src, tmp / f"{platform}.png")
             n["guides"] += 1
+        os.replace(tmp, guides)
     return n
 
 

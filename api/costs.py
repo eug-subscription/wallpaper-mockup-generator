@@ -142,6 +142,13 @@ def _midnight(d: date) -> datetime:
     return datetime(d.year, d.month, d.day, tzinfo=TZ)
 
 
+def spent_this_month(db: Session) -> float:
+    """The workspace's AI spending since the 1st, as its Costs page's "This month" has it: what its cap is held against
+    (api/limits.py)."""
+    since = _midnight(datetime.now(TZ).date().replace(day=1))
+    return db.scalar(select(func.sum(AICall.cost_usd)).where(AICall.at >= since)) or 0.0
+
+
 def bounds(period: str, today: date, first: date | None) -> tuple[date, date]:
     """First and last day (inclusive) of a period, in the shop's time zone."""
     month = today.replace(day=1)
@@ -159,7 +166,8 @@ _balance: dict[str, Any] = {"at": -BALANCE_TTL, "credits": None}
 
 
 def kie_balance() -> dict | None:
-    """Credits left on the kie.ai account, at most 5 minutes old; None when it can't be read."""
+    """Credits left on the kie.ai account, at most 5 minutes old; None when it can't be read. The whole account's, which
+    every workspace uses: for the platform admin alone."""
     s = get_settings()
     key = s.kie_api_key.get_secret_value()
     if s.ai_provider != "kie" or not key:
@@ -315,7 +323,35 @@ def summary(db: Session, period: str, today: date | None = None) -> dict:
             for (provider, kind, model, size, est), m in sorted(models.items(), key=lambda kv: -kv[1]["usd"])
         ],
         "recording_since": recording_since(db).astimezone(TZ).date().isoformat(),
-        "balance": kie_balance(),
+    }
+
+
+def side_by_side(db: Session, period: str, today: date | None = None) -> dict:
+    """Every workspace's spending in a period, for /admin: a row each, by its internal id, with its total by provider
+    and by purpose. `db` is a session across them all. All time starts at the first call any of them made."""
+    today = today or datetime.now(TZ).date()
+    first_at = db.scalar(select(func.min(AICall.at)))
+    first, last = bounds(period, today, _aware(first_at).astimezone(TZ).date() if first_at else None)
+    in_period = AICall.at >= _midnight(first), AICall.at < _midnight(last + timedelta(days=1))
+    sums = func.sum(AICall.cost_usd), func.count()
+    by = AICall.workspace_id, AICall.provider, AICall.purpose
+    rows: dict[int, dict] = {}
+    for ws, provider, purpose, usd, calls in db.execute(select(*by, *sums).where(*in_period).group_by(*by)):
+        row = rows.setdefault(ws, spending())
+        row["total_usd"] += usd
+        row["calls"] += calls
+        row["providers"][provider] += usd
+        row["purposes"][purpose] += usd
+    return {"period": period, "first_day": first.isoformat(), "last_day": last.isoformat(), "rows": rows}
+
+
+def spending() -> dict:
+    """One workspace's row of `side_by_side`, with nothing spent yet."""
+    return {
+        "total_usd": 0.0,
+        "calls": 0,
+        "providers": dict.fromkeys(PROVIDERS, 0.0),
+        "purposes": dict.fromkeys(PURPOSES, 0.0),
     }
 
 

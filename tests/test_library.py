@@ -252,12 +252,12 @@ def client(env, monkeypatch):
     queued = []
     plates = []  # the ones asked for with a new plate
 
-    def enqueue(ws, ids, new_plate=False):
-        queued.extend(ids)
-        plates.extend(ids if new_plate else [])
-        return list(ids)
+    def enqueue(ws, mid, number, was, *, paid, new_plate=False):
+        queued.append(mid)
+        plates.extend([mid] if new_plate else [])
 
     monkeypatch.setattr(queue, "enqueue_prepare", enqueue)
+    monkeypatch.setattr(queue, "is_preparing", lambda mid: False)
     monkeypatch.setattr(queue, "job_status", lambda job_id: "queued")
     c = TestClient(
         app, headers={"Authorization": f"Bearer {TOKEN}", "X-User-Email": "Owner@Example.com"} | database.OPEN
@@ -389,10 +389,12 @@ def test_queue_passes_new_plate_to_the_job(monkeypatch):
     monkeypatch.setattr(queue, "redis", lambda: SimpleNamespace(hdel=lambda *a: cleared.append(a)))
     monkeypatch.setattr(queue, "job_status", lambda job_id: None)
     monkeypatch.setattr(queue, "Queue", lambda *a, **kw: SimpleNamespace(enqueue=lambda *a, **kw: jobs.append((a, kw))))
-    queue.enqueue_prepare(1, {7: 7})
-    queue.enqueue_prepare(1, {8: 8}, new_plate=True)
+    queue.enqueue_prepare(1, 7, 7, {"state": "new"}, paid=True)
+    queue.enqueue_prepare(1, 8, 8, {"state": "ready"}, paid=False, new_plate=True)
     assert [a for a, _ in jobs] == [("worker.jobs.prepare", 7), ("worker.jobs.prepare", 8)]  # the id stays args[0]
     assert "new_plate" not in jobs[0][1] and jobs[1][1]["new_plate"] is True
+    assert [(kw["was"], kw["paid"]) for _, kw in jobs] == [({"state": "new"}, True), ({"state": "ready"}, False)]
+    assert jobs[0][1]["description"] == "prepare mockup 7"  # what RQ logs: not who approved it, in `was`
     # RQ would count an earlier run's retries against this one's
     assert cleared == [("rq:job:prepare-7", "number_of_retries"), ("rq:job:prepare-8", "number_of_retries")]
 
@@ -594,8 +596,8 @@ def test_api_about(client):
     a = client.get("/about").json()
     assert a["slots"][0] == {"slot": 1, "need": "wide", "label": "Wide room, best match"} and len(a["slots"]) == 10
     assert a["exports"]["etsy"]["landscape"] == [3000, 2250] and a["exports"]["shopify"] == [2048, 2048]
-    assert (a["ceiling_in"], a["suits"], a["ai"]["masks"]) == (96.0, 0.6, "fal-ai/sam-3/image")
-    assert a["version"]["started_at"] and "folders" in a["disk"]
+    assert (a["ceiling_in"], a["suits"]) == (96.0, 0.6)
+    assert not {"version", "ai", "disk"} & set(a)  # the server's own: on /admin alone
 
 
 def test_preview_files_served(client, prepared):

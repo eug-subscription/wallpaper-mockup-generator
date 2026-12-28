@@ -66,7 +66,8 @@ def test_me_says_where_one_is(two):  # noqa: F811
     here = {"tag": TAGS[OTHER], "name": "Secret Shop"}
     assert two.member.get("/me").json() == {"email": MEMBER, "admin": False, "workspace": here}
     both = [{"tag": TAGS[FUNKY], "name": "Funky Designs"}, here]
-    assert client(OWNER).get("/me").json() == {"email": OWNER, "admin": True, "workspace": None, "workspaces": both}
+    boss = {"email": OWNER, "admin": True, "workspace": None, "workspaces": both, "errors": 0}
+    assert client(OWNER).get("/me").json() == boss
     opened = client(OWNER, opened=TAGS[OTHER]).get("/me").json()
     assert opened["workspace"] == here and opened["workspaces"] == both
     # a member goes nowhere else by asking
@@ -154,7 +155,9 @@ def test_a_workspace_is_made_and_renamed(two):  # noqa: F811
         "paused": False,
         "members": [],
         **dict.fromkeys(("drive", "output", "library", "shopify"), False),
-        **dict.fromkeys(("photos", "approved", "products"), 0),
+        **dict.fromkeys(("photos", "approved", "products", "spent_usd"), 0),
+        "cap_usd": None,
+        "guides": {"etsy": False, "shopify": False},
     }
     for name in ("third SHOP", "Funky Designs", "  "):
         assert boss.post("/admin/workspaces", json={"name": name}).status_code == 409

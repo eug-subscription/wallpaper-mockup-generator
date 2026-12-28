@@ -207,7 +207,7 @@ def furnish(ws: int, data_dir: Path, word: str, key: str, slots: dict) -> None:
         db.add(AuditLog(user_email=f"{word}@example.com", action="product.saved", entity="product", data_json={}))
         db.add(AICall(provider="kie", kind="image", model=f"{word}-model", cost_usd=ws, purpose="prepare"))
         for n in range(1, 3 + (ws == FUNKY)):
-            a = alerts.record(db, ws, "api", f"api:{n}", f"{word} error {n}", word, f"/data/mockups/{first + n}")
+            a = alerts.record(db, ws, "job", f"job:{n}", f"{word} error {n}", word, f"/data/mockups/{first + n}")
             a.id = first + 50 + n  # still to be written with that id: record() flushed it, so it's moved
         db.flush()
 
@@ -224,7 +224,8 @@ class FakeQueue:
         self.name = name
 
     def enqueue(self, function: str, *args, workspace: int, meta: dict | None = None, **options):
-        kwargs = {k: v for k, v in options.items() if k == "new_plate"}
+        rqs = {"job_id", "job_timeout", "result_ttl", "failure_ttl", "on_failure", "description"}
+        kwargs = {k: v for k, v in options.items() if k not in rqs}
         QUEUED.append(SimpleNamespace(function=function, args=args, workspace=workspace, meta=meta, kwargs=kwargs))
         done = SimpleNamespace(type=Result.Type.SUCCESSFUL, return_value={"listed": 1})
         return SimpleNamespace(latest_result=lambda: done)
@@ -391,7 +392,7 @@ def two(env, built, monkeypatch):  # noqa: F811
 
     for module in (jobs, main.choose):
         monkeypatch.setattr(module, "ai_provider", lambda ws, meter: paid(FakeAI, ws, meter))
-    monkeypatch.setattr(jobs, "copy_provider", lambda ws, meter: paid(Copy, ws, meter))
+    monkeypatch.setattr(jobs, "copy_provider", lambda ws, meter, allow=None: paid(Copy, ws, meter))
     return t
 
 
@@ -494,6 +495,18 @@ ROUTES = {
     "GET /review-designs/{kind}/{name}": Route(path={"kind": "mural", "name": "secret.png"}, **IMAGE),
     "DELETE /review-designs/{kind}/{name}": Route(path={"kind": "mural", "name": "secret.png"}),
     "GET /admin/workspaces": Route(admins=True),
+    "GET /admin/costs": Route(admins=True, query={"period": "all"}),
+    "GET /admin/errors": Route(admins=True),
+    "POST /admin/errors/seen": Route(admins=True, body={"ids": [-1, 1]}),
+    "GET /admin/server": Route(admins=True),
+    "PUT /admin/workspaces/{tag}/cap": Route(admins=True, path={"tag": TAGS[OTHER]}, body={"usd": None}),
+    "PUT /admin/workspaces/{tag}/pause": Route(admins=True, path={"tag": TAGS[FUNKY]}, body={"paused": True}),
+    "PUT /admin/workspaces/{tag}/guides/{platform}": Route(
+        admins=True, path={"tag": TAGS[OTHER], "platform": "shopify"}, content=DESIGN
+    ),
+    "DELETE /admin/workspaces/{tag}/guides/{platform}": Route(
+        admins=True, path={"tag": TAGS[OTHER], "platform": "etsy"}
+    ),
     "POST /admin/workspaces": Route(admins=True, body={"name": "Mine"}),
     "PUT /admin/workspaces/{tag}": Route(admins=True, path={"tag": TAGS[OTHER]}, body={"name": "Mine"}),
     "POST /admin/workspaces/{tag}/members": Route(
@@ -545,7 +558,7 @@ def test_a_route_stays_in_its_workspace(two, name):
 
 
 # a platform admin can open any workspace, so these name them all
-OF_ALL = {"GET /me", "GET /admin/workspaces"}
+OF_ALL = {"GET /me", *(n for n, r in ROUTES.items() if r.admins)}
 SAY_NO_NAME = ("GET /about", "GET /library/gaps", "GET /setup", "GET /shopify/claims", "GET /shopify/lists")
 
 
@@ -559,8 +572,6 @@ def test_funky_never_reads_the_others(two, name):
     if answer.headers["content-type"] != "application/json":
         return
     said = answer.json()
-    for a in said.get("alerts", []) if isinstance(said, dict) else []:
-        a.pop("detail", None)  # a platform admin's: it may name internal ids
     assert "funky" in json.dumps(said).lower() or name in SAY_NO_NAME
     assert not leaks(said, two.internal_ids(), "secret")
 
@@ -690,15 +701,33 @@ def test_an_error_is_its_workspaces(two, monkeypatch):
     two.member.post("/alerts", json={"key": "/x:E", "title": "Page error on /x"})  # the web app's own: no one's
     mine = two.member.get("/alerts").json()
     assert (mine["unread"], [a["id"] for a in mine["alerts"]]) == (3, [3, 2, 1])
-    assert mine["alerts"][0]["message"] == "RuntimeError: no such file x.png"
-    assert {a["detail"] for a in mine["alerts"]} == {""}  # the traceback names folders by internal ids
-    funkys = two.admin.get("/alerts").json()
-    assert funkys["unread"] == 4 and [a["title"] for a in funkys["alerts"]][0] == "Page error on /x"
-    servers = funkys["alerts"][0]["id"]
-    assert servers < 0 and all(a["detail"] for a in funkys["alerts"][1:])
+    assert (mine["alerts"][0]["title"], mine["alerts"][0]["message"]) == (
+        "Something went wrong in the library",
+        alerts.UNSURE,
+    )
+    funkys = two.admin.get("/alerts").json()  # a platform admin sees what the shop's members do, and no more
+    assert funkys["unread"] == 3 and "Page error on /x" not in {a["title"] for a in funkys["alerts"]}
+    assert not [a for a in mine["alerts"] + funkys["alerts"] if "detail" in a]  # the traceback has internal ids
+    # all of them are on /admin, each with its workspace, in full
+    full = two.admin.get("/admin/errors").json()
+    whose = {(a["title"], a["workspace"] and a["workspace"]["name"]) for a in full["errors"]}
+    assert {("Page error on /x", None), ("Server error on GET /library/gaps", "Secret Shop")} <= whose
+    assert len(full["errors"]) == 7 and full["unread"] == two.admin.get("/me").json()["errors"] == 1
+    raised = next(a for a in full["errors"] if a["title"].startswith("Server error on GET"))
+    assert (
+        raised["message"].startswith(f"RuntimeError: no such file {two.data_dir}") and "Traceback" in raised["detail"]
+    )
+    of = lambda which: two.admin.get("/admin/errors", params={"of": which}).json()["errors"]  # noqa: E731
+    assert [len(of(w)) for w in ("server", TAGS[FUNKY], TAGS[OTHER])] == [1, 3, 3]
+    assert two.admin.get("/admin/errors", params={"of": "nope"}).status_code == 404
+
+    servers = of("server")[0]["id"]
+    assert servers < 0
     assert two.member.post("/alerts/seen", json={"ids": [servers, 3]}).json() == {"seen": 1}
-    # a platform admin's look leaves the workspace's own unread for its members; the ones no workspace caused are theirs
-    assert two.admin.post("/alerts/seen", json={"ids": [servers, 3]}).json() == {"seen": 1}
+    # a platform admin's look leaves the workspace's own unread for its members; the server's are theirs, on /admin
+    assert two.admin.post("/alerts/seen", json={"ids": [servers, 3]}).json() == {"seen": 0}
+    assert two.admin.post("/admin/errors/seen", json={"ids": [servers, 3, 1]}).json() == {"seen": 1}
+    assert two.admin.get("/me").json()["errors"] == 0
     assert two.admin.get("/alerts?limit=0").json()["unread"] == 3
     admin.add_member(TAGS[FUNKY], OWNER, OWNER)
     assert two.admin.post("/alerts/seen", json={"ids": [servers, 3]}).json() == {"seen": 1}
@@ -750,12 +779,12 @@ def test_failed_jobs_are_told_to_their_shop_by_its_numbers(two, monkeypatch):
         "The check of Drive for new mockups failed": "/library",
         "Saving to Drive failed for secret-1": "/products/1",
     }
-    funkys = {a["title"]: (a["link"], a["id"] < 0) for a in funkys}
-    assert funkys == {
-        "The check of Drive for new mockups failed": ("/library", False),  # the same error, told to each
-        "Preparing mockup #3 failed": ("/library/3", False),
-        "Starting the check of Drive for new mockups failed": (None, True),
+    assert {a["title"]: a["link"] for a in funkys} == {
+        "The check of Drive for new mockups failed": "/library",  # the same error, told to each
+        "Preparing mockup #3 failed": "/library/3",
     }
+    servers = two.admin.get("/admin/errors", params={"of": "server"}).json()["errors"]
+    assert [a["title"] for a in servers] == ["Starting the check of Drive for new mockups failed"]
     assert two.member.get("/products/1").json()["status"] == "review"  # put right in its own workspace
     after = two.everything_of(FUNKY)["rows"]
     assert {t for t in after if after[t] != before[t]} == {"alerts", "workspaces"}  # its own two, and their count
@@ -1019,7 +1048,6 @@ def test_only_those_named_work_across_workspaces():
     assert across == {
         "workspaces.py": {"sign-in", "launcher"},
         "jobs.py": {"watch"},
-        "alerts.py": {"admin"},
         "admin.py": {"admin"},
         "main.py": {"admin"},
     }
@@ -1050,8 +1078,11 @@ def test_funkys_files_are_brought_under_its_workspace(tmp_path):
     (home / "review_designs" / "mural" / "m.jpg").unlink()  # taken out since: it doesn't come back
     (tmp_path / "cache" / "ai" / "back.json").write_bytes(b"saved by the version before, after a way back")
     (home / "guides" / "etsy.png").write_bytes(b"an older template")
-    assert workspaces.bring_funkys_files(tmp_path) == {"answers": 1, "designs": 0, "guides": 1}
+    (home / "guides" / "shopify.png").unlink()  # taken out on /admin
+    assert workspaces.bring_funkys_files(tmp_path) == {"answers": 1, "designs": 0, "guides": 0}
     assert not (home / "review_designs" / "mural" / "m.jpg").exists()
+    assert [p.name for p in (home / "guides").iterdir()] == ["etsy.png"]
+    assert (home / "guides" / "etsy.png").read_bytes() == b"an older template"  # uploaded since: it stays
     assert (home / "cache" / "ai" / "new.json").exists() and not list(home.rglob(".*"))
 
 

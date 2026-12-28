@@ -1,10 +1,13 @@
 """Background jobs on RQ (HANDOVER §4.6): Drive sync, mockup preparation, and a product's picks, renders and Save.
 
-Started with: rq worker-pool -n $WORKERS default prepare, and rq worker ai   (sync every 15 min: rq cron worker/cron.py)
+Started with: python -m worker.pool, and rq worker ai   (sync every 15 min: rq cron worker/cron.py)
 
 A job runs inside its one workspace (`of_workspace`), its failure callback too: it opens the database there, and uses
 that workspace's library folder, saved AI answers, Drive and Shopify connections. Only the launchers (sync_all,
 clean_up_all), which start one job per workspace, and `watch` work across them (WORKSPACES_PLAN.md).
+
+In a paused workspace, and at its spending cap for what costs money, a job stops as it starts, without failing, and what
+it was for goes back to how it was (api/limits.py). Renders and Swap previews asked for before a pause are still made.
 """
 
 import logging
@@ -15,10 +18,10 @@ from functools import partial, wraps
 from types import SimpleNamespace
 
 from rq import Retry, get_current_job
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
-from api import alerts, alt_tails, cleanup, products, shopify_connection, workspaces
+from api import alerts, alt_tails, cleanup, library, limits, products, shopify_connection, workspaces
 from api.choose import ai_provider
 from api.costs import meter
 from api.db import every_workspace, get_setting, session
@@ -27,7 +30,6 @@ from api.library import make_thumbnail, prepare_one, reap_stale, sync_listing
 from api.models import Mockup, Product, Render, Workspace
 from api.queue import (
     enqueue_clean_up,
-    enqueue_prepare,
     enqueue_render,
     enqueue_squares,
     enqueue_sync,
@@ -45,6 +47,7 @@ from engine.prep.segment import FalSam3
 
 # while the AI service is down, a preparation is tried again after these waits (seconds), and only then fails
 PREPARE_WAITS = [60, 5 * 60, 15 * 60]
+THUMBNAILS_AT_ONCE = 10  # a job: a Drive download each, so about 20 s, and then whatever waits has its turn
 # when the database connection drops, watch looks again after these waits (seconds), and only then fails
 WATCH_WAITS = [5, 20]
 
@@ -76,12 +79,6 @@ def _number(ws: int, product_id: int) -> int:
         return db.get(Product, product_id).number
 
 
-def mark_preparing(ws: int, mockup_ids: list[int]) -> None:
-    if mockup_ids:
-        with session(ws) as db:
-            db.execute(update(Mockup).where(Mockup.id.in_(mockup_ids)).values(state="preparing", error=None))
-
-
 def sync_all() -> list[int]:
     """Every 15 minutes (worker/cron.py): one Drive sync per workspace with a library folder, so one shop's unreadable
     folder never stops another's sync, and its error goes to that shop."""
@@ -94,7 +91,10 @@ def sync_all() -> list[int]:
 @of_workspace
 def sync_drive(ws: int) -> dict:
     """List the workspace's library folder, record new and changed files, delete mockups gone from it, and queue what
-    needs preparing."""
+    needs preparing. At the spending cap, new and changed photos are left as not prepared, with one alert for them all;
+    and the rooms whose update to a newer engine stopped at the cap are left alone until there's budget again."""
+    if limits.blocked(ws, paid=False):  # paused since it was queued
+        return {}
     s = get_settings()
     with session(ws) as db:
         folder = db.get(Workspace, ws).library_folder_id
@@ -106,17 +106,22 @@ def sync_drive(ws: int) -> dict:
         if db.get(Workspace, ws).library_folder_id != folder:  # another became the library meanwhile: its own sync's
             return {}
         reaped = reap_stale(db, lambda mid: job_status(prepare_job_id(mid)))
-        result = sync_listing(db, files, bool(get_setting(db, "auto_prepare")))
+        auto = bool(get_setting(db, "auto_prepare"))
+        result = sync_listing(db, files, auto)
     for mid in result.removed_ids:  # gone from Drive: the mockup's files go too (owner, 8 Dec 2026)
         shutil.rmtree(mockup_dir(s.data_dir, mid), ignore_errors=True)
-    queued = enqueue_prepare(ws, result.to_prepare)
-    mark_preparing(ws, queued)
+    spent = limits.blocked(ws) == limits.BUDGET  # paused this moment: they're queued, and stop as they start
     with session(ws) as db:
-        ids = db.scalars(select(Mockup.id).where(Mockup.in_drive))
-        missing = [i for i in ids if thumb_name(mockup_dir(s.data_dir, i)) is None]
+        todo = list(db.scalars(select(Mockup).where(Mockup.id.in_(result.to_prepare)).order_by(Mockup.id)))
+        held = [m for m in todo if spent and (not library.replays(m) or m.stopped == limits.BUDGET)]
+        queued = library.queue_up(db, [m for m in todo if m not in held], by_hand=False)
+        if new := sum(m.state == "new" for m in held):
+            limits.tell_new_photos(db, new, auto)
+    missing = _without_thumbnail(ws)
     if missing:
         enqueue_thumbnails(ws)
     counts = result.counts() | {"queued": len(queued), "reaped": reaped, "thumbnails_missing": len(missing)}
+    counts |= {"over_budget": new}
     log.info("drive sync of workspace %s: %s", ws, counts)
     return counts
 
@@ -164,34 +169,65 @@ def clean_up(ws: int) -> dict:
         return cleanup.clear_old(db, get_settings().data_dir)
 
 
+def _without_thumbnail(ws: int) -> list[int]:
+    data_dir = get_settings().data_dir
+    with session(ws) as db:
+        ids = db.scalars(select(Mockup.id).where(Mockup.in_drive).order_by(Mockup.name))
+        return [i for i in ids if thumb_name(mockup_dir(data_dir, i)) is None]
+
+
 @of_workspace
-def thumbnails(ws: int) -> int:
-    """Grid thumbnails of the workspace's Drive photos not prepared yet (a free Drive download each)."""
+def thumbnails(ws: int, ids: list[int] | None = None, turn: int = 0) -> int:
+    """Grid thumbnails of the workspace's Drive photos not prepared yet (a free Drive download each): the first few of
+    `ids` (all that lack one, for the first batch), then the next batch is queued for the rest, so that they never hold
+    up a render for long. Returns how many were made."""
+    if limits.blocked(ws, paid=False):
+        return 0
     s = get_settings()
     drive = DriveReader(load_service_account(s))
-    with session(ws) as db:
-        ids = list(db.scalars(select(Mockup.id).where(Mockup.in_drive).order_by(Mockup.name)))
+    ids = _without_thumbnail(ws) if ids is None else ids
     made = 0
-    for mid in ids:
+    for mid in ids[:THUMBNAILS_AT_ONCE]:
         if thumb_name(mockup_dir(s.data_dir, mid)) is None:
             try:
                 made += make_thumbnail(ws, mid, drive=drive, data_dir=s.data_dir)
             except Exception:  # noqa: BLE001 - one unreadable file mustn't stop the rest
                 log.exception("thumbnail failed for mockup %s", mid)
-    log.info("thumbnails: %d made", made)
+    rest = ids[THUMBNAILS_AT_ONCE:]
+    log.info("thumbnails: %d made, %d to go", made, len(rest))
+    if rest:
+        enqueue_thumbnails(ws, rest, 1 - turn)
     return made
 
 
 @of_workspace
-def prepare(ws: int, mockup_id: int, new_plate: bool = False) -> str | Retry:
+def prepare(
+    ws: int, mockup_id: int, new_plate: bool = False, was: dict | None = None, paid: bool = True
+) -> str | Retry:
     """Prepare a mockup. With the AI service down, the job goes back to wait (PREPARE_WAITS) and the mockup stays
-    "preparing"; the last try raises, because RQ runs no failure callback for a Retry past its maximum."""
+    "preparing"; the last try raises, because RQ runs no failure callback for a Retry past its maximum.
+
+    `paid`: it needs new AI answers, so the spending cap is checked before anything is touched. Else it replays its
+    saved ones, and stops at the first paid call it would need once the cap is reached. Stopped either way, or by a
+    pause, the mockup goes back to what it `was` before it was queued (api/library.py `queue_up`)."""
+    try:
+        if was is not None:  # none: queued before there were limits
+            with session(ws) as db:
+                limits.check(db, paid)
+        return _prepare(ws, mockup_id, new_plate, None if paid else limits.gate(ws))
+    except limits.Stopped as e:
+        log.info("mockup %s: not prepared (%s)", mockup_id, e.why)
+        library.put_back(ws, mockup_id, was, e.why)
+        return "stopped"
+
+
+def _prepare(ws: int, mockup_id: int, new_plate: bool, allow: Callable[[], None] | None) -> str | Retry:
     job = get_current_job()
     will_retry = job is not None and (job.number_of_retries or 0) < len(PREPARE_WAITS)
     s = get_settings()
     drive = DriveReader(load_service_account(s))
     paid = meter(ws, "prepare", mockup_id=mockup_id)
-    sam = FalSam3(s.fal_key.get_secret_value(), cache_dir=cache_dir(s.data_dir, ws, "sam3"), meter=paid)
+    sam = FalSam3(s.fal_key.get_secret_value(), cache_dir=cache_dir(s.data_dir, ws, "sam3"), meter=paid, allow=allow)
     ai = make_provider(
         s.ai_provider,
         kie_api_key=s.kie_api_key.get_secret_value(),
@@ -199,6 +235,7 @@ def prepare(ws: int, mockup_id: int, new_plate: bool = False) -> str | Retry:
         image_model=s.ai_image_model,
         cache_dir=cache_dir(s.data_dir, ws, "ai"),
         meter=paid,
+        allow=allow,
     )
     try:
         return prepare_one(
@@ -210,7 +247,7 @@ def prepare(ws: int, mockup_id: int, new_plate: bool = False) -> str | Retry:
             data_dir=s.data_dir,
             new_plate=new_plate,
             will_retry=will_retry,
-            copy_ai=lambda: copy_provider(ws, paid),
+            copy_ai=lambda: copy_provider(ws, paid, allow=allow),
         )
     except AIUnavailable:
         if not will_retry:
@@ -238,7 +275,18 @@ def on_prepare_failure(job, connection, exc_type, exc_value, tb) -> None:
 
 @of_workspace
 def select_product(ws: int, product_id: int) -> int:
-    """Describe the design (a copy at most 1024 px), pick the 10, and queue their renders and the Shopify text."""
+    """Describe the design (a copy at most 1024 px), pick the 10, and queue their renders and the Shopify text. Stopped
+    by the spending cap or a pause, the product says so, and can be tried again."""
+    try:
+        with session(ws) as db:
+            limits.check(db)
+    except limits.Stopped as e:
+        with session(ws) as db:
+            p = db.get(Product, product_id)
+            if p is not None and p.status == "selecting":
+                p.status, p.error = "failed", f"The rooms weren't picked: {limits.WHY[e.why]}. Try again later."
+                limits.tell_pick(db, e.why, p.id, p.number, p.sku)
+        return 0
     s = get_settings()
     key = s.fal_key.get_secret_value()
     paid = meter(ws, "product", product_id=product_id)
@@ -256,7 +304,10 @@ def select_product(ws: int, product_id: int) -> int:
 @of_workspace
 def write_text(ws: int, product_id: int) -> bool:
     """The product's Shopify text, written while its rooms render and are reviewed (queue `ai`), then whatever of its
-    photos has no alt-text ending yet. Nothing reaches Shopify before Save."""
+    photos has no alt-text ending yet. Nothing reaches Shopify before Save, which writes it itself when it isn't there:
+    so it doesn't matter that a pause skips it."""
+    if limits.blocked(ws, paid=False):
+        return False
     ai = partial(copy_provider, ws, meter(ws, "product", product_id=product_id))
     wrote = products.write_text(ws, product_id, get_settings().data_dir, shopify_connection.client_for, ai)
     if wrote:
@@ -268,6 +319,8 @@ def write_text(ws: int, product_id: int) -> bool:
 def describe_squares(ws: int, product_id: int) -> int:
     """The alt-text endings the product's Shopify squares still need: one moved by hand, or framed before the room's
     default changed (queue `ai`)."""
+    if limits.blocked(ws, paid=False):
+        return 0
     ai = partial(copy_provider, ws, meter(ws, "product", product_id=product_id))
     return len(alt_tails.tails(ws, product_id, get_settings().data_dir, ai))
 
@@ -275,7 +328,9 @@ def describe_squares(ws: int, product_id: int) -> int:
 @of_workspace
 def describe_rooms(ws: int) -> int:
     """The alt-text endings of the workspace's approved rooms prepared before they existed (queue `ai`; asked for as
-    the API starts)."""
+    the API starts). No one is waiting for these, so they're left for the next start when the cap is reached."""
+    if limits.blocked(ws):
+        return 0
     return alt_tails.backfill(ws, get_settings().data_dir, partial(copy_provider, ws, meter(ws, "prepare")))
 
 
@@ -322,7 +377,11 @@ def on_render_failure(job, connection, exc_type, exc_value, tb) -> None:
 @of_workspace
 def save_product(ws: int, product_id: int) -> str:
     """Save to the workspace's Drive, then the product's draft in its Shopify store (SHOPIFY_PLAN.md), the text's cost
-    recorded as the product's."""
+    recorded as the product's. It goes through with the spending cap reached (owner, 18 Dec 2026), but not once the
+    workspace is paused."""
+    if limits.blocked(ws, paid=False):
+        _not_saved(ws, product_id, f"Not saved: {limits.WHY[limits.PAUSED]}. Press Save again.")
+        return "stopped"
     return products.save_product(
         ws,
         product_id,
@@ -334,13 +393,18 @@ def save_product(ws: int, product_id: int) -> str:
 
 
 def on_save_failure(job, connection, exc_type, exc_value, tb) -> None:
+    why = f"Save failed: {exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"
+    _not_saved(workspace_of_failed(job), job.args[0], why)
+
+
+def _not_saved(ws: int, product_id: int, why: str) -> None:
     """Back to review, or saved when everything was in Drive already (it stopped in its Shopify step), with why."""
-    with session(workspace_of_failed(job)) as db:
-        p = db.get(Product, job.args[0])
+    with session(ws) as db:
+        p = db.get(Product, product_id)
         if p is not None and p.status == "saving":
             done = products.drive_done(products.renders_of(db, p.id))
             p.status = "saved" if done else "review"
-            p.error = f"Save failed: {exc_type.__name__ if exc_type else 'Stopped'}: {exc_value}"[:2000]
+            p.error = why[:2000]
 
 
 # the failure callbacks by job, for watch to run when RQ ran none (each leaves alone what has moved on since)

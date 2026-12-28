@@ -57,13 +57,15 @@ def default_squares(directory: Path, subjects: list[dict]) -> dict[str, list[flo
     }
 
 
-def describe_square(ai, directory: Path, box: list[float], room_type: str | None) -> str:
+def describe_square(
+    ai, directory: Path, box: list[float], room_type: str | None, record_dir: Path | None = None
+) -> str:
     """The ending for one square of the room's bare wall, replayed from the mockup's record when asked before."""
     plate = decode((directory / "preview_plate.jpg").read_bytes())
     h, w = plate.shape[:2]
     x0, y0, x1, y1 = (round(v) for v in (box[0] * w, box[1] * h, (box[0] + box[2]) * w, (box[1] + box[3]) * h))
     square = plate[y0:y1, x0:x1]
-    record = Record(directory / "record")
+    record = Record(record_dir or directory / "record")
     # the box is in the key: two squares of a plain wall can look alike to the record's fingerprint
     key = content_hash("alt_tail", TAIL_PROMPT, str(room_type), str([round(v, 3) for v in box]))
     if path := record.get(key, square, ".json"):
@@ -73,8 +75,9 @@ def describe_square(ai, directory: Path, box: list[float], room_type: str | None
     return tail
 
 
-def describe_room(ai, directory: Path, descriptor: dict) -> dict[str, dict]:
-    """The room's `shopify_crops`: its default squares and their endings, keeping those whose square is unchanged."""
+def describe_room(ai, directory: Path, descriptor: dict, record: Path | None = None) -> dict[str, dict]:
+    """The room's `shopify_crops`: its default squares and their endings, keeping those whose square is unchanged.
+    `record`: the mockup's, for a preparation whose files aren't in its folder yet."""
     room_type = (descriptor.get("room") or {}).get("room_type")
     have = descriptor.get("shopify_crops") or {}
 
@@ -82,7 +85,7 @@ def describe_room(ai, directory: Path, descriptor: dict) -> dict[str, dict]:
         kind, box = item
         if kind in have and same(have[kind]["box"], box):
             return kind, have[kind]
-        return kind, {"box": box, "alt_tail": describe_square(ai, directory, box, room_type)}
+        return kind, {"box": box, "alt_tail": describe_square(ai, directory, box, room_type, record)}
 
     with ThreadPoolExecutor(2) as ex:
         return dict(ex.map(one, default_squares(directory, descriptor.get("subjects") or []).items()))

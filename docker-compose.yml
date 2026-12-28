@@ -70,8 +70,9 @@ services:
 
   worker:
     <<: *python
-    # WORKERS jobs at a time. Preparing a 4K mockup peaks at about 2.3 GB, so 1 on the 4 GB server (HANDOVER §2.2).
-    command: ["sh", "-c", "exec rq worker-pool --url \"$$REDIS_URL\" --num-workers \"$${WORKERS:-1}\" default prepare"]
+    # WORKERS jobs at a time, one of them kept for short jobs when there are two or more (worker/pool.py). Preparing a 4K
+    # mockup peaks at about 2.3 GB, so 2 on the 8 GB server (HANDOVER §2.2).
+    command: ["python", "-m", "worker.pool"]
     depends_on:
       api:
         condition: service_healthy

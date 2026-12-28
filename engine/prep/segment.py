@@ -3,7 +3,8 @@
 As tested on 7 Dec 2026: `fal-ai/sam-3/image` takes one text prompt per request, accepts the photo as a data URI,
 and with `sync_mode` returns each mask inline as a black-and-white PNG at the input size, with a score. An absent
 object returns no masks. `X-Fal-Store-IO: 0` asks fal not to keep the request, so neither the photo nor the masks
-are stored on fal's servers or public CDN. fal reports no cost per request, so `meter` gets the listed price.
+are stored on fal's servers or public CDN. fal reports no cost per request, so `meter` gets the listed price. `allow` is
+asked before each request, as in engine/ai/kie.py.
 """
 
 import base64
@@ -50,6 +51,7 @@ class FalSam3:
         max_side: int = SEGMENT_MAX_SIDE,
         sleep=time.sleep,
         meter: Callable[[dict], None] | None = None,
+        allow: Callable[[], None] | None = None,
     ):
         if not fal_key:
             raise SegmentError("FAL_KEY is not set")
@@ -60,6 +62,7 @@ class FalSam3:
         self.max_side = max_side
         self._sleep = sleep
         self._meter = meter
+        self._allow = allow or (lambda: None)
         self.stats: Counter = Counter()  # requests actually made (not cached)
         self._lock = threading.Lock()
 
@@ -71,6 +74,7 @@ class FalSam3:
         if self.cache_dir and (p := self.cache_dir / f"{key}.npz").is_file():
             with np.load(p) as z:
                 return [Mask(float(s), m) for s, m in zip(z["scores"], z["masks"], strict=True)]
+        self._allow()
         body = {
             "image_url": data_uri(jpg),
             "prompt": prompt,

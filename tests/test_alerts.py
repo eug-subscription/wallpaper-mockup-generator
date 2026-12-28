@@ -10,7 +10,7 @@ from rq.results import Result
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
-from api import about, alerts
+from api import about, admin, alerts, choose, products
 from api import db as dbmod
 from api.main import app
 from api.models import Alert, Product, Render
@@ -416,37 +416,94 @@ def client():
     return TestClient(app, headers=HEADERS, raise_server_exceptions=False)
 
 
-def test_endpoints_list_count_and_mark_read(client):
+def broken(monkeypatch, *routes: str) -> None:
+    """These GET routes' own functions raise."""
+
+    def fails(*a, **kw):
+        raise RuntimeError("disk on fire")
+
+    for module, name in ((about, "about"), (choose, "gaps")):
+        if name in routes:
+            monkeypatch.setattr(module, name, fails)
+
+
+def test_endpoints_list_count_and_mark_read(client, monkeypatch):
     assert client.get("/alerts").json() == {"unread": 0, "alerts": []}
-    body = {"key": "/products/[id]:TypeError", "title": "Page error on /products/[id]", "message": "TypeError: x"}
-    assert client.post("/alerts", json=body).json() == {"recorded": True}
-    client.post("/alerts", json=body)
+    broken(monkeypatch, "about")
+    client.get("/about"), client.get("/about")
     listed = client.get("/alerts").json()
-    assert listed["unread"] == 1 and listed["alerts"][0]["count"] == 2 and listed["alerts"][0]["kind"] == "web"
+    assert listed["unread"] == 1 and listed["alerts"][0]["count"] == 2 and listed["alerts"][0]["kind"] == "api"
     assert client.get("/alerts?limit=0").json() == {"unread": 1, "alerts": []}
-    shown = client.get("/alerts").json()["alerts"]
-    assert client.post("/alerts/seen", json={"ids": [shown[0]["id"]]}).json() == {"seen": 1}
+    admin.add_member("funkytag", OWNER, OWNER)  # a look counts only from one of the workspace's own
+    assert client.post("/alerts/seen", json={"ids": [listed["alerts"][0]["id"]]}).json() == {"seen": 1}
     assert client.get("/alerts").json()["alerts"][0]["seen"] is True
 
 
-def test_only_the_alerts_shown_are_marked_read(client):
+def test_only_the_alerts_shown_are_marked_read(client, monkeypatch):
     # the panel shows the newest 50, but opening it marked every unread alert read, shown or not
-    for k in ("a", "b"):
-        client.post("/alerts", json={"key": k, "title": f"Page error {k}"})
+    broken(monkeypatch, "about", "gaps")
+    client.get("/about"), client.get("/library/gaps")
     older, newer = sorted(client.get("/alerts").json()["alerts"], key=lambda a: a["id"])
+    admin.add_member("funkytag", OWNER, OWNER)
     assert client.post("/alerts/seen", json={"ids": [newer["id"]]}).json() == {"seen": 1}
     assert client.get("/alerts?limit=0").json()["unread"] == 1
     assert TestClient(app).get("/alerts").status_code == 401  # the internal token, as everywhere
 
 
 def test_an_unhandled_api_error_shows_under_the_bell(client, monkeypatch):
-    def broken():
-        raise RuntimeError("disk on fire")
-
-    monkeypatch.setattr(about, "about", broken)
+    broken(monkeypatch, "about")
     res = client.get("/about")
     assert res.status_code == 500 and res.json() == {"detail": "Internal Server Error"}
     client.get("/about")
     (a,) = client.get("/alerts").json()["alerts"]
-    assert a["title"] == "Server error on GET /about" and a["message"] == "RuntimeError: disk on fire"
-    assert a["count"] == 2 and "Traceback" in a["detail"]
+    assert (a["title"], a["message"], a["count"]) == ("Something went wrong in the app", alerts.UNSURE, 2)
+    assert "detail" not in a
+    (full,) = client.get("/admin/errors").json()["errors"]  # as it was raised
+    assert full["title"] == "Server error on GET /about" and full["message"] == "RuntimeError: disk on fire"
+    assert full["count"] == 2 and "Traceback" in full["detail"]
+
+
+def test_an_api_error_links_to_what_it_was_about(client, monkeypatch):
+    monkeypatch.setattr(products, "product_view", lambda *a: 1 / 0)
+    with dbmod.session(1) as db:
+        number = product(db).number
+    assert client.get(f"/products/{number}").status_code == 500
+    (a,) = client.get("/alerts").json()["alerts"]
+    assert (a["title"], a["link"]) == ("Something went wrong with a product", f"/products/{number}")
+
+
+FOLDER = "Client error '404 Not Found' for url 'https://www.googleapis.com/drive/v3/files?q=x'"
+CREDITS = "chat failed on every model: gemini-4: kie /chat: HTTP 200 code 402: no credits"
+
+
+@pytest.mark.parametrize(
+    ("job", "error", "said"),
+    [
+        ("prepare", "httpx.ReadTimeout: timed out", alerts.NO_ANSWER),
+        ("prepare", "engine.ai.base.AIUnavailable: The AI service is down", "The AI service is down"),
+        ("prepare", f"engine.ai.base.AIError: {CREDITS}", alerts.AI_FAILED),  # says how the shared account is
+        ("prepare", "engine.prep.segment.SegmentError: fal sam-3: HTTP 403", alerts.AI_FAILED),
+        ("prepare", "LookupError: the mockup has left the library", "the mockup has left the library"),
+        ("prepare", "ValueError: cannot reshape array of size 3", alerts.UNSURE),
+        ("prepare", "Work-horse terminated unexpectedly; waitpid returned 9", alerts.STOPPED),
+        ("prepare", "", alerts.STOPPED),
+        ("render_slot", "rq.timeouts.JobTimeoutException: Task exceeded maximum timeout value", alerts.TOO_LONG),
+        ("save_product", "api.drive_write.DriveWriteError: Drive answered 403", "Drive answered 403"),
+        ("sync_drive", f"httpx.HTTPStatusError: {FOLDER}", alerts.NOT_SHARED),
+        (
+            "prepare",
+            f"httpx.HTTPStatusError: {FOLDER}",
+            "Google Drive answered with an error. Try again in a few minutes.",
+        ),
+        (
+            "sync_drive",
+            f"sqlalchemy.exc.OperationalError: (x) server closed the connection\n{LINK}",
+            "The database connection dropped",
+        ),
+    ],
+)
+def test_the_bell_says_it_in_plain_words(job, error, said):
+    with dbmod.session(1) as db:
+        a = alerts.record(db, 1, "job", f"job:{job}(7):{error}", "It failed", alerts.job_message(error), error)
+        assert alerts.plain(a) == ("It failed", said)
+        assert alerts.in_full(a)["message"] == alerts.job_message(error)

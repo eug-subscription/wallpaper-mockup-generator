@@ -52,8 +52,8 @@ class Workspace(Base):
     new_folder_name: Mapped[str | None] = mapped_column(String(400))
     etsy_shop_name: Mapped[str] = mapped_column(String(200), default="")
     shopify_shop_name: Mapped[str] = mapped_column(String(200), default="")
-    spending_cap_usd: Mapped[float | None]  # a month, on AI; None: no limit (step 3)
-    paused: Mapped[bool] = mapped_column(default=False)
+    spending_cap_usd: Mapped[float | None]  # a month, on AI; None: no limit (api/limits.py)
+    paused: Mapped[bool] = mapped_column(default=False)  # its members are kept out, and nothing is synced or prepared
     # the last number given to a record of each kind (Numbered): only ever goes up, so no number is used twice
     last_mockup: Mapped[int] = mapped_column(default=0)
     last_product: Mapped[int] = mapped_column(default=0)
@@ -135,6 +135,8 @@ class Mockup(Numbered, Base):
     template_version: Mapped[int | None]
     prepared_at: Mapped[datetime | None]
     error: Mapped[str | None] = mapped_column(String(2000))  # why the last preparation failed
+    # why the last one was stopped before it changed anything: budget | paused (api/limits.py)
+    stopped: Mapped[str | None] = mapped_column(String(16))
     approved_by: Mapped[str | None] = mapped_column(String(320))
     approved_at: Mapped[datetime | None]
     excluded_by: Mapped[str | None] = mapped_column(String(320))  # set when the admin excluded it by hand
@@ -310,7 +312,7 @@ class Alert(Numbered, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id"))
     number: Mapped[int | None] = mapped_column()
-    kind: Mapped[str] = mapped_column(String(16))  # job | api | web | stuck | disk
+    kind: Mapped[str] = mapped_column(String(16))  # job | api | web | stuck | disk | limit
     key: Mapped[str] = mapped_column(String(200), index=True)  # what makes two errors the same one
     title: Mapped[str] = mapped_column(String(300))
     message: Mapped[str] = mapped_column(String(1000), default="")  # the error's last line

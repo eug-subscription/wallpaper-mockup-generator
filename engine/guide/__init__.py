@@ -1,8 +1,8 @@
 """The "How to measure your wall" image: a product's design inside the four walls of a ready-made template.
 
-One template per shop name, drawn once by `scripts/guide_template.py`; each workspace has its own (api/storage.py
-guide_template). The two here (`etsy.png`, Lotus Wallpapers; `shopify.png`, Funky Designs) are Funky's, copied to its
-workspace as the API starts. Each is complete except for the wallpaper, which is transparent, so the design is laid
+One template per shop name, drawn once by `scripts/guide_template.py` and uploaded on /admin; each workspace has its own
+(api/storage.py guide_template). The two here (`etsy.png`, Lotus Wallpapers; `shopify.png`, Funky Designs) are what
+Funky's workspace started with. Each is complete except for the wallpaper, which is transparent, so the design is laid
 under it. No AI: the design is only resized, tiled and cropped.
 """
 
@@ -21,6 +21,8 @@ FUNKYS = {platform: Path(__file__).parent / f"{platform}.png" for platform in PL
 WALLS = ((177, 652, 1052, 1185), (1380, 654, 2214, 1253), (175, 1620, 1051, 2153), (1430, 1620, 2307, 2154))
 # The standard wall is drawn 8 ft high (the app's default ceiling), so about 13 ft wide; patterns use its scale
 PX_PER_IN = (WALLS[0][3] - WALLS[0][1]) / DEFAULT_CEILING_IN
+SIZE = 2500  # each side of a template, px
+SEE_THROUGH = 0.5  # of each wall's box at least: 74% in the one with a door and a window
 
 
 @lru_cache(maxsize=2)  # 25 MB each
@@ -34,6 +36,26 @@ def _read(path: Path, _changed: int) -> np.ndarray:
 def template(path: Path) -> np.ndarray:
     """A shop's template, BGRA."""
     return _read(path, path.stat().st_mtime_ns)
+
+
+def check(data: bytes) -> None:
+    """Whether a file is a template a design can be laid under; raises ValueError with what's wrong. An opening away
+    from the walls would show black, as no design is laid there."""
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED) if data else None
+    if img is None:
+        raise ValueError("the file can't be read as an image")
+    h, w = img.shape[:2]
+    if (w, h) != (SIZE, SIZE):
+        raise ValueError(f"the template must be {SIZE} × {SIZE} px: this one is {w} × {h}")
+    if img.ndim != 3 or img.shape[2] != 4 or img.dtype != np.uint8:
+        raise ValueError("the template must be an 8-bit PNG with see-through walls: this one has no transparency")
+    clear, elsewhere = img[..., 3] == 0, img[..., 3] < 255
+    for n, (x0, y0, x1, y1) in enumerate(WALLS, 1):
+        if clear[y0:y1, x0:x1].mean() < SEE_THROUGH:
+            raise ValueError(f"wall {n} of {len(WALLS)} isn't see-through, or isn't where the app lays the design")
+        elsewhere[y0:y1, x0:x1] = False
+    if elsewhere.any():
+        raise ValueError("the template is see-through outside its walls too")
 
 
 def cover(design: np.ndarray, w: int, h: int) -> np.ndarray:

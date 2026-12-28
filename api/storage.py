@@ -27,10 +27,11 @@ cache/ai, cache/sam3  AI and SAM results by content hash, so re-preparing (a fix
                       paid call whose input is unchanged. Never shared: a free, instant answer would tell a shop that
                       another had the same file
 review_designs/{pattern,mural}/   the designs each library card shows its room with (scripts/review_designs.py)
-guides/{etsy,shopify}.png         the templates of its "How to measure your wall" images; without one, none are made
+guides/{etsy,shopify}.png         the templates of its "How to measure your wall" images, uploaded on /admin; without
+                      one, none are made
 
-Funky's were in cache/ and review_designs/, and its guides in the code (engine/guide/), until workspaces: they're copied
-as the API starts (api/workspaces.py), and the originals stay until step 2 is live, for a way back.
+Funky's were in cache/ and review_designs/, and its guides in the code (engine/guide/), until workspaces: they were
+brought here as the API started (api/workspaces.py), and the originals can go once the copies are checked on the server.
 """
 
 import re

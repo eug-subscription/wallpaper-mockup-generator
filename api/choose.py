@@ -35,9 +35,10 @@ DESCRIBE_AT_ONCE = 4
 RECENT_PRODUCTS = 20  # the gaps report counts the next best in a folder's latest products
 
 
-def ai_provider(ws: int, meter=None, models: str = ""):
-    """The configured provider, with the workspace's own saved answers; `meter` records its paid calls (api/costs.py).
-    `models`: the chat models to try in order instead of the vision models."""
+def ai_provider(ws: int, meter=None, models: str = "", allow=None):
+    """The configured provider, with the workspace's own saved answers; `meter` records its paid calls (api/costs.py)
+    and `allow` may stop them (api/limits.py). `models`: the chat models to try in order instead of the vision
+    models."""
     s = get_settings()
     return make_provider(
         s.ai_provider,
@@ -46,26 +47,29 @@ def ai_provider(ws: int, meter=None, models: str = ""):
         image_model=s.ai_image_model,
         cache_dir=cache_dir(s.data_dir, ws, "ai"),
         meter=meter,
+        allow=allow,
     )
 
 
-def describe_room(ai, directory: Path) -> dict | None:
-    """The room descriptor from the mockup's plate, replayed from its record when asked before."""
+def describe_room(ai, directory: Path, record: Path | None = None) -> dict | None:
+    """The room descriptor from the mockup's plate, replayed from its record when asked before. `record`: where that is,
+    for a plate that isn't in the mockup's folder yet."""
     plate = directory / "preview_plate.jpg"
     if not plate.is_file():
         return None
-    recorded = RecordedAI(ai, Record(directory / "record"))
+    recorded = RecordedAI(ai, Record(record or directory / "record"))
     return ch.normalise_room(recorded.describe(decode(plate.read_bytes()), ch.ROOM_PROMPT, ch.ROOM_SCHEMA))
 
 
-def find_subjects(sam, directory: Path, room: dict) -> list[dict]:
+def find_subjects(sam, directory: Path, room: dict, record: Path | None = None) -> list[dict]:
     """Boxes of the room's people and pets (engine/choose.py subject_boxes), from SAM 3 on the plate, replayed from
-    the mockup's record when asked before. No call when the room has neither."""
+    the mockup's record when asked before (`record` as in describe_room). No call when the room has neither."""
     prompts = ch.subject_prompts(room)
     plate = directory / "preview_plate.jpg"
     if not prompts or not plate.is_file():
         return []
-    masks = RecordedSegmenter(sam, Record(directory / "record")).segment_many(decode(plate.read_bytes()), prompts)
+    recorded = RecordedSegmenter(sam, Record(record or directory / "record"))
+    masks = recorded.segment_many(decode(plate.read_bytes()), prompts)
     return ch.subject_boxes(masks)
 
 

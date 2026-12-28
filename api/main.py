@@ -1,7 +1,8 @@
 """REST API (HANDOVER §4.5). Phase 2: the mockup library (list, previews, approve, exclude, prepare, fix, sync).
 Phase 3: choosing the 10 for a design, and the library-gaps report. Phase 4: products (new product, review actions,
 Save to Drive), the Drive connection and the audit log. Then (10 Dec 2026): what the app spends on AI, and the
-errors under the bell (api/alerts.py), including this API's own unhandled ones.
+errors under the bell (api/alerts.py), including this API's own unhandled ones; the platform admin's page, and what its
+spending cap and pause refuse (api/limits.py).
 
 Every route but /health needs `Authorization: Bearer <INTERNAL_API_TOKEN>`: only the web app's server calls the API.
 The web app passes the acting user in `X-User-Email`: the signed-in account with Google sign-in, or the first
@@ -40,6 +41,7 @@ from api import (
     costs,
     library,
     library_folder,
+    limits,
     products,
     queue,
     review_designs,
@@ -77,10 +79,12 @@ app = FastAPI(title="Mockup Generator API")
 
 @app.exception_handler(Exception)
 def server_error(request: Request, exc: Exception) -> JSONResponse:
-    """An unhandled error: shown under the bell of the workspace it happened in, or the platform admin's when it was
-    before that was known (one row per route and error type, counted up), then a plain 500."""
+    """An unhandled error: shown under the bell of the workspace it happened in, or on /admin alone when it was before
+    that was known (one row per route and error type, counted up), then a plain 500."""
     route = getattr(request.scope.get("route"), "path", request.url.path)
     ws = getattr(request.state, "workspace", None)
+    page = {"/mockups/{number}": "/library", "/products/{number}": "/products"}.get("/".join(route.split("/")[:3]))
+    number = request.path_params.get("number")
     try:
         with session(ws) if ws else every_workspace("admin") as db:
             alerts.record(
@@ -91,6 +95,7 @@ def server_error(request: Request, exc: Exception) -> JSONResponse:
                 f"Server error on {request.method} {route}",
                 f"{type(exc).__name__}: {exc}",
                 "".join(traceback.format_exception(exc)),
+                f"{page}/{number}" if page and str(number).isdigit() else None,
             )
     except Exception:  # noqa: BLE001 - recording must never hide the error itself
         log.exception("couldn't record the alert")
@@ -196,15 +201,23 @@ def robot() -> DriveReader:
 
 @anywhere.get("/me")
 def me(who: SignedIn, x_tab: Annotated[str, Header()] = "") -> dict:
-    """The signed-in account and the workspace it works in; for a platform admin, every one it can open. The web app
-    asks as someone signs in, for its top bar, and, from a page that refreshes itself, whether the workspace it was
-    opened in is still the one open."""
+    """The signed-in account and the workspace it works in; for a platform admin, every one it can open, and how many
+    errors no workspace caused are unread. The web app asks as someone signs in, for its top bar, and, from a page that
+    refreshes itself, whether the workspace it was opened in is still the one open."""
     if x_tab and x_tab != who.tag:
         raise refusal(workspaces.OTHER_OPEN)
     out = {"email": who.email, "admin": who.admin, "workspace": None}
     if who.workspace is not None:
         out["workspace"] = {"tag": who.tag, "name": who.name}
-    return out | ({"workspaces": admin.names()} if who.admin else {})
+    return out | ({"workspaces": admin.names(), "errors": admin.unread()} if who.admin else {})
+
+
+def _allowed(db: Session, paid: bool = True) -> None:
+    """Refuses what the workspace's spending cap or a pause doesn't allow, in words."""
+    try:
+        limits.check(db, paid)
+    except limits.Stopped as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @router.get("/setup")
@@ -251,6 +264,8 @@ def summary(db: Session, m: Mockup) -> dict[str, Any]:
         "room_check": library.room_check(m),
         "excluded_by_admin": m.excluded_by is not None,
         "error": without_folders(get_settings().data_dir, m.error),
+        # why the last preparation was stopped before it changed anything
+        "stopped": limits.WHY[m.stopped] if m.stopped else None,
         "template_version": m.template_version,
         "prepared_at": m.prepared_at.isoformat() if m.prepared_at else None,
         "thumb": card_thumb(m),
@@ -399,18 +414,6 @@ def exclude(number: int, body: Exclude, db: Db, user: User) -> dict:
     return summary(db, m)
 
 
-def _queue_prepare(db: Session, mockups: list[Mockup], new_plate: bool = False) -> list[int]:
-    """Queue preparation by the admin's hand: their earlier exclusion and approval no longer stand. Returns the
-    numbers queued."""
-    queued = set(queue.enqueue_prepare(workspace_of(db), {m.id: m.number for m in mockups}, new_plate))
-    for m in mockups:
-        if m.id in queued:
-            m.state, m.error = "preparing", None
-            m.excluded_by = m.excluded_at = m.exclude_reason = None
-            m.approved_by = m.approved_at = None
-    return sorted(m.number for m in mockups if m.id in queued)
-
-
 class Prepare(BaseModel):
     new_plate: bool = False  # have the image model clean the photo again (paid), instead of replaying the record
 
@@ -421,11 +424,13 @@ def prepare(number: int, db: Db, body: Prepare | None = None) -> dict:
     if m.state == "preparing":
         raise HTTPException(409, "already preparing")
     new_plate = body is not None and body.new_plate
+    paid, was = new_plate or not library.replays(m), library.as_it_is(m)
+    _allowed(db, paid)
     if new_plate and m.fix_json:  # what the owner accepted, they judged on the old plate's renders
         m.fix_json = {k: v for k, v in m.fix_json.items() if k != "accept"} or None
         if m.fix_json is None:
             m.fixed_by = m.fixed_at = None
-    _queue_prepare(db, [m], new_plate)
+    library.queue_up(db, [m], by_hand=True, was=was, paid=paid, new_plate=new_plate)
     return summary(db, m)
 
 
@@ -442,7 +447,7 @@ class Fix(BaseModel):
 @router.post("/mockups/{number}/fix")
 def fix(number: int, body: Fix, db: Db, user: User) -> dict:
     """The fixer's inputs: corners and ceiling height replace earlier ones, strokes add to them; then re-prepare
-    (cached calls, so no new AI cost unless the inputs changed)."""
+    (its saved AI answers, so it's free, unless the fix changes where the paper goes)."""
     m = _mockup(db, number)
     if m.state == "preparing":
         raise HTTPException(409, "wait until preparation has finished")
@@ -458,12 +463,16 @@ def fix(number: int, body: Fix, db: Db, user: User) -> dict:
         "soft_edges": old.get("soft_edges", False) if body.soft_edges is None else body.soft_edges,
     }
     try:
-        m.fix_json = validate(merged) or None
+        new = validate(merged) or None
     except (ValueError, TypeError, KeyError) as e:
         raise HTTPException(422, str(e)) from e
+    where = (new or {}).get("surfaces")  # the paper goes somewhere else: a new key, and maybe a new plate
+    paid, was = where is not None and where != (m.fix_json or {}).get("surfaces"), library.as_it_is(m)
+    _allowed(db, paid)
+    m.fix_json = new
     m.fixed_by, m.fixed_at = (user, now()) if m.fix_json else (None, None)
     products.audit(db, user, "mockup.fix", "mockup", m.id, fix=m.fix_json)
-    _queue_prepare(db, [m])
+    library.queue_up(db, [m], by_hand=True, was=was, paid=paid)
     return summary(db, m)
 
 
@@ -479,7 +488,8 @@ def prepare_many(body: PrepareMany, db: Db) -> dict:
     else:
         q = select(Mockup).where(Mockup.state == "new", Mockup.in_drive).order_by(Mockup.name).limit(body.limit)
         rows = list(db.scalars(q))
-    return {"queued": _queue_prepare(db, rows)}
+    _allowed(db, paid=not all(map(library.replays, rows)))
+    return {"queued": sorted(m.number for m in library.queue_up(db, rows, by_hand=True))}
 
 
 @router.post("/mockups/sync")
@@ -489,6 +499,7 @@ def sync(db: Db) -> dict:
     ws = workspace_of(db)
     if not db.get(Workspace, ws).library_folder_id:
         raise HTTPException(409, "no library folder is set yet")
+    _allowed(db, paid=False)
     db.commit()  # nothing held in the database while the sync runs
     status, result = queue.sync_drive(ws, wait=20)
     return {"status": status, "result": result}
@@ -535,6 +546,7 @@ class Choose(BaseModel):
 @router.post("/choose")
 def choose_(body: Choose, db: Db) -> dict:
     """The 10 picks for a design, in listing order (HANDOVER §6). Describes rooms not described yet (paid, once)."""
+    _allowed(db)
     try:
         image = decode(base64.b64decode(body.image, validate=True))
     except (binascii.Error, ValueError) as e:
@@ -550,7 +562,8 @@ def choose_(body: Choose, db: Db) -> dict:
 
 @router.get("/about")
 def about_() -> dict:
-    """How the app is set up, for Settings: the live version, AI models, disk space, slot plan and export sizes."""
+    """How the app makes its products, for Settings: slot plan, export sizes, ceiling, clean-up. The server's own
+    figures are the platform admin's (/admin/server)."""
     return about.about()
 
 
@@ -561,7 +574,7 @@ def library_gaps(db: Db) -> dict:
 
 @router.get("/costs")
 def costs_(db: Db, period: Literal["month", "last_month", "30d", "all"] = "month") -> dict:
-    """What the app spent on kie.ai and fal.ai in a period (HANDOVER §7.2, Costs), and kie.ai's balance."""
+    """What the workspace spent on kie.ai and fal.ai in a period (HANDOVER §7.2, Costs)."""
     return costs.summary(db, period)
 
 
@@ -574,9 +587,10 @@ class WebError(BaseModel):
 
 
 @router.get("/alerts")
-def alerts_(db: Db, who: Who, limit: int = Query(50, ge=0, le=200)) -> dict:
-    """The errors under the bell, newest first, and how many are unread (limit=0 for the count alone)."""
-    return alerts.listing(db, limit, who.admin)
+def alerts_(db: Db, limit: int = Query(50, ge=0, le=200)) -> dict:
+    """The errors under the bell, newest first, and how many are unread (limit=0 for the count alone): the workspace's
+    own, whoever looks. /admin/errors has them all, in full."""
+    return alerts.listing(db, limit)
 
 
 class Seen(BaseModel):
@@ -587,13 +601,13 @@ class Seen(BaseModel):
 def alerts_seen(body: Seen, db: Db, who: Who) -> dict:
     """Mark read the alerts the bell's panel showed. A platform admin looking at a workspace leaves them unread for its
     members."""
-    return {"seen": alerts.mark_seen(db, body.ids, who.admin, who.member)}
+    return {"seen": alerts.mark_seen(db, body.ids) if who.member else 0}
 
 
 @no_one.post("/alerts")
 def alerts_add(body: WebError) -> dict:
-    """A server error in the web app (web/instrumentation.ts): it arrives without the signed-in address, so it's the
-    platform admin's."""
+    """A server error in the web app (web/instrumentation.ts): it arrives without the signed-in address, so it's for
+    /admin."""
     with every_workspace("admin") as db:
         alerts.record(db, None, "web", f"web:{body.key}", body.title, body.message, body.detail, body.link)
     return {"recorded": True}
@@ -627,6 +641,8 @@ async def create_product(
 ) -> dict:
     """New product: the design file as the raw request body, the rest in the query (rotation: degrees clockwise).
     Queues the picks and renders."""
+    with session(who.workspace) as db:
+        _allowed(db)
     data = await request.body()
     with session(who.workspace) as db:
         p = _call(
@@ -711,6 +727,7 @@ def rename_product(number: int, body: Rename, db: Db, user: User) -> dict:
 def retry_product(number: int, db: Db, user: User) -> dict:
     """Pick the rooms again after picking failed."""
     product_id = _product(db, number).id
+    _allowed(db)
     _call(products.retry_select, db, product_id, user)
     db.commit()
     queue.enqueue_select(workspace_of(db), product_id, number)
@@ -722,6 +739,7 @@ def save_product(number: int, db: Db, user: User) -> dict:
     """Save to Drive: only now does anything reach Drive (CLAUDE.md non-negotiable 3). An approved image whose room
     changed in the library since goes back to review instead, and nothing is saved (products.start_save)."""
     product_id = _product(db, number).id
+    _allowed(db, paid=False)
     saving, renders = _call(products.start_save, db, product_id, user)
     db.commit()
     for job in renders:
@@ -1150,6 +1168,67 @@ def admin_create(body: WorkspaceName, who: Admin) -> dict:
 @anywhere.put("/admin/workspaces/{tag}")
 def admin_rename(tag: str, body: WorkspaceName, who: Admin) -> dict:
     return _admin_call(admin.rename, tag, body.name, who.email)
+
+
+class Cap(BaseModel):
+    usd: float | None = Field(ge=0, le=100_000, allow_inf_nan=False)  # a month; None: no limit
+
+
+@anywhere.put("/admin/workspaces/{tag}/cap")
+def admin_cap(tag: str, body: Cap, who: Admin) -> dict:
+    """Its spending cap, from now on: at one it has passed already, preparations and picks stop at once."""
+    return _admin_call(admin.set_cap, tag, body.usd, who.email)
+
+
+class Pause(BaseModel):
+    paused: bool
+
+
+@anywhere.put("/admin/workspaces/{tag}/pause")
+def admin_pause(tag: str, body: Pause, who: Admin) -> dict:
+    """Keep its members out and stop its work, or let them in again."""
+    return _admin_call(admin.set_paused, tag, body.paused, who.email)
+
+
+Platform = Literal["etsy", "shopify"]
+
+
+@anywhere.put("/admin/workspaces/{tag}/guides/{platform}")
+async def admin_guide(tag: str, platform: Platform, request: Request, who: Admin) -> dict:
+    """The template of its "How to measure your wall" image for a shop: the file as the raw request body."""
+    return _admin_call(admin.set_guide, get_settings().data_dir, tag, platform, await request.body(), who.email)
+
+
+@anywhere.delete("/admin/workspaces/{tag}/guides/{platform}")
+def admin_remove_guide(tag: str, platform: Platform, who: Admin) -> dict:
+    return _admin_call(admin.remove_guide, get_settings().data_dir, tag, platform, who.email)
+
+
+@anywhere.get("/admin/costs")
+def admin_costs(_: Admin, period: Literal["month", "last_month", "30d", "all"] = "month") -> dict:
+    """Every workspace's spending side by side, the total, and kie.ai's balance."""
+    return admin.spending(period)
+
+
+@anywhere.get("/admin/errors")
+def admin_errors(_: Admin, of: str = "", limit: int = Query(100, ge=1, le=200)) -> dict:
+    """Errors in full, newest first: everyone's, one workspace's (`of`, its tag) or the server's own (`of=server`)."""
+    try:
+        return admin.errors(of, limit)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@anywhere.post("/admin/errors/seen")
+def admin_errors_seen(body: Seen, _: Admin) -> dict:
+    """Mark read those of the server's own that were shown. A workspace's are its members' to read."""
+    return {"seen": admin.mark_seen(body.ids)}
+
+
+@anywhere.get("/admin/server")
+def admin_server(_: Admin) -> dict:
+    """The live version, the AI models and the disk space."""
+    return about.server()
 
 
 class Member(BaseModel):

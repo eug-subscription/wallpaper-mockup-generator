@@ -17,12 +17,14 @@ def make_provider(
     image_model: str = "",
     cache_dir: Path | None = None,
     meter: Callable[[dict], None] | None = None,
+    allow: Callable[[], None] | None = None,
 ) -> AIProvider:
     """Build the provider named by AI_PROVIDER. AI_VISION_MODEL may list fallbacks, comma-separated. `meter`
-    receives each paid call: provider, kind, model, credits, usd, ref (api/costs.py)."""
+    receives each paid call: provider, kind, model, credits, usd, ref (api/costs.py); `allow` is asked before each, and
+    stops it by raising (api/limits.py)."""
     if provider == "kie":
         models = [m.strip() for m in vision_model.split(",") if m.strip()]
-        return KieProvider(kie_api_key, models, image_model, cache_dir=cache_dir, meter=meter)
+        return KieProvider(kie_api_key, models, image_model, cache_dir=cache_dir, meter=meter, allow=allow)
     if provider == "google":
         raise NotImplementedError("AI_PROVIDER=google is not set up yet: it needs its own API key (HANDOVER §4.8)")
     raise ValueError(f"unknown AI_PROVIDER: {provider!r}")

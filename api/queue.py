@@ -1,5 +1,6 @@
 """Background jobs on RQ (HANDOVER §4.6). Three queues: `default` for short jobs (Drive sync; a product's picks,
-renders and Save), `prepare` for mockup preparation (minutes each), so a long library run never holds up a render, and
+renders and Save), `prepare` for mockup preparation (minutes each), which one of the workers never takes, so a long
+library run never holds up a render (worker/pool.py), and
 `ai` for the Shopify text and the photos' alt texts, with a worker of its own: Save waits for the text, so on one shared
 worker it would wait for a job that can't start until Save ends.
 Jobs are named by import path, so the API needn't load the engine to queue them.
@@ -61,42 +62,47 @@ def prepare_retry_at(mockup_id: int) -> datetime | None:
         return None
 
 
-def enqueue_prepare(ws: int, mockups: dict[int, int], new_plate: bool = False) -> list[int]:
-    """Queue preparation of these mockups (their numbers, by internal id); skips those that already have a job waiting
-    or running. Returns the ids queued. `new_plate`: not from the recorded plate, but from a new one
-    (worker.jobs.prepare)."""
-    q = Queue("prepare", connection=redis())
+def is_preparing(mockup_id: int) -> bool:
+    """Whether it has a preparation waiting or running."""
+    return job_status(prepare_job_id(mockup_id)) in LIVE
+
+
+def enqueue_prepare(ws: int, mockup_id: int, number: int, was: dict, *, paid: bool, new_plate: bool = False) -> None:
+    """Queue a mockup's preparation (worker.jobs.prepare); api/library.py `queue_up` has marked it. `was`: what that
+    overwrote, for a job that's stopped before it changes anything. `paid`: it needs new AI answers, so the spending cap
+    is checked as it starts. `new_plate`: not from the recorded plate, but from a new one."""
+    job_id = prepare_job_id(mockup_id)
+    # RQ keeps the last run's retry count under a reused job id (rq 3.0.1), which would use up this one's retries
+    redis().hdel(Job.key_for(job_id), "number_of_retries")
     options = {"new_plate": True} if new_plate else {}
-    queued = []
-    for mid, number in mockups.items():
-        if job_status(prepare_job_id(mid)) in LIVE:
-            continue
-        # RQ keeps the last run's retry count under a reused job id (rq 3.0.1), which would use up this one's retries
-        redis().hdel(Job.key_for(prepare_job_id(mid)), "number_of_retries")
-        q.enqueue(
-            "worker.jobs.prepare",
-            mid,
-            **options,
-            workspace=ws,
-            meta={"mockup": number},
-            job_id=prepare_job_id(mid),
-            job_timeout=PREPARE_TIMEOUT,
-            result_ttl=24 * 3600,
-            failure_ttl=7 * 24 * 3600,
-            on_failure=Callback("worker.jobs.on_prepare_failure"),
-        )
-        queued.append(mid)
-    return queued
+    Queue("prepare", connection=redis()).enqueue(
+        "worker.jobs.prepare",
+        mockup_id,
+        **options,
+        was=was,
+        paid=paid,
+        workspace=ws,
+        meta={"mockup": number},
+        description=f"prepare mockup {mockup_id}",  # RQ logs it: by default every argument, who approved it among them
+        job_id=job_id,
+        job_timeout=PREPARE_TIMEOUT,
+        result_ttl=24 * 3600,
+        failure_ttl=7 * 24 * 3600,
+        on_failure=Callback("worker.jobs.on_prepare_failure"),
+    )
 
 
-def enqueue_thumbnails(ws: int) -> bool:
-    """One job makes the workspace's every missing grid thumbnail (worker.jobs.thumbnails); skipped while one is
-    waiting or running."""
-    job_id = f"thumbnails-{ws}"
-    if job_status(job_id) in LIVE:
+def enqueue_thumbnails(ws: int, ids: list[int] | None = None, turn: int = 0) -> bool:
+    """Make the workspace's missing grid thumbnails (worker.jobs.thumbnails), a few at a time so that a new library's
+    hundreds never hold up a render: each batch queues the next behind whatever waits by then, with the `ids` left to
+    do. Skipped while a batch is waiting or running; the two job ids take turns, as the one queuing the next still
+    runs."""
+    job_ids = [f"thumbnails-{ws}-{t}" for t in (0, 1)]
+    others = job_ids if ids is None else [job_ids[turn]]
+    if any(job_status(i) in LIVE for i in others):
         return False
     Queue("default", connection=redis()).enqueue(
-        "worker.jobs.thumbnails", workspace=ws, job_id=job_id, job_timeout=3 * 3600
+        "worker.jobs.thumbnails", workspace=ws, ids=ids, turn=turn, job_id=job_ids[turn], job_timeout=15 * 60
     )
     return True
 

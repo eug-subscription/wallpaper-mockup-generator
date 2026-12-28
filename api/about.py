@@ -1,5 +1,7 @@
-"""What Settings shows about how the app is set up (HANDOVER §7.2, screen 8): the live version, the AI models, disk
-space, the slot plan and the export sizes. Read-only; the values come from the code and the environment.
+"""How the app is set up (HANDOVER §7.2). `about` is what Settings shows of it: the slot plan and the export sizes, the
+same for every workspace. `server` is for /admin alone: the live version, the AI models and the disk space, which would
+tell one shop of the others (WORKSPACES_PLAN.md, "How the separation holds" 8). Read-only; the values come from the code
+and the environment.
 """
 
 import os
@@ -77,7 +79,7 @@ def _models(names: str) -> list[str]:
     return [m.strip() for m in names.split(",") if m.strip()]
 
 
-def about() -> dict:
+def server() -> dict:
     s = get_settings()
     return {
         "version": {"commit": LIVE_COMMIT, "started_at": STARTED_AT.isoformat()},
@@ -89,6 +91,11 @@ def about() -> dict:
             "masks": SAM_ENDPOINT.removeprefix("https://fal.run/"),
         },
         "disk": disk(s.data_dir),
+    }
+
+
+def about() -> dict:
+    return {
         "slots": [{"slot": n, "need": need, "label": label} for n, need, label in ch.SLOTS],
         "suits": ch.SUITS,
         "max_per_room_type": ch.MAX_PER_ROOM_TYPE,
