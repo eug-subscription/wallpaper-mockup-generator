@@ -76,10 +76,9 @@ export async function stillOpen(tag: string): Promise<boolean> {
 }
 
 // Loads the app from the start, once another workspace is open: a full load, as nothing of the one before may stay (what
-// the router keeps of its pages, and what this file remembers).
-export function startAfresh() {
-  // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- router.push() would keep it
-  window.location.assign("/");
+// the router keeps of its pages, and what this file remembers). `to`: a page of that workspace.
+export function startAfresh(to = "/") {
+  window.location.assign(to);
 }
 
 export function StaleTab() {

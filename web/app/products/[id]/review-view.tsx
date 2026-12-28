@@ -511,13 +511,13 @@ function GuideCard({
   shop,
   saved,
 }: {
-  product: Tagged;
+  product: Tagged & { guides_at: number };
   platform: "etsy" | "shopify";
   shop: string;
   saved: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const src = previewUrl(product, `guide-${platform}.jpg`);
+  const src = `${previewUrl(product, `guide-${platform}.jpg`)}&v=${product.guides_at}`;
   const alt = `How to measure your wall, ${shop}`;
   return (
     <Card className="gap-0 overflow-hidden p-0">

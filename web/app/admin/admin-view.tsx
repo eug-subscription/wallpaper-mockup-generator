@@ -1,13 +1,37 @@
 "use client";
-// /admin: a card for each workspace. Its members (who may sign in), how far its setting up has got, and Open, which
-// shows it as they see it.
+// /admin: a card for each workspace. Its members (who may sign in), how far its setting up has got, what it spends on AI
+// and may spend, its measuring-guide templates, Pause, and Open, which shows it as they see it.
 import { Pencil, Plus, Xmark } from "@gravity-ui/icons";
-import { AlertDialog, Button, Card, Chip, Form, Input, Label, Modal, TextField, Tooltip } from "@heroui/react";
+import {
+  AlertDialog,
+  Button,
+  Card,
+  Chip,
+  Description,
+  Form,
+  Input,
+  Label,
+  Modal,
+  NumberField,
+  TextField,
+  Tooltip,
+} from "@heroui/react";
 import { type FormEvent, useState, useTransition } from "react";
+import { money } from "@/app/costs/parts";
 import { settle } from "@/lib/settle";
 import { startAfresh } from "@/lib/tab";
 import type { ActionResult, AdminWorkspace } from "@/lib/types";
-import { addMember, createWorkspace, openWorkspace, removeMember, renameWorkspace } from "./actions";
+import {
+  addMember,
+  createWorkspace,
+  openWorkspace,
+  removeMember,
+  renameWorkspace,
+  setCap,
+  setPaused,
+} from "./actions";
+import { Guides } from "./guides";
+import { Line } from "./line";
 
 function useRun() {
   const [pending, start] = useTransition();
@@ -24,7 +48,7 @@ function useRun() {
 export function AdminView({ workspaces, open }: { workspaces: AdminWorkspace[]; open: string | null }) {
   const [creating, setCreating] = useState(false);
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-6 pt-10 pb-16">
+    <>
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">Workspaces</h1>
@@ -51,7 +75,7 @@ export function AdminView({ workspaces, open }: { workspaces: AdminWorkspace[]; 
           onClose={() => setCreating(false)}
         />
       )}
-    </main>
+    </>
   );
 }
 
@@ -154,6 +178,11 @@ function WorkspaceCard({ w, isOpen }: { w: AdminWorkspace; isOpen: boolean }) {
           </form>
           {error && <p className="text-sm text-danger">{error}</p>}
         </section>
+        <div className="flex flex-col divide-y divide-separator border-t border-separator">
+          <Spending w={w} />
+          <Guides w={w} />
+          <Pausing w={w} />
+        </div>
       </Card.Content>
       {renaming && (
         <NameDialog
@@ -188,6 +217,137 @@ function WorkspaceCard({ w, isOpen }: { w: AdminWorkspace; isOpen: boolean }) {
         </AlertDialog.Container>
       </AlertDialog.Backdrop>
     </Card>
+  );
+}
+
+// This month's AI spending against its limit. Reached, nothing new is prepared or picked until next month or a higher one.
+function Spending({ w }: { w: AdminWorkspace }) {
+  const [editing, setEditing] = useState(false);
+  const { cap_usd: cap, spent_usd: spent } = w;
+  const reached = cap !== null && spent >= cap;
+  return (
+    <Line
+      title="AI spending this month"
+      description={
+        <>
+          <span className="tabular-nums">
+            {money(spent)}
+            {cap === null ? ", with no limit" : ` of ${money(cap)}`}
+          </span>
+          {reached && <span className="text-danger"> · Used up: no rooms are prepared or picked. Save still works.</span>}
+        </>
+      }
+    >
+      <Button size="sm" variant="secondary" aria-label={`Monthly limit of ${w.name}`} onPress={() => setEditing(true)}>
+        {cap === null ? "Set a limit" : "Change limit"}
+      </Button>
+      {editing && <CapDialog w={w} onClose={() => setEditing(false)} />}
+    </Line>
+  );
+}
+
+function CapDialog({ w, onClose }: { w: AdminWorkspace; onClose: () => void }) {
+  const { pending, error, run } = useRun();
+  const [usd, setUsd] = useState(w.cap_usd ?? NaN); // NaN: the field is empty
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    run(() => setCap(w.tag, Number.isNaN(usd) ? null : usd), onClose);
+  };
+  return (
+    <Modal.Backdrop isOpen onOpenChange={(open) => !open && onClose()}>
+      <Modal.Container>
+        <Modal.Dialog className="sm:max-w-md">
+          <Modal.CloseTrigger />
+          <Modal.Header>
+            <Modal.Heading>Monthly AI limit for {w.name}</Modal.Heading>
+          </Modal.Header>
+          <Modal.Body>
+            <Form id="workspace-cap" onSubmit={submit} className="flex flex-col gap-3">
+              <NumberField
+                variant="secondary"
+                minValue={0}
+                maxValue={100000}
+                value={usd}
+                onChange={setUsd}
+                formatOptions={{ style: "currency", currency: "USD", currencyDisplay: "narrowSymbol" }}
+                autoFocus
+              >
+                <Label>Dollars a month</Label>
+                <NumberField.Group>
+                  <NumberField.Input placeholder="No limit" />
+                </NumberField.Group>
+                <Description>
+                  Leave it empty for no limit. Once it’s used up, preparing rooms and picking them for new designs are
+                  refused until the 1st. Renders and Save go on. Preparing a photo is about $0.15.
+                </Description>
+              </NumberField>
+              {error && <p className="text-sm text-danger">{error}</p>}
+            </Form>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button slot="close" variant="secondary">
+              Cancel
+            </Button>
+            <Button type="submit" form="workspace-cap" isPending={pending}>
+              Save
+            </Button>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  );
+}
+
+function Pausing({ w }: { w: AdminWorkspace }) {
+  const { pending, error, run } = useRun();
+  const [asking, setAsking] = useState(false);
+  return (
+    <Line
+      title={w.paused ? "Paused" : "Pause"}
+      description={
+        error ? (
+          <span className="text-danger">{error}</span>
+        ) : w.paused ? (
+          "Its members can’t sign in, and nothing is synced, prepared or saved. You can still open it."
+        ) : (
+          "Keeps its members out and stops its work, until you resume it."
+        )
+      }
+    >
+      {w.paused ? (
+        <Button size="sm" isPending={pending} onPress={() => run(() => setPaused(w.tag, false))}>
+          Resume
+        </Button>
+      ) : (
+        <Button size="sm" variant="danger-soft" isPending={pending} onPress={() => setAsking(true)}>
+          Pause
+        </Button>
+      )}
+      <AlertDialog.Backdrop isOpen={asking} onOpenChange={setAsking}>
+        <AlertDialog.Container>
+          <AlertDialog.Dialog className="sm:max-w-[420px]">
+            <AlertDialog.Header>
+              <AlertDialog.Icon status="warning" />
+              <AlertDialog.Heading>Pause {w.name}?</AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body>
+              <p>
+                Its members are signed out at their next click. Rooms waiting to be prepared go back to how they were,
+                and a Save that hasn’t started doesn’t run. Nothing is deleted.
+              </p>
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button slot="close" variant="tertiary">
+                Cancel
+              </Button>
+              <Button slot="close" variant="danger" onPress={() => run(() => setPaused(w.tag, true))}>
+                Pause
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog.Backdrop>
+    </Line>
   );
 }
 

@@ -4,7 +4,7 @@
 // and has only that and /admin until one is open. The sign-in page shows only the app's name and the theme switch.
 import { Navbar } from "@heroui-pro/react";
 import { Check, ChevronDown } from "@gravity-ui/icons";
-import { Avatar, Button, Dropdown, Label } from "@heroui/react";
+import { Avatar, Button, Chip, Dropdown, Label } from "@heroui/react";
 import { signOut } from "next-auth/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -108,11 +108,13 @@ function Bar({ path, user, me }: { path: string | null; user: User | null; me: M
 }
 
 // The workspace's name. For a platform admin, which one is open, and the others to open instead: the browser then loads
-// the app afresh, as nothing of the one before may stay.
+// the app afresh, as nothing of the one before may stay. A dot says that something went wrong that no workspace caused,
+// such as low disk space: its bell doesn't show those, /admin does.
 function Workspace({ me }: { me: Me }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const name = me.workspace?.name;
+  const errors = me.errors ?? 0;
   if (!me.admin)
     return (
       // set apart from the sections beside it: it isn't one
@@ -135,6 +137,7 @@ function Workspace({ me }: { me: Me }) {
     <Dropdown>
       <Button size="sm" variant="secondary" isPending={pending} className="min-w-0 max-w-44 sm:max-w-60">
         <span className="truncate">{name ?? "Open a workspace"}</span>
+        {errors > 0 && <span role="img" aria-label="New server errors" className="size-2 shrink-0 rounded-full bg-danger" />}
         <ChevronDown className="size-3 shrink-0" />
       </Button>
       <Dropdown.Popover placement="bottom start">
@@ -148,6 +151,11 @@ function Workspace({ me }: { me: Me }) {
             )),
             <Dropdown.Item key="all" id="all" textValue="All workspaces" className="border-t border-separator">
               <Label>All workspaces</Label>
+              {errors > 0 && (
+                <Chip size="sm" variant="soft" color="danger" className="ms-auto tabular-nums">
+                  {errors} new
+                </Chip>
+              )}
             </Dropdown.Item>,
           ]}
         </Dropdown.Menu>

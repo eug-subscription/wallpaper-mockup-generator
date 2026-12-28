@@ -7,6 +7,7 @@ export type Me = {
   admin: boolean;
   workspace: WorkspaceName | null; // none: a platform admin with none open
   workspaces?: WorkspaceName[];
+  errors?: number; // and how many errors no workspace caused are unread, for /admin
 };
 
 // GET /setup: how far a workspace's setting up has got.
@@ -20,8 +21,16 @@ export type Setup = {
   products: number;
 };
 
-// GET /admin/workspaces, for the platform admin alone.
-export type AdminWorkspace = WorkspaceName & Setup & { paused: boolean; members: string[] };
+// GET /admin/workspaces, for the platform admin alone, as is everything under /admin.
+export type GuidePlatform = "etsy" | "shopify";
+export type AdminWorkspace = WorkspaceName &
+  Setup & {
+    paused: boolean;
+    members: string[];
+    spent_usd: number; // on AI, this month
+    cap_usd: number | null; // the most it may spend in a month; null: no limit
+    guides: Record<GuidePlatform, boolean>; // whether it has the template of its "How to measure your wall" image
+  };
 
 export type MockupState = "new" | "preparing" | "ready" | "needs_fix" | "excluded" | "failed";
 
@@ -43,6 +52,7 @@ export type MockupSummary = Tagged & {
   fixed: boolean;
   excluded_by_admin: boolean;
   error: string | null;
+  stopped: string | null; // why its last preparation was stopped before it changed anything (api/limits.py)
   template_version: number | null;
   prepared_at: string | null;
   // the room on its folder's review design once prepared, else the checkerboard, else the Drive photo
@@ -182,6 +192,7 @@ export type ProductDetail = ProductSummary & {
   // the "How to measure your wall" images the shop has a template for: whether each is in Drive; null when there are none
   // (no template, or a product saved before they existed)
   guides: { etsy?: boolean; shopify?: boolean } | null;
+  guides_at: number; // when a template was last replaced: in their addresses, which the browser keeps
   shops: { etsy: string; shopify: string }; // the names the workspace sells under; "" when not set
   renders: RenderView[];
   // the Shopify draft (api/shopify_draft.py); null for a product that gets none (saved before Shopify was connected)
@@ -293,11 +304,15 @@ export type ShopifyClaimsView = ShopifyClaims & { set: boolean };
 export type ReviewDesign = { name: string; at: number };
 export type ReviewDesigns = { tag: string; most: number; pattern: ReviewDesign[]; mural: ReviewDesign[] };
 
-// GET /about: how the app is set up, for Settings (api/about.py)
-export type About = {
+// GET /admin/server (api/about.py)
+export type ServerInfo = {
   version: { commit: string | null; started_at: string };
   ai: { provider: string; vision: string[]; copy: string[]; image: string; masks: string };
   disk: { total: number; free: number; folders: Record<string, number> };
+};
+
+// GET /about: how the app makes its products, for Settings
+export type About = {
   slots: { slot: number; need: string; label: string }[];
   suits: number;
   max_per_room_type: number;
@@ -364,16 +379,30 @@ export type Costs = {
     each_usd: number | null;
   }[];
   recording_since: string;
-  balance: { credits: number; usd: number } | null; // kie.ai's whole account
+};
+
+// GET /admin/costs?period=: every workspace's spending side by side
+export type Spending = {
+  total_usd: number;
+  calls: number;
+  providers: Record<CostProvider, number>;
+  purposes: Record<CostPurpose, number>;
+};
+export type AdminCosts = {
+  period: CostPeriod;
+  first_day: string;
+  last_day: string;
+  workspaces: (WorkspaceName & Spending)[];
+  total: Spending;
+  balance: { credits: number; usd: number } | null; // kie.ai's whole account; null when it can't be read
 };
 
 // The errors under the bell in the top bar (API GET /alerts, api/alerts.py).
 export type AlertItem = {
   id: number;
-  kind: "job" | "api" | "web" | "stuck" | "disk";
+  kind: "job" | "api" | "web" | "stuck" | "disk" | "limit";
   title: string;
   message: string;
-  detail: string;
   link: string | null;
   count: number;
   first_at: string;
@@ -382,3 +411,7 @@ export type AlertItem = {
 };
 
 export type AlertList = { unread: number; alerts: AlertItem[] };
+
+// GET /admin/errors: every workspace's in full, and the server's own (no workspace, a negative id).
+export type AdminError = AlertItem & { detail: string; workspace: WorkspaceName | null };
+export type AdminErrors = { unread: number; errors: AdminError[] }; // unread: of the server's own

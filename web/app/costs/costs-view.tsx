@@ -1,32 +1,13 @@
 "use client";
-import { ChartTooltip, KPIGroup, Segment, Widget } from "@heroui-pro/react";
+import { ChartTooltip, KPIGroup, Widget } from "@heroui-pro/react";
 import { BarChart } from "@heroui-pro/react/bar-chart";
-import { KPI } from "@heroui-pro/react/kpi";
 import { Button, Drawer } from "@heroui/react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
-import { TIME_ZONE } from "@/lib/display";
+import { TIME_ZONE, modelName } from "@/lib/display";
 import { Hover } from "@/lib/hover";
-import { COST_PERIODS, type CostPeriod, type CostProvider, type CostPurpose, type Costs } from "@/lib/types";
-
-const PROVIDERS: { key: CostProvider; label: string; color: string; use: string }[] = [
-  {
-    key: "kie",
-    label: "kie.ai",
-    color: "var(--cost-kie)",
-    use:
-      "Nano Banana removes the old wallpaper from each room photo, sharpens it and marks the wall. " +
-      "Gemini describes rooms and designs, and rates the rooms for each design.",
-  },
-  {
-    key: "fal",
-    label: "fal.ai",
-    color: "var(--cost-fal)",
-    use:
-      "SAM 3 finds the walls, floor, ceiling and the things in front of them in each room photo " +
-      "(about 11 calls a mockup), and people and pets for the crops.",
-  },
-];
+import { COST_PERIODS, type CostPeriod, type CostPurpose, type Costs } from "@/lib/types";
+import { Metric, Periods, PROVIDERS, ProviderMetric, count, money, plural } from "./parts";
 
 const PURPOSE_LABEL: Record<CostPurpose, string> = {
   prepare: "Preparing mockups",
@@ -42,9 +23,6 @@ const PURPOSE_TIP: Record<CostPurpose, string> = {
   estimate: "Estimated once from the AI results the app had kept, at list prices: each one was a paid call.",
 };
 
-// en-US so dollars read "$9.94" (en-GB writes "US$9.94"); dates stay British
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-const usdSmall = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumSignificantDigits: 2 });
 // a price per call keeps its third decimal: $0.045, $0.005
 const usdEach = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -58,17 +36,6 @@ const usdTick = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 0,
   maximumFractionDigits: 2,
 });
-const count = new Intl.NumberFormat("en-GB");
-
-// Small unit costs keep two significant digits ($0.0015), so they don't all round to $0.00.
-function money(v: number): string {
-  return v !== 0 && Math.abs(v) < 0.01 ? usdSmall.format(v) : usd.format(v);
-}
-
-function plural(n: number, word: string): string {
-  return `${count.format(n)} ${word}${n === 1 ? "" : "s"}`;
-}
-
 function day(iso: string, opts: Intl.DateTimeFormatOptions): string {
   return new Date(`${iso}T12:00:00`).toLocaleDateString("en-GB", opts);
 }
@@ -95,21 +62,7 @@ export function CostsView({ byPeriod, initialPeriod }: Props) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Segment aria-label="Period" selectedKey={period} onSelectionChange={(k) => choose(k as CostPeriod)}>
-            {COST_PERIODS.map(([p, label]) => (
-              <Segment.Item key={p} id={p} className="max-sm:px-2.5">
-                {/* "Last 30 days" is "30 days" on phones, so the four fit */}
-                {p === "30d" ? (
-                  <>
-                    <span className="sm:hidden">30 days</span>
-                    <span className="max-sm:hidden">{label}</span>
-                  </>
-                ) : (
-                  label
-                )}
-              </Segment.Item>
-            ))}
-          </Segment>
+          <Periods period={period} choose={choose} />
           <Details c={c} period={period} />
         </div>
       </header>
@@ -117,45 +70,8 @@ export function CostsView({ byPeriod, initialPeriod }: Props) {
       <KPIGroup className="max-md:flex-col">
         <Metric title="Total" value={c.total_usd} note={plural(calls, "call")} />
         {PROVIDERS.map((p) => (
-          <Separated key={p.key}>
-            <Metric
-              title={
-                <Hover label={`What ${p.label} is used for`} tip={p.use}>
-                  <span className="underline decoration-dotted underline-offset-2">{p.label}</span>
-                </Hover>
-              }
-              value={c.providers[p.key].usd}
-              note={plural(c.providers[p.key].calls, "call")}
-            />
-          </Separated>
+          <ProviderMetric key={p.key} p={p} usd={c.providers[p.key].usd} note={plural(c.providers[p.key].calls, "call")} />
         ))}
-        <Separated>
-          {c.balance ? (
-            <Metric
-              title="kie.ai balance"
-              value={c.balance.usd}
-              note={
-                <Hover
-                  label="About the balance"
-                  tip="Credits left on the app’s kie.ai account, which pays for more than what’s counted here."
-                >
-                  <span className="underline decoration-dotted underline-offset-2">
-                    {count.format(Math.round(c.balance.credits))} credits, whole account
-                  </span>
-                </Hover>
-              }
-            />
-          ) : (
-            <KPI>
-              <KPI.Header>
-                <KPI.Title>kie.ai balance</KPI.Title>
-              </KPI.Header>
-              <KPI.Content>
-                <span className="text-sm text-muted">Couldn&apos;t be read just now.</span>
-              </KPI.Content>
-            </KPI>
-          )}
-        </Separated>
       </KPIGroup>
 
       <Widget>
@@ -243,29 +159,6 @@ export function CostsView({ byPeriod, initialPeriod }: Props) {
   );
 }
 
-function Separated({ children }: { children: ReactNode }) {
-  return (
-    <>
-      <KPIGroup.Separator className="max-md:mx-4 max-md:my-0 max-md:h-px max-md:w-auto" />
-      {children}
-    </>
-  );
-}
-
-function Metric({ title, value, note }: { title: ReactNode; value: number; note: ReactNode }) {
-  return (
-    <KPI>
-      <KPI.Header>
-        <KPI.Title>{title}</KPI.Title>
-      </KPI.Header>
-      <KPI.Content>
-        <KPI.Value style="currency" currency="USD" minimumFractionDigits={2} maximumFractionDigits={2} value={value} />
-        <span className="col-span-full text-sm text-muted">{note}</span>
-      </KPI.Content>
-    </KPI>
-  );
-}
-
 function Rows({ children }: { children: ReactNode }) {
   return <dl className="flex flex-col gap-3">{children}</dl>;
 }
@@ -344,18 +237,6 @@ function SpendChart({ c }: { c: Costs }) {
 }
 
 const PERIOD_LABEL = Object.fromEntries(COST_PERIODS) as Record<CostPeriod, string>;
-
-// "nano-banana-2-1" -> "Nano Banana 2.1", "gemini-3-6-flash" -> "Gemini 3.6 Flash", "sam-3" -> "SAM 3"
-function modelName(model: string): string {
-  if (model === "sam-3") return "SAM 3";
-  const words: string[] = [];
-  for (const part of model.split("-")) {
-    const last = words.at(-1);
-    if (/^\d+$/.test(part) && last && /^\d+(\.\d+)*$/.test(last)) words[words.length - 1] = `${last}.${part}`;
-    else words.push(part.charAt(0).toUpperCase() + part.slice(1));
-  }
-  return words.join(" ");
-}
 
 function Details({ c, period }: { c: Costs; period: CostPeriod }) {
   const since = day(c.recording_since, { day: "numeric", month: "short" });

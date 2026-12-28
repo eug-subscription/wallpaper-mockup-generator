@@ -20,7 +20,8 @@ def test_nothing_of_funkys_is_on_the_screens():
 
 def test_every_page_knows_its_workspace():
     """Each page that shows a workspace's data is wrapped in it, so a tab left open never turns into another's."""
-    outside = {"app/page.tsx", "app/signin/page.tsx", "app/admin/page.tsx"}
+    outside = {"app/page.tsx", "app/signin/page.tsx"}
+    outside |= {f"app/admin/{p}page.tsx" for p in ("", "costs/", "errors/", "server/")}  # the platform admin's
     web = ROOT / "web"
     pages = {str(p.relative_to(web)): p.read_text() for p in (web / "app").rglob("page.tsx")}
     assert outside <= set(pages)

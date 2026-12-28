@@ -34,6 +34,17 @@ export const KIND_LABEL: Record<MockupKind, string> = { murals: "Mural", pattern
 // and without a zone the two disagree under British Summer Time (an hour apart, and React reports a mismatch).
 export const TIME_ZONE = "Europe/London";
 
+// "gemini-3-6-flash" → "Gemini 3.6 Flash", "nano-banana-2-1" → "Nano Banana 2.1", "sam-3" → "SAM 3"
+export function modelName(id: string): string {
+  const words: string[] = [];
+  for (const w of id.split("-")) {
+    const last = words.at(-1);
+    if (/^\d+$/.test(w) && last && /^\d+(\.\d+)*$/.test(last)) words[words.length - 1] = `${last}.${w}`;
+    else words.push(w === "sam" ? "SAM" : w.charAt(0).toUpperCase() + w.slice(1));
+  }
+  return words.join(" ");
+}
+
 export function fileName(name: string): string {
   return name.split("/").pop() ?? name;
 }

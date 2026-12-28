@@ -4,7 +4,7 @@
 import { cookies } from "next/headers";
 import { act } from "@/lib/act";
 import { apiRaw, detailOf, OPEN_COOKIE, refusalOf, wayOut } from "@/lib/api";
-import type { ActionResult, Me } from "@/lib/types";
+import type { ActionResult, GuidePlatform, Me } from "@/lib/types";
 
 const one = (tag: string) => `/admin/workspaces/${encodeURIComponent(tag)}`;
 
@@ -22,6 +22,24 @@ export async function addMember(tag: string, email: string): Promise<ActionResul
 
 export async function removeMember(tag: string, email: string): Promise<ActionResult> {
   return act(`${one(tag)}/members/${encodeURIComponent(email)}`, { method: "DELETE", tab: null });
+}
+
+// What it may spend on AI in a month, in dollars; null: no limit.
+export async function setCap(tag: string, usd: number | null): Promise<ActionResult> {
+  return act(`${one(tag)}/cap`, { method: "PUT", tab: null, body: { usd } });
+}
+
+export async function setPaused(tag: string, paused: boolean): Promise<ActionResult> {
+  return act(`${one(tag)}/pause`, { method: "PUT", tab: null, body: { paused } });
+}
+
+export async function removeGuide(tag: string, platform: GuidePlatform): Promise<ActionResult> {
+  return act(`${one(tag)}/guides/${platform}`, { method: "DELETE", tab: null });
+}
+
+// The server's own errors that /admin › Errors has shown.
+export async function markErrorsSeen(ids: number[]): Promise<ActionResult> {
+  return act("/admin/errors/seen", { tab: null, body: { ids } });
 }
 
 // Open a workspace in this browser: kept in a cookie, which the API heeds from a platform admin alone. The browser

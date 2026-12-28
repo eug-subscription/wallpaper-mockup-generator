@@ -1,6 +1,7 @@
 "use client";
-// The bell in the top bar (owner, 10 Dec 2026: "just show errors inside of the app"): what went wrong (api/alerts.py),
-// with a count of the unread. Opening it lists them, newest first, and marks the ones it shows read.
+// The bell in the top bar (owner, 10 Dec 2026: "just show errors inside of the app"): what went wrong in the workspace
+// (api/alerts.py), in plain words, with a count of the unread. Opening it lists them, newest first, and marks the ones it
+// shows read. The technical detail is on /admin.
 import { Bell } from "@gravity-ui/icons";
 import { Badge, Button, Drawer, Spinner, Tooltip } from "@heroui/react";
 import Link from "next/link";
@@ -147,14 +148,6 @@ function Row({ alert: a, onFollow }: { alert: AlertItem; onFollow: () => void })
           )}
         </div>
         {a.message && <p className="text-xs break-words text-muted">{a.message}</p>}
-        {a.detail && (
-          <details className="text-xs">
-            <summary className="cursor-(--cursor-interactive) text-muted hover:text-foreground">Details</summary>
-            <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-surface p-2 text-[11px] leading-snug whitespace-pre-wrap">
-              {a.detail}
-            </pre>
-          </details>
-        )}
       </div>
     </li>
   );

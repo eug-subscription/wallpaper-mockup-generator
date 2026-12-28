@@ -350,6 +350,17 @@ export function DetailView({ m, place }: { m: MockupDetail; place: Place }) {
             </Card.Content>
           </Card>
 
+          {m.stopped && !busy && (
+            <Card>
+              <Card.Header>
+                <Card.Title>{m.state === "new" ? "Not prepared" : "Not prepared again"}</Card.Title>
+                <Card.Description>
+                  It was stopped before anything changed, as {m.stopped}.{" "}
+                  {m.state !== "new" && "The room is as it was before."}
+                </Card.Description>
+              </Card.Header>
+            </Card>
+          )}
           {m.state === "failed" && m.error && (
             <Card>
               <Card.Header>

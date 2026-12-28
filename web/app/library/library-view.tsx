@@ -75,7 +75,8 @@ function syncText({ status, result: c }: SyncAnswer): string {
     c.removed && `${c.removed} removed`,
   ].filter(Boolean);
   const queued = c.queued ? ` ${plural(c.queued, "photo")} queued to prepare.` : "";
-  return `Drive checked just now: ${found.length ? found.join(", ") : "no changes"}.${queued}`;
+  const waiting = c.over_budget ? ` ${plural(c.over_budget, "photo")} not prepared: this month’s AI budget is used up.` : "";
+  return `Drive checked just now: ${found.length ? found.join(", ") : "no changes"}.${queued}${waiting}`;
 }
 
 export function LibraryView({
@@ -328,9 +329,11 @@ function Picture({ m, href }: { m: MockupSummary; href: string }) {
   );
 }
 
-// Under the title: why it failed, your reason for excluding it, what keeps it out of use (in red), or else why it
-// needs a fix or was excluded. Notes such as "Ceiling out of frame" stay on the mockup's page.
+// Under the title: why it wasn't prepared again just now, why it failed, your reason for excluding it, what keeps it out
+// of use (in red), or else why it needs a fix or was excluded. Notes such as "Ceiling out of frame" stay on the mockup's
+// page.
 function cardNote(m: MockupSummary): { text: string; danger?: boolean } | null {
+  if (m.stopped) return { text: `Not prepared again: ${m.stopped}.` };
   if (m.state === "failed") return m.error ? { text: m.error, danger: true } : null;
   if (m.excluded_by_admin) return m.exclude_reason ? { text: m.exclude_reason } : null;
   const blocking = m.issues.filter((i) => BLOCKING.has(i));
@@ -455,9 +458,12 @@ function PhotoCard({
     <Card className="gap-0 overflow-hidden p-0">
       <Picture m={m} href={href} />
       <div className="flex items-center justify-between gap-3 p-4">
-        <span className="truncate text-sm text-muted" title={m.name}>
-          {fileName(m.name)}
-        </span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="truncate text-sm text-muted" title={m.name}>
+            {fileName(m.name)}
+          </span>
+          {m.stopped && <span className="text-xs text-muted">Not prepared: {m.stopped}.</span>}
+        </div>
         <Button size="sm" variant="secondary" isPending={pending} onPress={onPrepare}>
           Prepare
         </Button>

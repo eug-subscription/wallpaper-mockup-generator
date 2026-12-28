@@ -1,13 +1,13 @@
-// The platform admin's page (WORKSPACES_PLAN.md, "Admin page"): every workspace with its members and how far its setting
-// up has got. For anyone else it isn't there. Costs, errors, pausing and the spending cap come with step 3.
+// The platform admin's first page (WORKSPACES_PLAN.md, "Admin page"): every workspace with its members, how far its
+// setting up has got, and what it spends. For anyone else it isn't there.
 import { Spinner } from "@heroui/react";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
 import type { AdminWorkspace, Me } from "@/lib/types";
 import { AdminView } from "./admin-view";
+import { adminApi, AdminShell } from "./shell";
 
 export const metadata: Metadata = { title: "Workspaces · Mockup Generator" };
 
@@ -23,10 +23,11 @@ async function AdminData() {
   await connection();
   const [me, { workspaces }] = await Promise.all([
     api<Me>("/me"),
-    api<{ workspaces: AdminWorkspace[] }>("/admin/workspaces").catch((e) => {
-      if (e instanceof ApiError && e.status === 404) notFound();
-      throw e;
-    }),
+    adminApi<{ workspaces: AdminWorkspace[] }>("/admin/workspaces"),
   ]);
-  return <AdminView workspaces={workspaces} open={me.workspace?.tag ?? null} />;
+  return (
+    <AdminShell tab="workspaces">
+      <AdminView workspaces={workspaces} open={me.workspace?.tag ?? null} />
+    </AdminShell>
+  );
 }

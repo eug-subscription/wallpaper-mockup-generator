@@ -5,7 +5,6 @@ import { NumberField } from "@heroui/react";
 import { Segment } from "@heroui-pro/react";
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { when } from "@/lib/product-display";
 import { settle } from "@/lib/settle";
 import { useTab } from "@/lib/tab";
 import type { About, AppSettings, ExportFormat } from "@/lib/types";
@@ -16,26 +15,6 @@ import { Section } from "./section";
 const cm = (inches: number) => `${Math.round(inches * 2.54)} cm`;
 const px = ([w, h]: [number, number]) => `${w} × ${h}`;
 
-// with a no-break space, so a size never wraps between its number and unit
-function bytes(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}\u00a0GB`;
-  if (n >= 1e6) return `${Math.round(n / 1e6)}\u00a0MB`;
-  return `${Math.max(1, Math.round(n / 1e3))}\u00a0KB`;
-}
-
-// "gemini-3-6-flash" → "Gemini 3.6 Flash", "nano-banana-2-1" → "Nano Banana 2.1", "sam-3" → "SAM 3"
-function model(id: string): string {
-  const words: string[] = [];
-  for (const w of id.split("-")) {
-    const last = words.at(-1);
-    if (/^\d+$/.test(w) && last && /^\d+(\.\d+)*$/.test(last)) words[words.length - 1] = `${last}.${w}`;
-    else words.push(w === "sam" ? "SAM" : w.charAt(0).toUpperCase() + w.slice(1));
-  }
-  return words.join(" ");
-}
-
-const PROVIDER: Record<string, string> = { kie: "kie.ai", google: "Google" };
-
 // What each need of the slot plan means, under its label (HANDOVER §6.3)
 const SLOT_NOTES: Record<string, string> = {
   wide: "Slot 1 is the best match, cropped landscape for Etsy’s first photo; slot 2 is another room type.",
@@ -44,14 +23,7 @@ const SLOT_NOTES: Record<string, string> = {
 };
 
 export function SettingsView({ settings, about }: { settings: AppSettings; about: About }) {
-  const { version, ai, disk, exports: ex } = about;
-  const chat = (models: string[]) =>
-    [PROVIDER[ai.provider] ?? ai.provider, ...models.slice(1).map((m) => `then ${model(m)} if it fails`)].join(" · ");
-  const used = Object.values(disk.folders).reduce((a, b) => a + b, 0);
-  const folders = Object.entries(disk.folders)
-    .filter(([, n]) => n > 0)
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, n]) => `${name.charAt(0).toUpperCase()}${name.slice(1).replaceAll("_", " ")} ${bytes(n)}`);
+  const ex = about.exports;
 
   // the slot plan by need, in order: slots 1 and 2 are both wide rooms
   const plan: { need: string; label: string; slots: number[] }[] = [];
@@ -121,45 +93,6 @@ export function SettingsView({ settings, about }: { settings: AppSettings; about
             />
           )),
         )}
-      </Section>
-
-      <Section title="System">
-        {rows([
-          <Row
-            key="version"
-            title="Live version"
-            description={
-              version.commit
-                ? `Running since ${when(version.started_at)}`
-                : "The server can’t read which commit it runs."
-            }
-          >
-            {version.commit && <code className="font-mono">{version.commit.slice(0, 7)}</code>}
-          </Row>,
-          <Row
-            key="vision"
-            title="Describing and matching"
-            description={chat(ai.vision)}
-          >
-            {ai.vision[0] && model(ai.vision[0])}
-          </Row>,
-          <Row key="copy" title="Writing the Shopify text" description={chat(ai.copy)}>
-            {ai.copy[0] && model(ai.copy[0])}
-          </Row>,
-          <Row
-            key="image"
-            title="Room edits"
-            description={`${PROVIDER[ai.provider] ?? ai.provider} · clean walls, upscales and wall masks`}
-          >
-            {model(ai.image)}
-          </Row>,
-          <Row key="masks" title="Finding walls, people and pets" description="fal.ai">
-            {model(ai.masks.split("/")[1] ?? ai.masks)}
-          </Row>,
-          <Row key="disk" title="Disk space" description={`The app uses ${bytes(used)}: ${folders.join(" · ")}`}>
-            {bytes(disk.free)} free
-          </Row>,
-        ])}
       </Section>
     </>
   );
