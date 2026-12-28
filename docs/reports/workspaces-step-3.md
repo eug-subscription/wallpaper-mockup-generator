@@ -66,7 +66,7 @@ All are in the plan under step 3. The ones you may want to change:
 - **Some errors on a room's or product's own page are still technical** (such as "AIError: …"). Only the bell is in plain words, as planned.
 
 ## After going live: disk space
-39.6 of 80.3 GB were free on 28 Dec 2026, enough for Funky's remaining photos or a new shop's 200, not both. Each prepared room's edited photos were saved twice: in its own record, which it's prepared again from, and in the cache. **They're now saved once** (built, not live yet), about 47 MB less a room, and the copies already in the cache are cleared by hand on the server. The cost: a photo that leaves the library and comes back is paid for again, about $0.15.
+39.6 of 80.3 GB were free on 28 Dec 2026, enough for Funky's remaining photos or a new shop's 200, not both. Each prepared room's edited photos were saved twice: in its own record, which it's prepared again from, and in the cache. **They're saved once** since 10:50 that day (`30705ed`), about 47 MB less a room, and the copies already in the cache are cleared by hand on the server. The cost: a photo that leaves the library and comes back is paid for again, about $0.15.
 
 ## Next: step 4
 The first new workspace, about half a day of my time. Before it:
