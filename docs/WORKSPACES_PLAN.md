@@ -229,15 +229,15 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 - **Done when:** a test workspace goes from empty, through Settings, to an approved room and a product in review, locally (no Save on localhost: local Drive is real), and sees nothing of Funky's.
 
 ### Step 3: costs, errors and the rest of the admin page (about 1 day)
-**Built 28 Dec 2026** ([report](reports/workspaces-step-3.md)); not live yet. Where it differs from the text below, or adds to it:
+**Built 28 Dec 2026** ([report](reports/workspaces-step-3.md); [review](reports/workspaces-step-3-review-2026-12-28.md), every point fixed); not live yet. Where it differs from the text below, or adds to it:
 - **Prepare again on a prepared room, and the fixes, count as free**, as an engine update does: none is refused at the cap, and each stops at the first paid call it would need. Only a fix that changes where the paper goes is refused when it's asked for.
 - **What a pause stops:** the sync, preparations, picks, background texts, and a Save that hasn't started (the product goes back to review, and says so). Renders and Swap previews already asked for are still made, as they're free and go nowhere. A platform admin looking at a paused workspace can't start any of these either, but New product, Prepare and Save say why.
 - **A pick stopped by the cap or a pause** shows as failed on its product, with the reason and Try again, and has an alert of its own.
 - **Alt texts written in the background** for older rooms wait when the cap is reached, as no one is waiting for them. Save writes what's missing.
 - **A room is described before its new files go in**, so that one stopped at that point really is as it was.
 - **A red dot on the workspace switch** says there are new errors that no workspace caused, as the bell no longer shows them (low disk space, for one).
-- **Error messages under the bell are in plain words**, worked out from the error; an API error names the part of the app and links to its product or mockup.
-- **Funky's measuring-guide templates are its own now:** the start no longer copies them over from the code, so one uploaded on `/admin` stays.
+- **Error messages under the bell are in plain words**, worked out from the error, and one the app doesn't know is only said to be unexpected; an API error names the part of the app and links to its product or mockup.
+- **Funky's measuring-guide templates are its own now:** the start no longer copies them over from the code, so one uploaded on `/admin` stays. With a template removed, products already saved still show the guide that's in Drive.
 - **The number of workers is still `WORKERS`** on Elestio (2): one of them takes only short jobs. Nothing to change there.
 
 - Costs and the bell per workspace. kie.ai's balance, disk space, the live version, the AI models and errors no workspace caused move to `/admin`, and out of the API's answers to workspaces.

@@ -1,19 +1,31 @@
 """Errors under the bell (api/alerts.py): counting repeats, failed jobs from RQ's registries, stuck products, low
 disk, the API's own 500s, and the endpoints the web app reads. On SQLite; RQ is stood in for."""
 
+import traceback
+import zlib
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import cv2
+import httpx
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from rq.registry import FailedJobRegistry
 from rq.results import Result
+from rq.timeouts import JobTimeoutException
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
 from api import about, admin, alerts, choose, products
 from api import db as dbmod
+from api.drive_write import DriveWriteError
 from api.main import app
 from api.models import Alert, Product, Render
+from engine.ai import AIError, AIUnavailable
+from engine.ai.base import UNAVAILABLE
+from engine.prep.segment import SegmentError
 from tests.database import OPEN, OWNER
 from tests.test_library import TOKEN, env  # noqa: F401 - env is a fixture
 
@@ -182,9 +194,26 @@ def test_a_job_that_failed_before_but_not_this_time_is_not_told(monkeypatch, sin
         assert alerts.failed_jobs(db, None) == (0, [])
 
 
+def failing(error: Exception | Callable) -> str:
+    """A job's error as RQ keeps it (rq.job_lifecycle): raised for real, so its words and lines are the real ones."""
+    try:
+        if isinstance(error, Exception):
+            raise error
+        error()
+    except Exception as e:  # noqa: BLE001 - whatever it raises
+        return "".join(traceback.format_exception(type(e), e, e.__traceback__))
+    raise AssertionError("it didn't fail")
+
+
+def all_models_down():
+    try:
+        raise AIError("chat failed on every model: gemini-a: kie: code 500")
+    except AIError as e:
+        raise AIUnavailable(UNAVAILABLE) from e
+
+
 def test_the_ai_service_being_down_is_told_in_plain_words(monkeypatch):
-    trace = "AIError: chat failed on every model: gemini-a: kie: code 500\n\nengine.ai.base.AIUnavailable: "
-    trace += "The AI service is temporarily unavailable\n"
+    trace = failing(all_models_down)
     fake_rq(monkeypatch, {"prepare": [job("prepare-7", "worker.jobs.prepare", (7,), trace)]})
     with dbmod.every_workspace("watch") as db:
         assert alerts.failed_jobs(db, None) == (1, [])
@@ -472,38 +501,66 @@ def test_an_api_error_links_to_what_it_was_about(client, monkeypatch):
     assert (a["title"], a["link"]) == ("Something went wrong with a product", f"/products/{number}")
 
 
-FOLDER = "Client error '404 Not Found' for url 'https://www.googleapis.com/drive/v3/files?q=x'"
+def drive_answers(status: int) -> Callable:
+    """Drive's answer to the listing of a folder, as api/drive.py raises it: httpx adds a line with a link to docs."""
+    asked = httpx.Request("GET", "https://www.googleapis.com/drive/v3/files?q=x")
+    return httpx.Response(status, request=asked).raise_for_status
+
+
 CREDITS = "chat failed on every model: gemini-4: kie /chat: HTTP 200 code 402: no credits"
+ANSWERED = "Google Drive answered with an error. Try again in a few minutes."
 
 
 @pytest.mark.parametrize(
     ("job", "error", "said"),
     [
-        ("prepare", "httpx.ReadTimeout: timed out", alerts.NO_ANSWER),
-        ("prepare", "engine.ai.base.AIUnavailable: The AI service is down", "The AI service is down"),
-        ("prepare", f"engine.ai.base.AIError: {CREDITS}", alerts.AI_FAILED),  # says how the shared account is
-        ("prepare", "engine.prep.segment.SegmentError: fal sam-3: HTTP 403", alerts.AI_FAILED),
-        ("prepare", "LookupError: the mockup has left the library", "the mockup has left the library"),
-        ("prepare", "ValueError: cannot reshape array of size 3", alerts.UNSURE),
-        ("prepare", "Work-horse terminated unexpectedly; waitpid returned 9", alerts.STOPPED),
-        ("prepare", "", alerts.STOPPED),
-        ("render_slot", "rq.timeouts.JobTimeoutException: Task exceeded maximum timeout value", alerts.TOO_LONG),
-        ("save_product", "api.drive_write.DriveWriteError: Drive answered 403", "Drive answered 403"),
-        ("sync_drive", f"httpx.HTTPStatusError: {FOLDER}", alerts.NOT_SHARED),
-        (
-            "prepare",
-            f"httpx.HTTPStatusError: {FOLDER}",
-            "Google Drive answered with an error. Try again in a few minutes.",
-        ),
+        ("prepare", httpx.ReadTimeout("timed out"), alerts.NO_ANSWER),
+        ("prepare", httpx.ReadTimeout(""), alerts.NO_ANSWER),  # the name alone, with no message
+        ("prepare", TimeoutError(), alerts.NO_ANSWER),
+        ("prepare", MemoryError(), alerts.UNSURE),
+        ("prepare", LookupError(), alerts.UNSURE),  # its own words are for people, but it has none
+        ("prepare", lambda: np.zeros((10**9, 10**6)), alerts.UNSURE),  # numpy's _ArrayMemoryError
+        ("render_slot", lambda: cv2.resize(np.zeros((0, 0, 3), np.uint8), (5, 5)), alerts.UNSURE),  # cv2.error
+        ("prepare", lambda: zlib.decompress(b"no"), alerts.UNSURE),  # zlib.error
+        ("prepare", ValueError("cannot reshape array of size 3\ninto shape (2, 2)"), alerts.UNSURE),
+        ("prepare", all_models_down, UNAVAILABLE),
+        ("prepare", AIUnavailable("kie /jobs: HTTP 500 code 500: busy (after 3 attempts)"), UNAVAILABLE),
+        ("prepare", AIError(CREDITS), alerts.AI_FAILED),  # says how the shared account is
+        ("prepare", AIError(f"{CREDITS}\nask for more"), alerts.AI_FAILED),
+        ("prepare", SegmentError("fal sam-3: HTTP 403"), alerts.AI_FAILED),
+        ("prepare", LookupError("the mockup has left the library"), "the mockup has left the library"),
+        ("render_slot", JobTimeoutException("Task exceeded maximum timeout value"), alerts.TOO_LONG),
+        ("save_product", DriveWriteError("Drive answered 403"), "Drive answered 403"),
+        ("sync_drive", drive_answers(404), alerts.NOT_SHARED),
+        ("sync_drive", drive_answers(403), alerts.NOT_SHARED),
+        ("sync_drive", drive_answers(500), ANSWERED),
+        ("prepare", drive_answers(404), ANSWERED),
         (
             "sync_drive",
-            f"sqlalchemy.exc.OperationalError: (x) server closed the connection\n{LINK}",
-            "The database connection dropped",
+            OperationalError("SELECT 1", {}, Exception("server closed the connection\n\tThis probably means")),
+            alerts.DB_LOST,
         ),
+        # RQ's own notes, which are no traceback
+        ("prepare", "Work-horse terminated unexpectedly; waitpid returned 9", alerts.STOPPED),
+        (
+            "prepare",
+            f"Moved to {FailedJobRegistry.__name__}, due to AbandonedJobError, at 2026-12-28 10:00:00",
+            alerts.STOPPED,
+        ),
+        ("prepare", "", alerts.STOPPED),
+        ("prepare", "For more information check: https://example.com/404", alerts.UNSURE),  # one told before 28 Dec
     ],
 )
 def test_the_bell_says_it_in_plain_words(job, error, said):
+    exc = error if isinstance(error, str) else failing(error)
     with dbmod.session(1) as db:
-        a = alerts.record(db, 1, "job", f"job:{job}(7):{error}", "It failed", alerts.job_message(error), error)
+        a = alerts.record(db, 1, "job", f"job:{job}(7):{exc}", "It failed", alerts.job_message(exc), exc)
         assert alerts.plain(a) == ("It failed", said)
-        assert alerts.in_full(a)["message"] == alerts.job_message(error)
+        assert alerts.in_full(a)["message"] == alerts.job_message(exc)
+
+
+def test_the_admin_sees_the_line_that_names_the_error():
+    said = "httpx.HTTPStatusError: Client error '404 Not Found' for url 'https://www.googleapis.com/drive/v3/files?q=x'"
+    assert alerts.job_message(failing(drive_answers(404))) == said
+    assert alerts.job_message(failing(ValueError("one\ntwo"))) == "ValueError: one"
+    assert alerts.job_message(failing(TimeoutError())) == "TimeoutError"

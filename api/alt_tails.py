@@ -23,6 +23,7 @@ from zipfile import BadZipFile
 
 from sqlalchemy import select
 
+from api import limits
 from api.db import session
 from api.models import Mockup, Render
 from api.shopify_text import TAIL_PROMPT, alt_tail, plain_tail
@@ -177,24 +178,32 @@ def tails(
 def backfill(ws: int, data_dir: Path, provider: Callable) -> int:
     """Describe the workspace's every approved room that has no endings yet (prepared before they existed), so that no
     Save waits for it. Returns how many were done; one that fails is left for later and the run fails at the end, so it
-    shows."""
+    shows. Once the provider refuses a call for the spending cap or a pause (limits.gate), the rest are left for later
+    too, which is no failure."""
     with session(ws) as db:
         rooms = [m for m in db.scalars(select(Mockup).order_by(Mockup.id)) if m.selectable]
     rooms = [m for m in rooms if "shopify_crops" not in (m.descriptor_json or {})]
     if not rooms:
         return 0
-    ai, failed = provider(), []
+    ai, failed, left = provider(), [], []
 
     def one(m: Mockup) -> None:
+        if left:
+            left.append(m.number)
+            return
         try:
             describe_and_keep(ws, ai, data_dir, m)
+        except limits.Stopped as e:
+            log.info("the Shopify squares of room %s are left for later (%s)", m.id, e.why)
+            left.append(m.number)
         except (AIError, *UNREADABLE) as e:
             log.warning("describing the Shopify squares of room %s failed: %s", m.id, e)
             failed.append(m.number)
 
     with ThreadPoolExecutor(AT_ONCE // 2) as ex:  # two squares each
         list(ex.map(one, rooms))
-    log.info("described the Shopify squares of %d rooms", len(rooms) - len(failed))
+    done = len(rooms) - len(failed) - len(left)
+    log.info("described the Shopify squares of %d rooms, %d left for later", done, len(left))
     if failed:
         raise AIError(f"couldn't describe the Shopify squares of {len(failed)} of {len(rooms)} rooms: {sorted(failed)}")
-    return len(rooms)
+    return done

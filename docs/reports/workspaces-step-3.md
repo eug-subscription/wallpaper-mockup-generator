@@ -21,12 +21,14 @@
 ## Numbers
 | Check | Result |
 |---|---|
-| All Python tests, on SQLite | 697 of 697 (632 before) |
-| Those that use a database, on Postgres 18 | 412 of 412 |
+| All Python tests, on SQLite | 716 of 716 (632 before step 3) |
+| Those that use a database, on Postgres 18 | 431 of 431 |
 | API routes with a two-workspace test | 75 of 75 |
 | Type check, lint, production build | clean |
 
 AI spend: none. Nothing reached your Drive, Shopify, kie.ai or fal.ai.
+
+**Reviewed the same day** ([review](workspaces-step-3-review-2026-12-28.md)): four points, all fixed, each with a test. Checking them turned up a worse one: with a library folder no longer shared, the bell showed a link to Mozilla's docs. It now says the app can't read the folder.
 
 **The plan's "done when", tried with the real queue and workers:**
 
@@ -49,7 +51,7 @@ The pause was tried the same way, and a phone with the dark theme. The worker wa
 3. **Each workspace's monthly limit, or none,** set on `/admin` once it's live. Preparing a photo is about $0.15, so a 200-photo library is about $30.
 
 ## Going live
-Make a backup on Elestio first (**Back up now**), as before. Then I push to `main`. The gate took about 18 minutes last time, and there are 65 more tests.
+Make a backup on Elestio first (**Back up now**), as before. Then I push to `main`. The gate took about 18 minutes last time, and there are 84 more tests.
 
 **The way back:** with no jobs queued, the database first (`alembic downgrade 0010`), then the last good version as a new commit.
 

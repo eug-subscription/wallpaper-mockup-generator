@@ -23,12 +23,13 @@ from redis import Redis
 from rq.job import Job
 from rq.registry import FailedJobRegistry
 from rq.results import Result
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from api.models import FUNKY, Alert, Mockup, Product, Render, now
 from api.settings import get_settings
 from api.storage import without_folders
+from engine.ai.base import UNAVAILABLE
 
 REPEAT_WINDOW = timedelta(hours=1)
 STUCK_AFTER = timedelta(minutes=30)
@@ -49,9 +50,14 @@ NO_CALLBACK = ("Work-horse terminated unexpectedly", "Job was stuck in intermedi
 # how psycopg words a connection lost while in use, and one it couldn't make
 DB_DROPPED = ("server closed the connection", "terminating connection", "connection is lost", "SSL SYSCALL error")
 DB_NO_CONNECTION = ("connection failed", "failed to resolve host", "connection timeout expired")
+# RQ's note on a job no worker was running any more, after a restart say; it runs the failure callback itself
+ABANDONED = "Moved to FailedJobRegistry"
 
 # --- in the shop's words ---
-RAISED = re.compile(r"^(?:[A-Za-z_]\w*\.)*([A-Z]\w*): (.*)$", re.S)  # "httpx.ReadTimeout: timed out"
+# "httpx.ReadTimeout: timed out", "cv2.error: …", or the name alone when the error said nothing ("TimeoutError")
+RAISED = re.compile(r"^(?:\w+\.)*(\w+)(?:: (.*))?$", re.S)
+NO_DATABASE, DB_LOST = "Couldn't connect to the database", "The database connection dropped"
+IN_PLAIN_WORDS = (NO_DATABASE, DB_LOST, UNAVAILABLE)  # what job_message says instead of an error
 # errors whose own words are for people to read
 WORDED = {
     "DriveWriteError",
@@ -60,7 +66,6 @@ WORDED = {
     "ProductError",
     "ShopifyError",
     "ShopifyUnavailable",
-    "AIUnavailable",
 }
 NO_ANSWER = "A service the app uses didn't answer in time. Try again in a few minutes."
 UNSURE = "Something unexpected went wrong. If it happens again, tell your admin: they can see the details."
@@ -151,19 +156,25 @@ def last_line(text: str) -> str:
     return lines[-1] if lines else ""
 
 
+def error_line(exc: str) -> str:
+    """The line of a traceback that names the error: the first after its last frame, as frames are indented. The last
+    line isn't always it: httpx and SQLAlchemy end their errors with a link to docs (27 and 28 Dec 2026). What isn't a
+    traceback, such as RQ's own notes, is one line."""
+    _, traceback, after = (exc or "").rpartition("Traceback (most recent call last):\n")
+    lines = (line.strip() for line in after.splitlines() if traceback and line.strip() and not line[0].isspace())
+    return next(lines, "") or last_line(exc)
+
+
 def job_message(exc: str) -> str:
-    """What the bell says went wrong: the error's last line, in plain words where it has them. SQLAlchemy ends every
-    database error with a link to its docs, so there it's the line that names the error (27 Dec 2026)."""
-    line = last_line(exc)
-    if line.startswith("(Background on this error at:"):
-        named = [s.strip() for s in exc.splitlines() if s.startswith("sqlalchemy.exc.")]
-        line = named[-1].removeprefix("sqlalchemy.exc.") if named else line
-        if line.startswith("OperationalError:"):
-            if any(words in line for words in DB_NO_CONNECTION):
-                return "Couldn't connect to the database"
-            if any(words in line for words in DB_DROPPED):
-                return "The database connection dropped"
-    return line.removeprefix("engine.ai.base.AIUnavailable: ") or "Stopped"  # already plain words
+    """What went wrong with a job, as /admin shows it: the line that names the error, or plain words for the AI service
+    or the database being down."""
+    line = error_line(exc).removeprefix("sqlalchemy.exc.")
+    if line.startswith("OperationalError:"):
+        if any(words in line for words in DB_NO_CONNECTION):
+            return NO_DATABASE
+        if any(words in line for words in DB_DROPPED):
+            return DB_LOST
+    return UNAVAILABLE if line.endswith(f"AIUnavailable: {UNAVAILABLE}") else line or "Stopped"
 
 
 def _product(db: Session, product_id: int | None, number: int | None = None) -> tuple[str, str | None]:
@@ -316,21 +327,23 @@ def watch(db: Session, connection: Redis, data_dir: Path) -> dict:
 
 def plain(a: Alert) -> tuple[str, str]:
     """An alert's title and message in the shop's words. What it can do about it comes first; the error as it was raised
-    is for the platform admin."""
+    is for the platform admin, so one that isn't known here is only said to be unexpected."""
     if a.kind == "api":  # "Server error on POST /products/{number}/save"
         place = a.title.rpartition(" /")[2].split("/")[0]
         return f"Something went wrong {PLACES.get(place, 'in the app')}", UNSURE
     message = a.message.split("\n")[0]
     if a.kind != "job":  # it was written for the bell
         return a.title, message
-    if message == "Stopped" or message.startswith(NO_CALLBACK):
+    if message == "Stopped" or message.startswith((*NO_CALLBACK, ABANDONED)):
         return a.title, STOPPED
-    raised = RAISED.match(message)
-    if raised is None:  # in plain words already (job_message)
+    if message in IN_PLAIN_WORDS:
         return a.title, message
-    name, said = raised[1], raised[2]
-    if name in WORDED:
+    raised = RAISED.match(message)
+    name, said = (raised[1], raised[2] or "") if raised else ("", "")
+    if name in WORDED and said:
         return a.title, said
+    if name == "AIUnavailable":  # with what kie.ai answered
+        return a.title, UNAVAILABLE
     if name == "HTTPStatusError" and "googleapis.com" in said:
         unreadable = "sync_drive" in a.key and re.search(r"'40[34]\b", said)
         return a.title, NOT_SHARED if unreadable else "Google Drive answered with an error. Try again in a few minutes."
@@ -341,6 +354,16 @@ def plain(a: Alert) -> tuple[str, str]:
     if name.endswith(("Timeout", "TimeoutError", "TimeoutException", "ConnectError", "ReadError", "ProtocolError")):
         return a.title, NO_ANSWER
     return a.title, UNSURE
+
+
+# When an alert was last news. One that goes on once it's read (`tell`: new photos waiting at the cap, every 15 minutes)
+# stays where it was read, rather than going back above what's newer.
+NEWS_AT = case((Alert.seen_at < Alert.last_at, Alert.seen_at), else_=Alert.last_at)
+
+
+def news_at(a: Alert) -> datetime:
+    """NEWS_AT of one that's loaded."""
+    return a.seen_at if a.seen_at is not None and _utc(a.seen_at) < _utc(a.last_at) else a.last_at
 
 
 def row(a: Alert) -> dict[str, Any]:
@@ -355,7 +378,7 @@ def row(a: Alert) -> dict[str, Any]:
         "link": a.link,
         "count": a.count,
         "first_at": a.first_at.isoformat(),
-        "last_at": a.last_at.isoformat(),
+        "last_at": news_at(a).isoformat(),
         "seen": a.seen_at is not None,
     }
 
@@ -368,7 +391,7 @@ def in_full(a: Alert) -> dict[str, Any]:
 
 
 def newest(db: Session, limit: int, *whose) -> list[Alert]:
-    return list(db.scalars(select(Alert).where(*whose).order_by(Alert.last_at.desc(), Alert.id.desc()).limit(limit)))
+    return list(db.scalars(select(Alert).where(*whose).order_by(NEWS_AT.desc(), Alert.id.desc()).limit(limit)))
 
 
 def unread(db: Session, *whose) -> int:

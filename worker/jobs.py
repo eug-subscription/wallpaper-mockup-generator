@@ -328,10 +328,12 @@ def describe_squares(ws: int, product_id: int) -> int:
 @of_workspace
 def describe_rooms(ws: int) -> int:
     """The alt-text endings of the workspace's approved rooms prepared before they existed (queue `ai`; asked for as
-    the API starts). No one is waiting for these, so they're left for the next start when the cap is reached."""
+    the API starts). No one is waiting for these, so they're left for the next start when the cap is reached, before the
+    first or between two."""
     if limits.blocked(ws):
         return 0
-    return alt_tails.backfill(ws, get_settings().data_dir, partial(copy_provider, ws, meter(ws, "prepare")))
+    ai = partial(copy_provider, ws, meter(ws, "prepare"), allow=limits.gate(ws))
+    return alt_tails.backfill(ws, get_settings().data_dir, ai)
 
 
 def on_select_failure(job, connection, exc_type, exc_value, tb) -> None:

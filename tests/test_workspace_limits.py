@@ -4,6 +4,7 @@ the worker kept for short jobs. With the two shops of tests/test_workspaces.py, 
 
 import json
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from types import SimpleNamespace
 
 import cv2
@@ -12,7 +13,7 @@ import pytest
 from redis import Redis
 from sqlalchemy import select
 
-from api import costs, library, limits, queue
+from api import alerts, alt_tails, costs, library, limits, queue
 from api import db as dbmod
 from api.models import AICall, Alert, AuditLog, Mockup, Product, Render, Workspace, now
 from api.storage import mockup_dir
@@ -28,6 +29,7 @@ from tests.test_workspaces import (
     QUEUED,
     ROUTES,
     TAGS,
+    Copy,
     Drive,
     Reader,
     built,  # noqa: F401 - a fixture
@@ -362,6 +364,44 @@ def test_new_photos_wait_quietly_at_the_cap(two):  # noqa: F811
     assert jobs.sync_drive(workspace=OTHER)["queued"] == 4  # by itself, once there's budget again
 
 
+def test_a_notice_thats_been_read_stays_where_it_was(two):  # noqa: F811
+    """It went back above newer errors at every Drive check, for the rest of the month."""
+    two.member.put("/settings", json={"auto_prepare": True})
+    limit(2)
+    on_drive("a", "b")
+    jobs.sync_drive(workspace=OTHER)
+    two.member.post("/alerts/seen", json={"ids": [a["id"] for a in two.member.get("/alerts").json()["alerts"]]})
+
+    def ago(minutes: int) -> datetime:
+        return now() - timedelta(minutes=minutes)
+
+    with dbmod.session(OTHER) as db:
+        notice = db.scalars(select(Alert).where(Alert.kind == "limit")).one()
+        notice.last_at, notice.seen_at = ago(50), ago(45)
+        alerts.record(db, OTHER, "stuck", "new", "A newer error", at=ago(10))
+
+    def listed() -> list[tuple]:
+        of_both = (
+            two.member.get("/alerts").json()["alerts"],
+            boss().get(f"/admin/errors?of={TAGS[OTHER]}").json()["errors"],
+        )
+        mine, admins = ([(a["title"], a["last_at"], a["seen"]) for a in some] for some in of_both)
+        assert mine == admins
+        return [a for a in mine if not a[0].startswith("secret")]
+
+    before = listed()
+    assert [title[:10] for title, *_ in before] == ["A newer er", "New photos"]
+    for _ in range(3):  # over an hour of them: it's still one notice, and still read
+        jobs.sync_drive(workspace=OTHER)
+        after = listed()
+        assert [a[0] for a in after] == [a[0] for a in before] and after[1][2] and len(told()) == 1
+        with dbmod.session(OTHER) as db:
+            notice = db.scalars(select(Alert).where(Alert.kind == "limit")).one()
+            assert now() - notice.last_at.replace(tzinfo=notice.last_at.tzinfo or UTC) < timedelta(minutes=1)
+            notice.last_at = ago(40)
+    assert after == listed()
+
+
 def older(*numbers: int) -> None:
     """These rooms were prepared by an engine before this one."""
     with dbmod.session(OTHER) as db:
@@ -484,6 +524,37 @@ def test_alt_texts_no_one_waits_for_are_left_at_the_cap(two):  # noqa: F811
     assert jobs.describe_rooms(workspace=OTHER) == 3
 
 
+@pytest.mark.parametrize("how", [limits.BUDGET, limits.PAUSED])
+def test_alt_texts_stop_between_rooms(two, monkeypatch, how):  # noqa: F811
+    """With the cap reached or a pause set while the job runs, the rooms left wait for the next start: no failure."""
+    limit(3)
+    answered, lock = [], Lock()
+
+    class Paid(Copy):
+        def __init__(self, allow):
+            self.allow = allow
+
+        def describe(self, *a, **kw):
+            self.allow()  # as engine/ai/kie.py asks before each paid call
+            with lock:
+                answered.append(1)
+                if len(answered) == 2:  # the first room's two squares
+                    spend(1) if how == limits.BUDGET else limit(3, paused=True)
+            return super().describe(*a, **kw)
+
+    def described() -> set[int]:
+        with dbmod.session(OTHER) as db:
+            return {m.number for m in db.scalars(select(Mockup)) if "shopify_crops" in (m.descriptor_json or {})}
+
+    monkeypatch.setattr(jobs, "copy_provider", lambda ws, meter, allow=None: Paid(allow))
+    monkeypatch.setattr(alt_tails, "AT_ONCE", 2)  # a room at a time
+    before = described()
+    assert jobs.describe_rooms(workspace=OTHER) == 1
+    assert len(answered) == 2 and len(described() - before) == 1
+    limit()
+    assert jobs.describe_rooms(workspace=OTHER) == 2 and len(answered) == 6
+
+
 def test_a_render_asked_for_before_a_pause_is_still_made(two):  # noqa: F811
     limit(paused=True)
     assert jobs.render_slot(two.id(Render, 1), 1, False, workspace=OTHER) == "done"
@@ -578,6 +649,37 @@ def test_a_guide_template_is_uploaded_and_taken_out(two):  # noqa: F811
     with dbmod.session(OTHER) as db:
         done = [(a.action, a.data_json) for a in db.scalars(select(AuditLog)) if a.action.startswith("guide.")]
     assert done == [*[("guide.set", {"platform": "shopify"})] * 2, ("guide.remove", {"platform": "shopify"})]
+
+
+def test_a_guide_in_drive_is_still_shown_without_its_template(two):  # noqa: F811
+    """Its card stayed on the product's page with a broken image."""
+    guide = lambda: two.member.get("/products/1/guide/etsy", params={"w": TAGS[OTHER]})  # noqa: E731
+    guides = lambda: two.member.get("/products/1").json()["guides"]  # noqa: E731
+    two.member.post("/products/1/approve-all")
+    two.member.post("/products/1/save")
+    run_queued()
+    assert guides() == {"etsy": True}
+    client(OWNER).delete(f"/admin/workspaces/{TAGS[OTHER]}/guides/etsy")
+    assert guides() == {"etsy": True}
+    shown = guide()  # never asked for before, so it's made from the file that went to Drive
+    assert shown.status_code == 200 and guide().content == shown.content
+    (sent,) = (two.data_dir / "exports" / str(two.id(Product, 1)) / "Etsy").glob("11-*")
+    image = lambda data: cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)  # noqa: E731
+    small = [cv2.resize(image(d), (200, 200), interpolation=cv2.INTER_AREA) for d in (shown.content, sent.read_bytes())]
+    off = np.abs(small[0].astype(float) - small[1]).mean()
+    assert off < 1, off
+    assert image(shown.content).shape[:2] == (1200, 1200)
+
+
+def test_a_guide_that_never_reached_drive_goes_with_its_template(two):  # noqa: F811
+    """Exported by a Save that then failed: its card said "Added when you save", and no Save would have."""
+    with dbmod.session(OTHER) as db:
+        record = {"name": "11-how-to-measure.webp", "drive_file_id": None}
+        db.get(Product, two.id(Product, 1)).guides_json = {"etsy": record}
+    assert two.member.get("/products/1").json()["guides"] == {"etsy": False}
+    client(OWNER).delete(f"/admin/workspaces/{TAGS[OTHER]}/guides/etsy")
+    assert two.member.get("/products/1").json()["guides"] is None
+    assert two.member.get("/products/1/guide/etsy", params={"w": TAGS[OTHER]}).status_code == 404
 
 
 HOLE = (*WALLS, (0, 0, 40, 40))

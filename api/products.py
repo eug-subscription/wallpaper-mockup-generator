@@ -261,17 +261,32 @@ def _guide(db: Session, p: Product, template: Path, design: np.ndarray, side: in
 
 def guide_preview(db: Session, data_dir: Path, product_id: int, platform: str) -> Path:
     """A shop's measuring guide for the product page, made on first request from the design's preview, and again once
-    its template has been replaced."""
+    its template has been replaced. With the template taken out since, the one in Drive is shown."""
     p = _product(db, product_id)
     _not_cleared(p)
     template = guide_template(data_dir, p.workspace_id, platform)
     if template is None:
-        raise LookupError("this shop has no measuring guide")
+        return _saved_guide(data_dir, p, platform)
     path = render_dir(data_dir, product_id) / f"guide-{platform}.jpg"
     if not path.is_file() or path.stat().st_mtime_ns < template.stat().st_mtime_ns:
         design = cv2.imread(str(design_preview(db, data_dir, product_id)))
         path.parent.mkdir(parents=True, exist_ok=True)
         _write_preview(path, _guide(db, p, template, design, GUIDE_PREVIEW_SIDE), quality=85)
+    return path
+
+
+def _saved_guide(data_dir: Path, p: Product, platform: str) -> Path:
+    """The same from the file Save sent to Drive, whose copy is kept as long as the product's images are."""
+    saved = p.guides_json.get(platform, {})
+    if not saved.get("drive_file_id"):
+        raise LookupError("this shop has no measuring guide")
+    path = render_dir(data_dir, p.id) / f"guide-{platform}-saved.jpg"
+    if not path.is_file():
+        image = cv2.imread(str(export_dir(data_dir, p.id) / platform.capitalize() / saved["name"]))
+        if image is None:
+            raise LookupError("the measuring guide's file is gone")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_preview(path, resize_long_side(image, GUIDE_PREVIEW_SIDE), quality=85)
     return path
 
 
@@ -957,12 +972,13 @@ def product_view(db: Session, product_id: int) -> dict:
 
 
 def guides_shown(p: Product) -> dict[str, bool] | None:
-    """The product's measuring guides on its page, and whether each is in Drive."""
+    """The product's measuring guides on its page, and whether each is in Drive: those that are, and those the next Save
+    adds, which takes a template."""
     if not has_guides(p) or p.cleared_at is not None:
         return None
     data_dir = get_settings().data_dir
-    has = [k for k in GUIDE_SPECS if k in p.guides_json or guide_template(data_dir, p.workspace_id, k)]
-    return {k: bool(p.guides_json.get(k, {}).get("drive_file_id")) for k in has} or None
+    saved = {k: bool(p.guides_json.get(k, {}).get("drive_file_id")) for k in GUIDE_SPECS}
+    return {k: s for k, s in saved.items() if s or guide_template(data_dir, p.workspace_id, k)} or None
 
 
 def guides_at(p: Product) -> int:
