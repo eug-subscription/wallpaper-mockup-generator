@@ -1,7 +1,7 @@
 # Workspaces, step 3: costs, errors and the rest of the admin page (28 Dec 2026)
 
 ## Result
-**Built and tried on this Mac. Not live: it waits for your OK.** It's on the branch `workspaces-step-3`. Plan: [WORKSPACES_PLAN.md](../WORKSPACES_PLAN.md).
+**Live since 28 Dec 2026, 10:12** (`2e90109`). The gate took about 17 minutes and the deploy 3. Plan: [WORKSPACES_PLAN.md](../WORKSPACES_PLAN.md).
 
 - **A workspace sees only its own spending and errors.** kie.ai's balance, disk space, the live version and the AI models are on `/admin` alone, left out by the API too, not only hidden.
 - **`/admin` has four tabs:** Workspaces, Costs (every workspace side by side, and kie.ai's balance), Errors (everyone's in full, each with its workspace) and Server.
@@ -28,7 +28,7 @@
 
 AI spend: none. Nothing reached your Drive, Shopify, kie.ai or fal.ai.
 
-**Reviewed the same day** ([review](workspaces-step-3-review-2026-12-28.md)): four points, all fixed, each with a test. Checking them turned up a worse one: with a library folder no longer shared, the bell showed a link to Mozilla's docs. It now says the app can't read the folder.
+**Reviewed the same day** ([review](workspaces-step-3-review-2026-12-28.md)): four points, all fixed, each with a test. Checking them turned up a worse one: with a library folder no longer shared, the bell showed a link to Mozilla's docs. It now says the app can't read the folder. A [second round](workspaces-step-3-review-round2-2026-12-28.md) found nothing new.
 
 **The plan's "done when", tried with the real queue and workers:**
 
@@ -46,9 +46,9 @@ The pause was tried the same way, and a phone with the dark theme. The worker wa
 - **No rehearsal on a live backup.** The database change is one empty column, tested there and back on Postgres.
 
 ## What I need from you
-1. **Your OK to put it live.** Best when nothing is preparing or saving, as each deploy stops running jobs.
-2. **Is `WORKERS` still 2 on Elestio?** With 2, one slot is for short jobs. With 1, everything shares one, as now. Nothing else to set there.
-3. **Each workspace's monthly limit, or none,** set on `/admin` once it's live. Preparing a photo is about $0.15, so a 200-photo library is about $30.
+1. ~~Your OK to put it live~~: given, 28 Dec 2026.
+2. ~~Is `WORKERS` still 2 on Elestio?~~ It is (you checked, 28 Dec 2026).
+3. **Each workspace's monthly limit, or none,** set on `/admin`. Preparing a photo is about $0.15, so a 200-photo library is about $30.
 
 ## Going live
 Make a backup on Elestio first (**Back up now**), as before. Then I push to `main`. The gate took about 18 minutes last time, and there are 84 more tests.
