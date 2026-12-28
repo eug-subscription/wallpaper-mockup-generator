@@ -30,6 +30,8 @@ Internal web app for the Funky Designs wallpaper shop. Upload a wallpaper design
    - Whatever a page changes goes to the API with the workspace that page was opened in (`X-Tab`; in `web/`, `act()` with `useTab()`), which the API checks: a tab left open on another never acts on this one. Wrap each page's data in `<InWorkspace>`.
    - A shop's claims are its own (`api/shopify_claims.py`): never a default, nor another shop's name, on its screens or its drafts.
    - Give every job its workspace and the shop's own number (`api/queue.py`), and run it inside that workspace (`of_workspace`, `worker/jobs.py`).
+   - What's shared stays on `/admin`: kie.ai's balance, disk space, the live version, the AI models, tracebacks and errors no workspace caused. The API leaves them out of a workspace's answers, whoever looks; an error under its bell is in plain words (`plain`, `api/alerts.py`).
+   - Whatever makes a paid call respects the spending cap and a pause (`api/limits.py`): checked as it's asked for and as its job starts, and what was queued goes back to exactly what it was. Save always goes through at the cap (owner, 18 Dec 2026).
    - **Every API route and every background job has a two-workspace test** (`tests/test_workspaces.py`: a line in `ROUTES` or `JOBS`; one without fails the suite).
 
 ## Stack and conventions

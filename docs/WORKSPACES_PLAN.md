@@ -2,7 +2,7 @@
 
 Separate from the phases (owner, 18 Dec 2026). Goal: other shops sign in to the same app and make their own mockup library and products, on the same server and the same kie.ai and fal.ai accounts, without seeing anything of each other.
 
-**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. **27 Dec 2026: step 1 is live since 20:06 (0155cf2; [report](reports/workspaces-step-1.md)), after a rehearsal on a live backup.** **Step 2 is live since 22:52 the same day (d364ace; [report](reports/workspaces-step-2.md)), and the owner's sign-in switch is done.**
+**Status (18 Dec 2026):** plan written and reviewed twice ([round 1](reports/workspaces-plan-review-2026-12-18.md), [round 2](reports/workspaces-plan-review-round2-2026-12-18.md)). Claude checked both against the code. Round 1's confirmed points are folded in below, and the ones that were wrong are noted in that review. All of round 2's points were confirmed and are folded in. **25 Dec 2026:** a third review, checked the same way on the code of 20 Dec (Shopify drafts live); its valid points are folded in too. **27 Dec 2026: step 1 is live since 20:06 (0155cf2; [report](reports/workspaces-step-1.md)), after a rehearsal on a live backup.** **Step 2 is live since 22:52 the same day (d364ace; [report](reports/workspaces-step-2.md)), and the owner's sign-in switch is done.** **Step 3 is built (28 Dec 2026; [report](reports/workspaces-step-3.md)), and waits for the owner's OK to go live.**
 
 ## Owner's to-do
 Tick each one off here when it's done. Claude reminds the owner of what's open at the start of each step.
@@ -229,6 +229,17 @@ Each step goes live on its own. Funky sees no change until step 2, and then only
 - **Done when:** a test workspace goes from empty, through Settings, to an approved room and a product in review, locally (no Save on localhost: local Drive is real), and sees nothing of Funky's.
 
 ### Step 3: costs, errors and the rest of the admin page (about 1 day)
+**Built 28 Dec 2026** ([report](reports/workspaces-step-3.md)); not live yet. Where it differs from the text below, or adds to it:
+- **Prepare again on a prepared room, and the fixes, count as free**, as an engine update does: none is refused at the cap, and each stops at the first paid call it would need. Only a fix that changes where the paper goes is refused when it's asked for.
+- **What a pause stops:** the sync, preparations, picks, background texts, and a Save that hasn't started (the product goes back to review, and says so). Renders and Swap previews already asked for are still made, as they're free and go nowhere. A platform admin looking at a paused workspace can't start any of these either, but New product, Prepare and Save say why.
+- **A pick stopped by the cap or a pause** shows as failed on its product, with the reason and Try again, and has an alert of its own.
+- **Alt texts written in the background** for older rooms wait when the cap is reached, as no one is waiting for them. Save writes what's missing.
+- **A room is described before its new files go in**, so that one stopped at that point really is as it was.
+- **A red dot on the workspace switch** says there are new errors that no workspace caused, as the bell no longer shows them (low disk space, for one).
+- **Error messages under the bell are in plain words**, worked out from the error; an API error names the part of the app and links to its product or mockup.
+- **Funky's measuring-guide templates are its own now:** the start no longer copies them over from the code, so one uploaded on `/admin` stays.
+- **The number of workers is still `WORKERS`** on Elestio (2): one of them takes only short jobs. Nothing to change there.
+
 - Costs and the bell per workspace. kie.ai's balance, disk space, the live version, the AI models and errors no workspace caused move to `/admin`, and out of the API's answers to workspaces.
 - `/admin`, the rest: Costs, Errors, Server; Pause and the spending cap on each workspace, with queued jobs that stop cleanly, rooms that go back to what they were, and one alert per batch. The upload of a workspace's measuring-guide templates.
 - **One slot for short jobs** (owner, 25 Dec 2026): one of the two workers takes only the `default` queue, the other takes both. The grid thumbnails of a new library, one long job in `default` today, go in small batches, so they don't hold that slot.
