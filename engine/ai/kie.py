@@ -13,6 +13,8 @@ What kie.ai's API does, as tested on 7 Dec 2026:
   (checked against the balance, 10 Dec 2026). `meter` receives each paid call, so the app can count only its own
   spend on a shared account (api/costs.py). `allow` is asked before each paid call, after the cache: what it raises
   stops the call, and goes past everything here that catches an AIError (api/limits.py).
+
+Answers are cached in `cache_dir`. With `keep_edits` off, new edited photos aren't: for a caller that saves them itself.
 """
 
 import json
@@ -52,6 +54,7 @@ class KieProvider:
         sleep=time.sleep,
         meter: Callable[[dict], None] | None = None,
         allow: Callable[[], None] | None = None,
+        keep_edits: bool = True,
     ):
         if not api_key:
             raise AIError("KIE_API_KEY is not set")
@@ -66,6 +69,7 @@ class KieProvider:
         self._sleep = sleep
         self._meter = meter
         self._allow = allow or (lambda: None)
+        self._keep_edits = keep_edits
         self.stats: Counter = Counter()  # calls actually made (not cached), for cost reports
         self._lock = threading.Lock()
 
@@ -218,7 +222,8 @@ class KieProvider:
             except AIError as e:
                 errors.append(str(e))
                 continue
-            self._cache_put(key, ".png", encode(out, ".png"))
+            if self._keep_edits:
+                self._cache_put(key, ".png", encode(out, ".png"))
             return out
         raise AIError("edit_image failed: " + "; ".join(errors))
 

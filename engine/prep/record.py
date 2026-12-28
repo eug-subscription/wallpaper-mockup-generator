@@ -9,7 +9,8 @@ record/: results keyed on what was asked (the prompt, instruction, schema, size,
 A record is reused only for essentially the same image: each holds a 64 px greyscale fingerprint of its input and
 counts only when the new input's fingerprint is within FINGERPRINT_TOLERANCE levels on average (arm64 versus x86_64
 differ by about 1; a different photo or a different plate by far more). A miss calls through to the wrapped
-provider, which still has its own content-hash cache, and records the answer.
+provider, which still has its own content-hash cache, and records the answer. The app keeps edited photos here alone,
+not in that cache too (worker/jobs.py, 28 Dec 2026).
 
 So preparing again never changes the plate. When the admin asks for a new one (new_plate), the record forgets the
 plates and everything made from them, and numbers the next plates past those already asked for.

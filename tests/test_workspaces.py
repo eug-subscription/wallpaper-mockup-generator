@@ -48,6 +48,7 @@ from api.settings import get_settings
 from api.shopify import Shopify
 from api.storage import without_folders
 from engine.imaging import content_hash
+from engine.prep.record import Record, RecordedAI
 from tests.database import OWNER
 from tests.fake_shopify import FakeShop
 from tests.test_alerts import KILLED, TRACE, fake_rq, job
@@ -888,6 +889,24 @@ def test_a_job_stays_in_its_workspace(two, monkeypatch, name):
             assert rooms - {None} <= set(db.scalars(select(Mockup.id)))
     if name == "save_product":
         assert Drive.used == ["secret-drive@example.com", "secret-output"] and SHOPS[OTHER].drafts()
+
+
+def test_a_rooms_edited_photos_are_saved_once(two, monkeypatch):
+    """In its own record, which it's prepared again from; not in the workspace's saved answers too (28 Dec 2026)."""
+    paid, plates = [], []
+
+    def prepare_one(ws, mockup_id, *, ai, **rest):
+        monkeypatch.setattr(ai, "_upload", lambda jpg: "https://kie.example/photo.jpg")
+        monkeypatch.setattr(ai, "_run_task", lambda asked: paid.append(asked) or {})
+        monkeypatch.setattr(ai, "_download", lambda task: np.full((30, 40, 3), 90 + len(paid), np.uint8))
+        record = Record(two.data_dir / "mockups" / str(mockup_id) / "record")
+        plates.append(RecordedAI(ai, record).edit_image(np.zeros((30, 40, 3), np.uint8), "clean the wall"))
+
+    monkeypatch.setattr(jobs, "prepare_one", prepare_one)
+    for _ in range(2):
+        jobs.prepare(two.id(Mockup, 5), workspace=OTHER)
+    assert len(paid) == 1 and np.array_equal(*plates)
+    assert not list((two.data_dir / "workspaces" / str(OTHER) / "cache").rglob("*.png"))
 
 
 @pytest.mark.parametrize("name", [n for n in JOBS if JOBS[n](1, 1, 1)])

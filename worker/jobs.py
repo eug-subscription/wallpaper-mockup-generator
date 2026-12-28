@@ -236,6 +236,7 @@ def _prepare(ws: int, mockup_id: int, new_plate: bool, allow: Callable[[], None]
         cache_dir=cache_dir(s.data_dir, ws, "ai"),
         meter=paid,
         allow=allow,
+        keep_edits=False,  # each room's record has its own (engine/prep/record.py): a second copy only took disk space
     )
     try:
         return prepare_one(

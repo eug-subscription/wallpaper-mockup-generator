@@ -184,6 +184,18 @@ def test_edit_image_retries_once(results, states):
     assert log.count(("POST", "/api/v1/jobs/createTask")) == 2
 
 
+def test_edited_photos_are_kept_only_when_asked(tmp_path):
+    ok = "https://result.example/ok.png"
+    handler, _ = task_handler([ok, ok], ["success", "success"])
+    keeps, doesnt = (kie(handler, cache_dir=tmp_path, keep_edits=k) for k in (True, False))
+    doesnt.edit_image(IMG, "x")
+    assert not list(tmp_path.iterdir())
+    kept = keeps.edit_image(IMG, "x")
+    assert [p.suffix for p in tmp_path.iterdir()] == [".png"]
+    silent = kie(lambda req: pytest.fail("paid for again"), cache_dir=tmp_path, keep_edits=False)
+    assert np.array_equal(silent.edit_image(IMG, "x"), kept)  # one kept before is still used
+
+
 def test_edit_image_gives_up_after_one_retry():
     handler, _ = task_handler([], ["fail", "fail"])
     with pytest.raises(AIError, match="edit_image failed"):
