@@ -500,6 +500,7 @@ ROUTES = {
     "GET /admin/errors": Route(admins=True),
     "POST /admin/errors/seen": Route(admins=True, body={"ids": [-1, 1]}),
     "GET /admin/server": Route(admins=True),
+    "POST /admin/cache/clear": Route(admins=True),  # its job, which is no workspace's: tests/test_saved_twice.py
     "PUT /admin/workspaces/{tag}/cap": Route(admins=True, path={"tag": TAGS[OTHER]}, body={"usd": None}),
     "PUT /admin/workspaces/{tag}/pause": Route(admins=True, path={"tag": TAGS[FUNKY]}, body={"paused": True}),
     "PUT /admin/workspaces/{tag}/guides/{platform}": Route(

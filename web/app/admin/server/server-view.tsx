@@ -1,20 +1,14 @@
 "use client";
 import { Row, rows } from "@/app/settings/row";
 import { Section } from "@/app/settings/section";
-import { modelName } from "@/lib/display";
+import { bytes, modelName } from "@/lib/display";
 import { when } from "@/lib/product-display";
 import type { ServerInfo } from "@/lib/types";
-
-// with a no-break space, so a size never wraps between its number and unit
-function bytes(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}\u00a0GB`;
-  if (n >= 1e6) return `${Math.round(n / 1e6)}\u00a0MB`;
-  return `${Math.max(1, Math.round(n / 1e3))}\u00a0KB`;
-}
+import { ClearCache } from "./clear-cache";
 
 const PROVIDER: Record<string, string> = { kie: "kie.ai", google: "Google" };
 
-export function ServerView({ server: { version, ai, disk } }: { server: ServerInfo }) {
+export function ServerView({ server: { version, ai, disk, cache } }: { server: ServerInfo }) {
   const provider = PROVIDER[ai.provider] ?? ai.provider;
   const chat = (models: string[]) =>
     [provider, ...models.slice(1).map((m) => `then ${modelName(m)} if it fails`)].join(" · ");
@@ -64,6 +58,7 @@ export function ServerView({ server: { version, ai, disk } }: { server: ServerIn
               {bytes(n)}
             </Row>
           )),
+          <ClearCache key="clear" cache={cache} />,
         ])}
       </Section>
     </>

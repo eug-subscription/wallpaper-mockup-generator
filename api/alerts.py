@@ -42,6 +42,7 @@ SERVER_JOBS = {
     "watch": "The check for errors failed",
     "sync_all": "Starting the check of Drive for new mockups failed",
     "clean_up_all": "Starting the daily clean-up of old products failed",
+    "clear_cache": "Clearing the cache failed",
 }
 BUSY = {"selecting": "picking rooms", "rendering": "rendering", "saving": "saving to Drive"}
 # RQ's own notes on a failed job for which it ran no failure callback (rq 3.0.1): its process was killed (out of

@@ -309,7 +309,13 @@ export type ServerInfo = {
   version: { commit: string | null; started_at: string };
   ai: { provider: string; vision: string[]; copy: string[]; image: string; masks: string };
   disk: { total: number; free: number; folders: Record<string, number> };
+  cache: { edits: number; clearing: CacheClearing | null };
 };
+
+// The last time the cached photos that rooms have too were cleared (api/saved_twice.py); null: never, or long ago
+export type CacheClearing =
+  | { state: "waiting" | "running" | "failed" }
+  | { state: "done"; at: string; freed: number; kept: number };
 
 // GET /about: how the app makes its products, for Settings
 export type About = {

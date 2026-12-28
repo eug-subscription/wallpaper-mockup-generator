@@ -60,3 +60,10 @@ export function title(m: { name: string; room: string | null }): string {
   const words = m.room.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+// A size on disk, with a no-break space, so it never wraps between its number and unit.
+export function bytes(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}\u00a0GB`;
+  if (n >= 1e6) return `${Math.round(n / 1e6)}\u00a0MB`;
+  return `${n > 0 ? Math.max(1, Math.round(n / 1e3)) : 0}\u00a0KB`;
+}

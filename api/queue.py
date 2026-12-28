@@ -5,9 +5,10 @@ library run never holds up a render (worker/pool.py), and
 worker it would wait for a job that can't start until Save ends.
 Jobs are named by import path, so the API needn't load the engine to queue them.
 
-Every job is given its workspace (`workspace`, which worker/jobs.py opens the database in), and carries the shop's own
-number of its mockup or product (`meta`), so its error names what the shop knows, even once it's deleted. Its other
-arguments, and the ids of the jobs themselves, are internal ids: they never leave the server."""
+Every job but the platform admin's own (`enqueue_clear_cache`) is given its workspace (`workspace`, which worker/jobs.py
+opens the database in), and carries the shop's own number of its mockup or product (`meta`), so its error names what the
+shop knows, even once it's deleted. Its other arguments, and the ids of the jobs themselves, are internal ids: they
+never leave the server."""
 
 import sys
 import time
@@ -26,6 +27,7 @@ from api.settings import get_settings
 
 PREPARE_TIMEOUT = 45 * 60  # a slow kie.ai queue can take 10+ minutes per image task, and there are two or three
 LIVE = ("queued", "started", "deferred", "scheduled")
+CLEAR_CACHE = "clear-cache"  # its job id: one at a time
 TEXT_TIMEOUT = 10 * 60  # an answer takes 43-138 s (19 Dec 2026), and a text that fails a check is asked for twice
 TEXT_POLL = 1.0
 LOST_AFTER = timedelta(minutes=2)  # a worker says every 30 s that its job is alive: one silent for longer was killed
@@ -115,6 +117,31 @@ def enqueue_sync(ws: int) -> Job:
 def enqueue_clean_up(ws: int) -> None:
     """Clear the workspace's products last saved or changed over 30 days ago (worker.jobs.clean_up)."""
     Queue("default", connection=redis()).enqueue("worker.jobs.clean_up", workspace=ws)
+
+
+def enqueue_clear_cache() -> None:
+    """Delete the cached photos that rooms have too (worker.jobs.clear_cache), which is no workspace's own job. It reads
+    gigabytes, so it goes among the preparations, which never hold up a render, and ahead of those waiting. Skipped
+    while one is waiting or running. Its result is kept for /admin › Server to show."""
+    if job_status(CLEAR_CACHE) in LIVE:
+        return
+    Queue("prepare", connection=redis()).enqueue(
+        "worker.jobs.clear_cache", job_id=CLEAR_CACHE, at_front=True, job_timeout=3600, result_ttl=90 * 24 * 3600
+    )
+
+
+def cache_clearing() -> dict | None:
+    """The last time the cache was cleared, or None: `state` (waiting, running, done or failed), and once it's done the
+    bytes `freed` and `kept` (api/saved_twice.py) and when (`at`)."""
+    status = job_status(CLEAR_CACHE)
+    if status is None:
+        return None
+    if status in LIVE:
+        return {"state": "running" if status == "started" else "waiting"}
+    result = Job.fetch(CLEAR_CACHE, connection=redis()).latest_result()
+    if result is None or result.type != Result.Type.SUCCESSFUL:
+        return {"state": "failed"}
+    return {"state": "done", "at": result.created_at.isoformat()} | result.return_value
 
 
 def sync_drive(ws: int, wait: float) -> tuple[str, dict | None]:

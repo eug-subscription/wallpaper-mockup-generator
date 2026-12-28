@@ -4,7 +4,8 @@ Started with: python -m worker.pool, and rq worker ai   (sync every 15 min: rq c
 
 A job runs inside its one workspace (`of_workspace`), its failure callback too: it opens the database there, and uses
 that workspace's library folder, saved AI answers, Drive and Shopify connections. Only the launchers (sync_all,
-clean_up_all), which start one job per workspace, and `watch` work across them (WORKSPACES_PLAN.md).
+clean_up_all), which start one job per workspace, `watch`, and the platform admin's `clear_cache` work across them
+(WORKSPACES_PLAN.md).
 
 In a paused workspace, and at its spending cap for what costs money, a job stops as it starts, without failing, and what
 it was for goes back to how it was (api/limits.py). Renders and Swap previews asked for before a pause are still made.
@@ -21,7 +22,7 @@ from rq import Retry, get_current_job
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
-from api import alerts, alt_tails, cleanup, library, limits, products, shopify_connection, workspaces
+from api import alerts, alt_tails, cleanup, library, limits, products, saved_twice, shopify_connection, workspaces
 from api.choose import ai_provider
 from api.costs import meter
 from api.db import every_workspace, get_setting, session
@@ -167,6 +168,12 @@ def clean_up(ws: int) -> dict:
     """The workspace's products last saved or changed over 30 days ago lose their images and design file."""
     with session(ws) as db:
         return cleanup.clear_old(db, get_settings().data_dir)
+
+
+def clear_cache() -> dict:
+    """Asked for on /admin › Server: the cached photos that rooms have too go, whichever workspace's they are. Files
+    alone: it reads and changes no records."""
+    return saved_twice.clear(get_settings().data_dir)
 
 
 def _without_thumbnail(ws: int) -> list[int]:

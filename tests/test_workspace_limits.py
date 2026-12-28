@@ -605,11 +605,11 @@ def test_the_costs_of_all_side_by_side(two, monkeypatch):  # noqa: F811
 def test_the_servers_figures_are_on_admin_alone(two, monkeypatch):  # noqa: F811
     monkeypatch.setattr(costs, "kie_balance", lambda: pytest.fail("a workspace never asks for the balance"))
     server = client(OWNER).get("/admin/server").json()
-    assert set(server) == {"version", "ai", "disk"} and "mockups" in server["disk"]["folders"]
+    assert set(server) == {"version", "ai", "disk", "cache"} and "mockups" in server["disk"]["folders"]
     for who in (two.member, two.admin):  # nor a platform admin looking at a workspace
         for path in ("/about", "/costs", "/me", "/setup", "/settings", "/alerts"):
             said = json.dumps(who.get(path).json()).lower()
-            for word in ('"balance"', '"disk"', '"commit"', '"free"', '"vision"'):
+            for word in ('"balance"', '"disk"', '"commit"', '"free"', '"vision"', '"cache"'):
                 assert word not in said, (path, word)
 
 

@@ -16,9 +16,8 @@ import {
   TextField,
   Tooltip,
 } from "@heroui/react";
-import { type FormEvent, useState, useTransition } from "react";
+import { type FormEvent, useState } from "react";
 import { money } from "@/app/costs/parts";
-import { settle } from "@/lib/settle";
 import { startAfresh } from "@/lib/tab";
 import type { ActionResult, AdminWorkspace } from "@/lib/types";
 import {
@@ -32,18 +31,7 @@ import {
 } from "./actions";
 import { Guides } from "./guides";
 import { Line } from "./line";
-
-function useRun() {
-  const [pending, start] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-  const run = (what: () => Promise<ActionResult>, then?: () => void) =>
-    start(async () => {
-      const r = await settle(what());
-      setError(r.ok ? null : r.error);
-      if (r.ok) then?.();
-    });
-  return { pending, error, run };
-}
+import { useRun } from "./use-run";
 
 export function AdminView({ workspaces, open }: { workspaces: AdminWorkspace[]; open: string | null }) {
   const [creating, setCreating] = useState(false);

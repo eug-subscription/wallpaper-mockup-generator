@@ -1227,8 +1227,15 @@ def admin_errors_seen(body: Seen, _: Admin) -> dict:
 
 @anywhere.get("/admin/server")
 def admin_server(_: Admin) -> dict:
-    """The live version, the AI models and the disk space."""
+    """The live version, the AI models, the disk space, and how clearing the cache goes."""
     return about.server()
+
+
+@anywhere.post("/admin/cache/clear")
+def admin_clear_cache(_: Admin) -> dict:
+    """Queue the clearing of cached photos that rooms have too (api/saved_twice.py). Nothing while one is under way."""
+    queue.enqueue_clear_cache()
+    return {"clearing": queue.cache_clearing()}
 
 
 class Member(BaseModel):

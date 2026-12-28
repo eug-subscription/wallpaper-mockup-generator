@@ -37,6 +37,11 @@ export async function removeGuide(tag: string, platform: GuidePlatform): Promise
   return act(`${one(tag)}/guides/${platform}`, { method: "DELETE", tab: null });
 }
 
+// Delete the cached photos that rooms have too, in the background.
+export async function clearCache(): Promise<ActionResult> {
+  return act("/admin/cache/clear", { tab: null });
+}
+
 // The server's own errors that /admin › Errors has shown.
 export async function markErrorsSeen(ids: number[]): Promise<ActionResult> {
   return act("/admin/errors/seen", { tab: null, body: { ids } });

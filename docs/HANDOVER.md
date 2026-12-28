@@ -308,7 +308,8 @@ PUT  /admin/workspaces/{tag}/guides/{etsy|shopify}   body: the measuring-guide t
 GET  /admin/costs?period=        every workspace's spending side by side, the total, kie.ai's balance
 GET  /admin/errors?of=&limit=    errors in full with their workspace: everyone's, one's (of = its tag) or the server's own (of = server; negative ids)
 POST /admin/errors/seen          {ids}: mark those of the server's own read
-GET  /admin/server               live commit, AI models, disk space
+GET  /admin/server               live commit, AI models, disk space, how clearing the cache goes
+POST /admin/cache/clear          delete the cached edited photos that a room's record has too, in the background
 POST /products?kind=&sku=&name=&filename=&repeat_in=&rotation=   body: the design file -> product; queues select + renders
 GET  /products?q=                history
 GET  /products/{id}              product, renders (with crops, swap choices, exports, soft mark), resolution warning and level, gaps, the Shopify draft (link, error, work left)
@@ -573,7 +574,7 @@ No roles inside a workspace (owner, 10 Dec 2026, §2.2; [WORKSPACES_PLAN.md](WOR
    - **Workspaces:** a card for each, with its members (add, take out), how far its setting up has got, this month's AI spending and its limit (**Set a limit**), its measuring-guide templates (**Upload**), **Pause** and Resume, Rename, and **Open**, which shows it as its members see it. New workspace. A platform admin with none open lands here. What they do in a workspace shows there as "Admin".
    - **Costs:** every workspace's spending side by side in a period, the total, and kie.ai's balance.
    - **Errors:** everyone's in full, each labelled with its workspace, or one workspace's, or the server's own, with **Open**, which opens that workspace on the page it's about. A red dot on the workspace switch in the top bar says the server has new ones; showing them here marks them read.
-   - **Server:** the live version, the AI models, the disk space.
+   - **Server:** the live version, the AI models, the disk space, and **Clear cache** (owner, 28 Dec 2026): deletes the edited photos in the cache that a room's own record has byte for byte (`api/saved_twice.py`), as one job among the preparations, ahead of those waiting.
 
 ### 7.3 Statuses
 Product: `selecting → rendering → review → saving → saved` (or `failed`); a saved product's images not yet in Drive can still change, and Save takes it `saved → saving → saved` again. Render: `queued → done | failed | qa_failed`; decision `pending | approved | rejected`. 30 days after its last Save or change a product is cleared (`cleared_at`, §2.2): read-only, whatever its status.

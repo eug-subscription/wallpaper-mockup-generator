@@ -9,6 +9,7 @@ import re
 import shutil
 from pathlib import Path
 
+from api import queue, saved_twice
 from api.cleanup import KEEP
 from api.models import now
 from api.settings import get_settings
@@ -91,6 +92,8 @@ def server() -> dict:
             "masks": SAM_ENDPOINT.removeprefix("https://fal.run/"),
         },
         "disk": disk(s.data_dir),
+        # the edited photos in the saved AI answers, and the last time those that rooms have too were cleared
+        "cache": {"edits": saved_twice.edits_size(s.data_dir), "clearing": queue.cache_clearing()},
     }
 
 
